@@ -25,27 +25,42 @@ describe('useRegenerateUserAPIKey', () => {
     mocks.create.mockResolvedValue({ data: 'hl-new-key' })
   })
 
-  it('deletes the visible key before explicitly creating its replacement', async () => {
+  const renderRegenerate = () => {
     const queryClient = new QueryClient({
       defaultOptions: { mutations: { retry: false } },
     })
     const wrapper = ({ children }: { children: React.ReactNode }) => (
       <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
     )
-    const { result } = renderHook(() => useRegenerateUserAPIKey(), { wrapper })
+    return renderHook(() => useRegenerateUserAPIKey(), { wrapper })
+  }
+
+  it('creates the replacement before deleting the visible key', async () => {
+    const { result } = renderRegenerate()
 
     await act(async () => {
       await result.current.mutateAsync('hl-old-key')
     })
 
-    expect(mocks.delete).toHaveBeenCalledWith({ key: 'hl-old-key' })
     expect(mocks.create).toHaveBeenCalledWith({
       name: 'API Key',
       type: 'api',
       app_id: '',
     })
-    expect(mocks.delete.mock.invocationCallOrder[0]).toBeLessThan(
-      mocks.create.mock.invocationCallOrder[0],
+    expect(mocks.delete).toHaveBeenCalledWith({ key: 'hl-old-key' })
+    expect(mocks.create.mock.invocationCallOrder[0]).toBeLessThan(
+      mocks.delete.mock.invocationCallOrder[0],
     )
+  })
+
+  it('keeps the visible key when creating the replacement fails', async () => {
+    mocks.create.mockRejectedValue(new Error('create failed'))
+    const { result } = renderRegenerate()
+
+    await act(async () => {
+      await expect(result.current.mutateAsync('hl-old-key')).rejects.toThrow('create failed')
+    })
+
+    expect(mocks.delete).not.toHaveBeenCalled()
   })
 })
