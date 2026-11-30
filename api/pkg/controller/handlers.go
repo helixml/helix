@@ -76,15 +76,15 @@ func (c *Controller) DeleteAPIKey(ctx context.Context, user *types.User, apiKey 
 	fetchedAPIKey, err := c.Options.Store.GetAPIKey(ctx, &types.ApiKey{
 		Key: apiKey,
 	})
+	if errors.Is(err, store.ErrNotFound) || (err == nil && fetchedAPIKey == nil) {
+		return system.NewHTTPError404("api key not found")
+	}
 	if err != nil {
 		return err
 	}
-	if fetchedAPIKey == nil {
-		return errors.New("no such key")
-	}
 	// only the owner of an api key can delete it
 	if fetchedAPIKey.Owner != user.ID || fetchedAPIKey.OwnerType != user.Type {
-		return errors.New("unauthorized")
+		return system.NewHTTPError403("you do not own this api key")
 	}
 	err = c.Options.Store.DeleteAPIKey(ctx, fetchedAPIKey.Key)
 	if err != nil {

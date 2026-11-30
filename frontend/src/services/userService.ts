@@ -145,12 +145,13 @@ export function useRegenerateUserAPIKey() {
   const queryClient = useQueryClient()
   return useMutation({
     mutationFn: async (keyToRegenerate: string) => {
-      await apiClient.v1ApiKeysDelete({ key: keyToRegenerate })
+      // Create first so a failure never leaves the user without a key.
       const response = await apiClient.v1ApiKeysCreate({
         name: 'API Key',
         type: 'api',
         app_id: '',
       })
+      await apiClient.v1ApiKeysDelete({ key: keyToRegenerate })
       return response.data
     },
     onSuccess: () => {

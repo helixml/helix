@@ -1,0 +1,2 @@
+-- Irreversible data backfill: rows that were empty are indistinguishable from
+-- rows that were already 'user'. Nothing to undo.
