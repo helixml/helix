@@ -304,7 +304,7 @@ func (w *WaylandInput) MouseMoveAbsolute(x, y float64, extentX, extentY int) err
 	defer w.mu.Unlock()
 
 	if w.closed || w.pointer == nil {
-		return fmt.Errorf("Wayland pointer is not available")
+		return fmt.Errorf("%w: Wayland pointer is not available", errDesktopInputUnavailable)
 	}
 
 	// Convert normalized (0-1) to absolute pixel coordinates
@@ -338,7 +338,7 @@ func (w *WaylandInput) MouseButtonDown(button int) error {
 		return fmt.Errorf("unsupported mouse button %d", button)
 	}
 	if w.closed || w.pointer == nil {
-		return fmt.Errorf("Wayland pointer is not available")
+		return fmt.Errorf("%w: Wayland pointer is not available", errDesktopInputUnavailable)
 	}
 
 	if err := w.pointer.Button(time.Now(), btn, virtual_pointer.BUTTON_STATE_PRESSED); err != nil {
@@ -364,7 +364,7 @@ func (w *WaylandInput) MouseButtonUp(button int) error {
 		return fmt.Errorf("unsupported mouse button %d", button)
 	}
 	if w.closed || w.pointer == nil {
-		return fmt.Errorf("Wayland pointer is not available")
+		return fmt.Errorf("%w: Wayland pointer is not available", errDesktopInputUnavailable)
 	}
 
 	if err := w.pointer.Button(time.Now(), btn, virtual_pointer.BUTTON_STATE_RELEASED); err != nil {

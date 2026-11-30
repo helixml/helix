@@ -3,6 +3,7 @@ package desktop
 import (
 	"context"
 	"encoding/binary"
+	"errors"
 	"fmt"
 	"math"
 	"net/http"
@@ -33,6 +34,8 @@ const (
 type wsInputState struct {
 	mu sync.Mutex
 }
+
+var errDesktopInputUnavailable = errors.New("desktop input is not ready")
 
 var wsUpgrader = websocket.Upgrader{
 	ReadBufferSize:  1024,
@@ -406,7 +409,11 @@ func (s *Server) handleWSMouseButton(data []byte) {
 // handleMouseButtonClick handles a mouse button press/release
 func (s *Server) handleMouseButtonClick(button int, isDown bool) {
 	if err := s.sendMouseButton(context.Background(), button, isDown); err != nil {
-		s.logger.Error("WebSocket mouse button failed", "button", button, "err", err)
+		if errors.Is(err, errDesktopInputUnavailable) {
+			s.logger.Debug("WebSocket mouse button unavailable", "button", button, "err", err)
+		} else {
+			s.logger.Error("WebSocket mouse button failed", "button", button, "err", err)
+		}
 	}
 }
 
@@ -444,7 +451,7 @@ func (s *Server) sendMouseButton(ctx context.Context, button int, isDown bool) e
 		}
 		return err
 	}
-	return fmt.Errorf("desktop input is not ready")
+	return errDesktopInputUnavailable
 }
 
 // handleMouseWheel handles scroll wheel events with smooth scrolling.
@@ -518,7 +525,11 @@ func (s *Server) handleWSMouseAbsoluteWithClient(data []byte, sessionID string, 
 	absX := float64(x) / float64(refWidth) * float64(s.screenWidth)
 	absY := float64(y) / float64(refHeight) * float64(s.screenHeight)
 	if err := s.moveMouseAbsolute(context.Background(), absX, absY); err != nil {
-		s.logger.Error("WebSocket mouse absolute failed", "err", err)
+		if errors.Is(err, errDesktopInputUnavailable) {
+			s.logger.Debug("WebSocket mouse absolute unavailable", "err", err)
+		} else {
+			s.logger.Error("WebSocket mouse absolute failed", "err", err)
+		}
 	}
 
 	// Update global cursor position for screenshot compositing
@@ -540,7 +551,7 @@ func (s *Server) moveMouseAbsolute(ctx context.Context, absX, absY float64) erro
 	if s.conn != nil && s.rdSessionPath != "" {
 		stream := string(s.scStreamPath)
 		if stream == "" {
-			return fmt.Errorf("screen cast stream is not ready")
+			return fmt.Errorf("%w: screen cast stream is not ready", errDesktopInputUnavailable)
 		}
 		rdSession := s.conn.Object(remoteDesktopBus, s.rdSessionPath)
 		return rdSession.CallWithContext(ctx, remoteDesktopSessionIface+".NotifyPointerMotionAbsolute", 0, stream, absX, absY).Err
@@ -552,7 +563,7 @@ func (s *Server) moveMouseAbsolute(ctx context.Context, absX, absY float64) erro
 		logicalH := int(sh / s.displayScale)
 		return s.waylandInput.MouseMoveAbsolute(absX/sw, absY/sh, logicalW, logicalH)
 	}
-	return fmt.Errorf("desktop input is not ready")
+	return errDesktopInputUnavailable
 }
 
 // MouseClick injects one compositor-isolated click at absolute screen coordinates.
@@ -597,7 +608,7 @@ func (s *Server) MouseClick(ctx context.Context, x, y float64, button string) er
 	if downErr != nil {
 		return downErr
 	}
-	return ctx.Err()
+	return nil
 }
 
 // handleWSMouseRelative handles relative mouse movement messages.
