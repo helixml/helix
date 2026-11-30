@@ -133,6 +133,8 @@ type Server struct {
 	cursorY    int32  // Last known cursor Y position
 	cursorName string // CSS cursor name (e.g., "default", "pointer", "text")
 
+	mouseClickMu sync.Mutex
+
 	// macOS keyboard remapping state
 
 	// Optional MCP handler mounted at /mcp on the desktop HTTP server.
