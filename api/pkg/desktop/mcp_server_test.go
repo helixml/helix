@@ -1,14 +1,114 @@
 package desktop
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"log/slog"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+
+	"github.com/mark3labs/mcp-go/mcp"
 )
+
+func TestMCPServerMouseClick(t *testing.T) {
+	request := func(button string) mcp.CallToolRequest {
+		args := map[string]any{"x": float64(120), "y": float64(80)}
+		if button != "" {
+			args["button"] = button
+		}
+		return mcp.CallToolRequest{Params: mcp.CallToolParams{Arguments: args}}
+	}
+
+	t.Run("passes coordinates and button to desktop input", func(t *testing.T) {
+		var gotX, gotY float64
+		var gotButton string
+		srv := NewMCPServer(MCPConfig{MouseClick: func(_ context.Context, x, y float64, button string) error {
+			gotX, gotY, gotButton = x, y, button
+			return nil
+		}}, slog.Default())
+
+		result, err := srv.handleMouseClick(context.Background(), request("right"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if result.IsError {
+			t.Fatalf("unexpected tool error: %+v", result.Content)
+		}
+		if gotX != 120 || gotY != 80 || gotButton != "right" {
+			t.Fatalf("got (%v, %v, %q)", gotX, gotY, gotButton)
+		}
+	})
+
+	t.Run("defaults to left button", func(t *testing.T) {
+		gotButton := ""
+		srv := NewMCPServer(MCPConfig{MouseClick: func(_ context.Context, _, _ float64, button string) error {
+			gotButton = button
+			return nil
+		}}, slog.Default())
+
+		result, err := srv.handleMouseClick(context.Background(), request(""))
+		if err != nil || result.IsError || gotButton != "left" {
+			t.Fatalf("err=%v result=%+v button=%q", err, result, gotButton)
+		}
+	})
+
+	t.Run("reports unavailable desktop input", func(t *testing.T) {
+		srv := NewMCPServer(MCPConfig{}, slog.Default())
+		result, err := srv.handleMouseClick(context.Background(), request("left"))
+		if err != nil || !result.IsError {
+			t.Fatalf("err=%v result=%+v", err, result)
+		}
+	})
+
+	t.Run("reports native input failure", func(t *testing.T) {
+		srv := NewMCPServer(MCPConfig{MouseClick: func(context.Context, float64, float64, string) error {
+			return errors.New("input failed")
+		}}, slog.Default())
+		result, err := srv.handleMouseClick(context.Background(), request("middle"))
+		if err != nil || !result.IsError {
+			t.Fatalf("err=%v result=%+v", err, result)
+		}
+	})
+}
+
+func TestServerMouseClickValidation(t *testing.T) {
+	server := &Server{screenWidth: 1920, screenHeight: 1080}
+
+	if err := server.MouseClick(context.Background(), -1, 10, "left"); err == nil {
+		t.Fatal("expected out-of-bounds coordinates to fail")
+	}
+	if err := server.MouseClick(context.Background(), math.NaN(), 10, "left"); err == nil {
+		t.Fatal("expected NaN coordinates to fail")
+	}
+	if err := server.MouseClick(context.Background(), 10, 10, "side"); err == nil {
+		t.Fatal("expected unsupported button to fail")
+	}
+	if err := server.MouseClick(context.Background(), 10, 10, "left"); err == nil || err.Error() != "desktop input is not ready" {
+		t.Fatalf("expected unavailable input error, got %v", err)
+	}
+}
+
+func TestServerMouseClickChecksCancellationAfterLock(t *testing.T) {
+	server := &Server{screenWidth: 1920, screenHeight: 1080}
+	server.mouseClickMu.Lock()
+
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() {
+		done <- server.MouseClick(ctx, 10, 10, "left")
+	}()
+	cancel()
+	server.mouseClickMu.Unlock()
+
+	if err := <-done; !errors.Is(err, context.Canceled) {
+		t.Fatalf("expected context cancellation, got %v", err)
+	}
+}
 
 func TestFormatSwayWindowList(t *testing.T) {
 	tests := []struct {
