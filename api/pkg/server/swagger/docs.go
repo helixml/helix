@@ -20346,11 +20346,11 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "max_output_tokens": {
-                    "description": "MaxOutputTokens is the model's max completion tokens\nLooked up from model_info.json, 0 if not found",
+                    "description": "MaxOutputTokens is the model's max completion tokens\nLooked up from the model catalogue, 0 if not found",
                     "type": "integer"
                 },
                 "max_tokens": {
-                    "description": "MaxTokens is the model's context window size (max input tokens)\nLooked up from model_info.json, 0 if not found",
+                    "description": "MaxTokens is the model's context window size (max input tokens)\nLooked up from the model catalogue, 0 if not found",
                     "type": "integer"
                 },
                 "model": {

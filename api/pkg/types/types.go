@@ -2710,10 +2710,10 @@ type CodeAgentConfig struct {
 	// Codex uses "fast" for priority processing; empty uses the normal tier.
 	ServiceTier string `json:"service_tier,omitempty"`
 	// MaxTokens is the model's context window size (max input tokens)
-	// Looked up from model_info.json, 0 if not found
+	// Looked up from the model catalogue, 0 if not found
 	MaxTokens int `json:"max_tokens,omitempty"`
 	// MaxOutputTokens is the model's max completion tokens
-	// Looked up from model_info.json, 0 if not found
+	// Looked up from the model catalogue, 0 if not found
 	MaxOutputTokens int `json:"max_output_tokens,omitempty"`
 	// InputModalities and OutputModalities describe the model's accepted input
 	// and generated output types. They are omitted when the capability is

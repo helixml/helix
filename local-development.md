@@ -70,6 +70,8 @@ Then open <http://localhost:8080> and create an account. In dev mode the first r
 
 ## 3. Inference: GPU runner or external provider
 
+Model limits, capabilities and reference prices come from the [model catalogue](./CLAUDE.md#model-catalogue).
+
 Helix needs an inference backend. Pick **one** of:
 
 ### Option A: External LLM provider (no GPU needed)

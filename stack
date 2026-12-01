@@ -427,10 +427,17 @@ function build() {
   docker compose -f docker-compose.dev.yaml "${COMPOSE_TLS_OVERLAY_ARGS[@]}" build
 }
 
-function static-compile() {
-  export CGO_ENABLED=0
-  go build -ldflags '-extldflags "-static"' -o helix .
-}
+function static-compile() (
+  local catalog_build_dir
+  catalog_build_dir="$(mktemp -d)"
+  trap 'rm -f "$catalog_build_dir/catalog.json.gz" "$catalog_build_dir/overlay.json"; rmdir "$catalog_build_dir"' EXIT
+
+  go run ./api/tools/model-catalog "$catalog_build_dir/catalog.json.gz"
+  jq -n --arg source "$DIR/api/pkg/model/models_dev.json.gz" \
+    --arg snapshot "$catalog_build_dir/catalog.json.gz" \
+    '{Replace: {($source): $snapshot}}' > "$catalog_build_dir/overlay.json"
+  CGO_ENABLED=0 go build -overlay "$catalog_build_dir/overlay.json" -ldflags '-extldflags "-static"' -o helix .
+)
 
 # Background helper used by build-zed (and other long Rust builds) to keep
 # the helix-api container and sandbox-nvidia streaming pipeline responsive

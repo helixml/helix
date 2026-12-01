@@ -20,17 +20,17 @@ func TestGetDynamicPricing(t *testing.T) {
 
 	store.EXPECT().ListDynamicModelInfos(gomock.Any(), &types.ListDynamicModelInfosQuery{
 		Provider: "google",
-		Name:     "models/gemini-2.0-flash-001",
+		Name:     "models/gemini-2.5-flash",
 	}).Return([]*types.DynamicModelInfo{}, nil)
 
 	modelInfo, err := d.GetModelInfo(context.Background(), &ModelInfoRequest{
 		Provider: "google",
-		Model:    "models/gemini-2.0-flash-001",
+		Model:    "models/gemini-2.5-flash",
 	})
 	assert.NoError(t, err)
 
-	assert.Equal(t, "Google: Gemini 2.0 Flash", modelInfo.Name)
-	assert.Equal(t, "0.0000004", modelInfo.Pricing.Completion)
+	assert.Equal(t, "Gemini 2.5 Flash", modelInfo.Name)
+	assert.Equal(t, "0.0000025", modelInfo.Pricing.Completion)
 }
 
 func TestGetDynamicPricing_WithOverride(t *testing.T) {
@@ -44,7 +44,7 @@ func TestGetDynamicPricing_WithOverride(t *testing.T) {
 
 	store.EXPECT().ListDynamicModelInfos(gomock.Any(), &types.ListDynamicModelInfosQuery{
 		Provider: "google",
-		Name:     "models/gemini-2.0-flash-001",
+		Name:     "models/gemini-2.5-flash",
 	}).Return([]*types.DynamicModelInfo{
 		{
 			ModelInfo: types.ModelInfo{
@@ -57,10 +57,10 @@ func TestGetDynamicPricing_WithOverride(t *testing.T) {
 
 	modelInfo, err := d.GetModelInfo(context.Background(), &ModelInfoRequest{
 		Provider: "google",
-		Model:    "models/gemini-2.0-flash-001",
+		Model:    "models/gemini-2.5-flash",
 	})
 	assert.NoError(t, err)
 
-	assert.Equal(t, "Google: Gemini 2.0 Flash", modelInfo.Name)
+	assert.Equal(t, "Gemini 2.5 Flash", modelInfo.Name)
 	assert.Equal(t, "0.0000005", modelInfo.Pricing.Completion)
 }

@@ -3734,12 +3734,12 @@ export interface TypesCodeAgentConfig {
   input_modalities?: TypesModality[];
   /**
    * MaxOutputTokens is the model's max completion tokens
-   * Looked up from model_info.json, 0 if not found
+   * Looked up from the model catalogue, 0 if not found
    */
   max_output_tokens?: number;
   /**
    * MaxTokens is the model's context window size (max input tokens)
-   * Looked up from model_info.json, 0 if not found
+   * Looked up from the model catalogue, 0 if not found
    */
   max_tokens?: number;
   /** Model is the model identifier (e.g., "claude-sonnet-4-5-latest", "gpt-4o") */
