@@ -221,7 +221,7 @@ type ModelInfo struct { //nolint:revive
 // EffortSource records how a ReasoningEffortProfile was established, so a
 // mismatch between the curated table and a live provider can be triaged without
 // re-deriving it: "probed" was observed against a real endpoint, "catalogue"
-// came from the bundled model_info.json, "vendor" from published API docs.
+// came from the model catalogue, "vendor" from published API docs.
 type EffortSource string
 
 const (

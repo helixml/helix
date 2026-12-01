@@ -3522,12 +3522,12 @@ definitions:
       max_output_tokens:
         description: |-
           MaxOutputTokens is the model's max completion tokens
-          Looked up from model_info.json, 0 if not found
+          Looked up from the model catalogue, 0 if not found
         type: integer
       max_tokens:
         description: |-
           MaxTokens is the model's context window size (max input tokens)
-          Looked up from model_info.json, 0 if not found
+          Looked up from the model catalogue, 0 if not found
         type: integer
       model:
         description: Model is the model identifier (e.g., "claude-sonnet-4-5-latest",
