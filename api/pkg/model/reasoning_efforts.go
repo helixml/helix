@@ -1,6 +1,7 @@
 package model
 
 import (
+	"slices"
 	"sort"
 	"strings"
 
@@ -256,20 +257,17 @@ func ListReasoningEffortProfiles() []types.ReasoningEffortProfile {
 	return out
 }
 
-// applyReasoningEffortProfile fills in reasoning-effort fields the bundled
-// catalogue does not carry. It only ever fills gaps: when model_info.json
-// already lists efforts for a model, that entry wins, because it ships with the
-// pricing data the rest of the catalogue is keyed on and is regenerated as a
-// unit. The curated table is for models the catalogue does not describe.
+// applyReasoningEffortProfile fills gaps in the catalogue's effort metadata.
 func applyReasoningEffortProfile(info *types.ModelInfo, modelID string) {
-	if info == nil || len(info.SupportedReasoningEfforts) > 0 {
-		return
-	}
 	profile, ok := LookupReasoningEfforts(modelID)
 	if !ok || !profile.SupportsEffort {
 		return
 	}
-	info.SupportsReasoningEffort = true
-	info.SupportedReasoningEfforts = profile.Supported
-	info.DefaultReasoningEffort = profile.Default
+	if len(info.SupportedReasoningEfforts) == 0 {
+		info.SupportsReasoningEffort = true
+		info.SupportedReasoningEfforts = profile.Supported
+	}
+	if slices.Contains(info.SupportedReasoningEfforts, profile.Default) {
+		info.DefaultReasoningEffort = profile.Default
+	}
 }

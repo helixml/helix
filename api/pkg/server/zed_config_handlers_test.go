@@ -827,7 +827,7 @@ func TestBuildOpenCodeConfigUsesQwen38FlashNextCatalogueCapabilities(t *testing.
 
 	require.NotNil(t, got)
 	assert.Equal(t, 262_144, got.MaxTokens)
-	assert.Zero(t, got.MaxOutputTokens)
+	assert.Positive(t, got.MaxOutputTokens)
 	assert.Equal(t, []types.Modality{
 		types.ModalityText,
 		types.ModalityImage,

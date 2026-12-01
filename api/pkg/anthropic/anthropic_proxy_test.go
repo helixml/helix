@@ -78,7 +78,7 @@ func (suite *ProxySuite) SetupSuite() {
 func (suite *ProxySuite) TestProxyBilling_OK() {
 	userID := "user-123"
 	llmResponse := anthropic.Message{
-		Model: anthropic.Model("claude-sonnet-4-20250514"),
+		Model: anthropic.Model("claude-sonnet-4-6"),
 		Content: []anthropic.ContentBlockUnion{
 			{
 				Text: "hello to you too",
@@ -96,7 +96,7 @@ func (suite *ProxySuite) TestProxyBilling_OK() {
 	defer ts.Close()
 
 	llmRequest := `{
-    "model": "claude-sonnet-4-20250514",
+    "model": "claude-sonnet-4-6",
     "stream": true, "max_tokens": 1024,
     "messages": [
         {"role": "user", "content": "Hello, world"}
@@ -166,7 +166,7 @@ func TestStreamingProxyLogsCumulativeUsageSnapshot(t *testing.T) {
 
 	ctx := oai.SetContextValues(context.Background(), &oai.ContextValues{
 		InteractionID:   "interaction_123",
-		OriginalRequest: []byte(`{"model":"claude-sonnet-4-20250514","stream":true}`),
+		OriginalRequest: []byte(`{"model":"claude-sonnet-4-6","stream":true}`),
 		OwnerID:         "user-123",
 	})
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "https://localhost/v1/messages", nil)
@@ -180,7 +180,7 @@ func TestStreamingProxyLogsCumulativeUsageSnapshot(t *testing.T) {
 
 	stream := strings.Join([]string{
 		`event: message_start`,
-		`data: {"type":"message_start","message":{"id":"msg_123","type":"message","role":"assistant","model":"claude-sonnet-4-20250514","content":[],"stop_reason":null,"stop_sequence":null,"usage":{"input_tokens":100,"cache_creation_input_tokens":20,"cache_read_input_tokens":80,"output_tokens":1}}}`,
+		`data: {"type":"message_start","message":{"id":"msg_123","type":"message","role":"assistant","model":"claude-sonnet-4-6","content":[],"stop_reason":null,"stop_sequence":null,"usage":{"input_tokens":100,"cache_creation_input_tokens":20,"cache_read_input_tokens":80,"output_tokens":1}}}`,
 		``,
 		`event: content_block_start`,
 		`data: {"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}`,

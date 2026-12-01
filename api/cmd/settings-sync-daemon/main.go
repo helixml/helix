@@ -869,7 +869,7 @@ func (d *SettingsDaemon) injectAvailableModels() {
 	}
 
 	// Create available_models entry with our custom model
-	// Use token limits from model_info.json if available, otherwise use sensible defaults
+	// Use token limits from the model catalogue if available, otherwise use sensible defaults
 	maxTokens := d.codeAgentConfig.MaxTokens
 	if maxTokens == 0 {
 		maxTokens = 200000 // Default context window for custom models if not found in model_info (200K matches most current frontier models)
