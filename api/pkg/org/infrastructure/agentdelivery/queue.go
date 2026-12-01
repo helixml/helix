@@ -279,25 +279,13 @@ func (q *Queue) handle(msg *pubsub.Message) {
 		return
 	}
 	delivery.Trigger.DeliveryID = fmt.Sprintf("%s/%d", streamName, msg.Sequence)
-	done := make(chan struct{})
-	go func() {
-		ticker := time.NewTicker(q.heartbeatInterval)
-		defer ticker.Stop()
-		for {
-			select {
-			case <-ticker.C:
-				_ = msg.InProgress()
-			case <-done:
-				return
-			}
-		}
-	}()
 	name := consumerName(delivery.OrganizationID, delivery.AgentID)
 	spawnCtx, cancel := context.WithCancel(context.Background())
 	run := &inflight{cancel: cancel, done: make(chan struct{})}
 	q.mu.Lock()
 	_, removed := q.removed[name]
-	if !removed {
+	_, running := q.running[name]
+	if !removed && !running {
 		q.running[name] = run
 	}
 	q.mu.Unlock()
@@ -305,9 +293,30 @@ func (q *Queue) handle(msg *pubsub.Message) {
 		// Delivered just before the agent was removed; its cleanup did not
 		// see this activation, so it must not start.
 		cancel()
-		close(done)
 		return
 	}
+	if running {
+		cancel()
+		if err := msg.NakWithDelay(10 * time.Second); err != nil {
+			q.logger.Error("agent delivery: defer concurrent redelivery", "agent", delivery.AgentID, "delivery_id", delivery.Trigger.DeliveryID, "err", err)
+		}
+		return
+	}
+	done := make(chan struct{})
+	go func() {
+		ticker := time.NewTicker(q.heartbeatInterval)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ticker.C:
+				if err := msg.InProgress(); err != nil {
+					q.logger.Error("agent delivery: heartbeat", "agent", delivery.AgentID, "delivery_id", delivery.Trigger.DeliveryID, "err", err)
+				}
+			case <-done:
+				return
+			}
+		}
+	}()
 	err := q.spawn(spawnCtx, delivery.OrganizationID, delivery.AgentID, []activation.Trigger{delivery.Trigger})
 	cancelled := spawnCtx.Err() != nil
 	q.mu.Lock()

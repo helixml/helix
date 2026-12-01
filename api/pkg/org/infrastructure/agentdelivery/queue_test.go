@@ -490,3 +490,73 @@ func TestQueueHeartbeatRenewsAckDeadline(t *testing.T) {
 	}
 	releaseActivation()
 }
+
+func TestQueueDeduplicatesConcurrentRedelivery(t *testing.T) {
+	n, err := pubsub.NewInMemoryNats()
+	require.NoError(t, err)
+	defer n.Close()
+
+	started := make(chan string, 2)
+	release := make(chan struct{})
+	var releaseOnce sync.Once
+	releaseActivation := func() { releaseOnce.Do(func() { close(release) }) }
+	defer releaseActivation()
+	q, err := New(context.Background(), n, func(_ context.Context, _ string, _ orgchart.NodeID, triggers []activation.Trigger) error {
+		started <- triggers[0].EventID
+		if triggers[0].EventID == "first" {
+			<-release
+		}
+		return nil
+	}, nil)
+	require.NoError(t, err)
+	defer q.Close()
+	q.ackWait = 100 * time.Millisecond
+	q.heartbeatInterval = time.Hour
+
+	q.Enqueue("org-test", "agent-a", activation.Trigger{Kind: activation.TriggerEvent, EventID: "first"})
+	q.Enqueue("org-test", "agent-a", activation.Trigger{Kind: activation.TriggerEvent, EventID: "next"})
+	require.Equal(t, "first", <-started)
+
+	name := consumerName("org-test", "agent-a")
+	q.mu.Lock()
+	original := q.running[name]
+	q.mu.Unlock()
+	require.NotNil(t, original)
+
+	redelivered := make(chan struct{}, 1)
+	sub, err := n.ConsumeDurable(context.Background(), streamName, name, subjectFor("org-test", "agent-a"), q.ackWait, func(msg *pubsub.Message) error {
+		if msg.NumDelivered > 1 {
+			select {
+			case redelivered <- struct{}{}:
+			default:
+			}
+		}
+		q.handle(msg)
+		return nil
+	})
+	require.NoError(t, err)
+	defer sub.Unsubscribe()
+
+	select {
+	case <-redelivered:
+	case <-time.After(2 * time.Second):
+		t.Fatal("delivery did not expire while the first activation was running")
+	}
+	select {
+	case eventID := <-started:
+		t.Fatalf("redelivery started a concurrent activation: %s", eventID)
+	case <-time.After(200 * time.Millisecond):
+	}
+	q.mu.Lock()
+	current := q.running[name]
+	q.mu.Unlock()
+	require.Same(t, original, current)
+
+	releaseActivation()
+	select {
+	case eventID := <-started:
+		require.Equal(t, "next", eventID)
+	case <-time.After(2 * time.Second):
+		t.Fatal("next activation remained blocked after the original completed")
+	}
+}
