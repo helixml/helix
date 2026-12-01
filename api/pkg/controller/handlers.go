@@ -73,6 +73,9 @@ func (c *Controller) GetAPIKeys(ctx context.Context, user *types.User) ([]*types
 }
 
 func (c *Controller) DeleteAPIKey(ctx context.Context, user *types.User, apiKey string) error {
+	if apiKey == "" {
+		return system.NewHTTPError400("key is required")
+	}
 	fetchedAPIKey, err := c.Options.Store.GetAPIKey(ctx, &types.ApiKey{
 		Key: apiKey,
 	})

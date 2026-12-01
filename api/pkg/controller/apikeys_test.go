@@ -36,3 +36,12 @@ func (suite *ControllerSuite) TestDeleteAPIKey_MissingKeyNotFound() {
 	suite.Require().ErrorAs(err, &httpErr)
 	suite.Equal(404, httpErr.StatusCode)
 }
+
+func (suite *ControllerSuite) TestDeleteAPIKey_EmptyKeyBadRequest() {
+	user := &types.User{ID: "u1", Type: types.OwnerTypeUser}
+
+	err := suite.controller.DeleteAPIKey(suite.ctx, user, "")
+	var httpErr *system.HTTPError
+	suite.Require().ErrorAs(err, &httpErr)
+	suite.Equal(400, httpErr.StatusCode)
+}
