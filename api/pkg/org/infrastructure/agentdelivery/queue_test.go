@@ -389,3 +389,104 @@ func TestQueueDropsUndecodableDeliverySoLaterDeliveriesRun(t *testing.T) {
 		t.Fatal("an undecodable delivery blocked the agent's queue")
 	}
 }
+
+func TestQueueStartRedeliversInterruptedActivationBeforeNextDelivery(t *testing.T) {
+	n, err := pubsub.NewInMemoryNats()
+	require.NoError(t, err)
+	defer n.Close()
+
+	started := make(chan activation.Trigger, 1)
+	q, err := New(context.Background(), n, func(ctx context.Context, _ string, _ orgchart.NodeID, triggers []activation.Trigger) error {
+		started <- triggers[0]
+		<-ctx.Done()
+		return ctx.Err()
+	}, nil)
+	require.NoError(t, err)
+	require.Equal(t, time.Minute, q.ackWait)
+	require.Equal(t, 20*time.Second, q.heartbeatInterval)
+	q.ackWait = 30 * time.Minute
+	q.heartbeatInterval = 10 * time.Minute
+
+	q.Enqueue("org-test", "agent-a", activation.Trigger{Kind: activation.TriggerEvent, EventID: "interrupted"})
+	q.Enqueue("org-test", "agent-a", activation.Trigger{Kind: activation.TriggerEvent, EventID: "next"})
+	var interrupted activation.Trigger
+	select {
+	case interrupted = <-started:
+	case <-time.After(5 * time.Second):
+		t.Fatal("interrupted activation did not start")
+	}
+	require.NoError(t, q.stopInflight(context.Background(), consumerName("org-test", "agent-a")))
+	q.Close()
+
+	resumed := make(chan activation.Trigger, 2)
+	q, err = New(context.Background(), n, func(_ context.Context, _ string, _ orgchart.NodeID, triggers []activation.Trigger) error {
+		resumed <- triggers[0]
+		return nil
+	}, nil)
+	require.NoError(t, err)
+	defer q.Close()
+	q.ackWait = 200 * time.Millisecond
+	q.heartbeatInterval = 50 * time.Millisecond
+	require.NoError(t, q.Start())
+
+	select {
+	case trigger := <-resumed:
+		require.Equal(t, "interrupted", trigger.EventID)
+		require.Equal(t, interrupted.DeliveryID, trigger.DeliveryID)
+	case <-time.After(2 * time.Second):
+		t.Fatal("interrupted activation was not redelivered")
+	}
+	select {
+	case trigger := <-resumed:
+		require.Equal(t, "next", trigger.EventID)
+		require.NotEqual(t, interrupted.DeliveryID, trigger.DeliveryID)
+	case <-time.After(2 * time.Second):
+		t.Fatal("next activation remained blocked after redelivery was acknowledged")
+	}
+}
+
+func TestQueueHeartbeatRenewsAckDeadline(t *testing.T) {
+	n, err := pubsub.NewInMemoryNats()
+	require.NoError(t, err)
+	defer n.Close()
+
+	started := make(chan struct{})
+	release := make(chan struct{})
+	var releaseOnce sync.Once
+	releaseActivation := func() { releaseOnce.Do(func() { close(release) }) }
+	defer releaseActivation()
+	q, err := New(context.Background(), n, func(_ context.Context, _ string, _ orgchart.NodeID, _ []activation.Trigger) error {
+		close(started)
+		<-release
+		return nil
+	}, nil)
+	require.NoError(t, err)
+	defer q.Close()
+	q.ackWait = 150 * time.Millisecond
+	q.heartbeatInterval = 30 * time.Millisecond
+
+	q.Enqueue("org-test", "agent-a", activation.Trigger{Kind: activation.TriggerEvent, EventID: "long-running"})
+	select {
+	case <-started:
+	case <-time.After(5 * time.Second):
+		t.Fatal("activation did not start")
+	}
+
+	redelivered := make(chan struct{}, 1)
+	resumed, err := New(context.Background(), n, func(_ context.Context, _ string, _ orgchart.NodeID, _ []activation.Trigger) error {
+		redelivered <- struct{}{}
+		return nil
+	}, nil)
+	require.NoError(t, err)
+	defer resumed.Close()
+	resumed.ackWait = 150 * time.Millisecond
+	resumed.heartbeatInterval = 30 * time.Millisecond
+	require.NoError(t, resumed.Start())
+
+	select {
+	case <-redelivered:
+		t.Fatal("active activation was redelivered despite heartbeats")
+	case <-time.After(500 * time.Millisecond):
+	}
+	releaseActivation()
+}

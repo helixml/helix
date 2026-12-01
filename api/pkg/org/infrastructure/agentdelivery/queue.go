@@ -18,9 +18,11 @@ import (
 )
 
 const (
-	streamName    = "HELIX_ORG_AGENT_ACTIVATIONS"
-	subjectPrefix = "helix-org.agent-activations"
-	maxRetryDelay = 30 * time.Minute
+	streamName                     = "HELIX_ORG_AGENT_ACTIVATIONS"
+	subjectPrefix                  = "helix-org.agent-activations"
+	maxRetryDelay                  = 30 * time.Minute
+	agentDeliveryAckWait           = time.Minute
+	agentDeliveryHeartbeatInterval = 20 * time.Second
 	// maxDeliveryAttempts bounds how long one failing delivery may hold its
 	// agent's single-slot FIFO. Backoff doubles from 1s, so the last attempt
 	// lands roughly 35 minutes after the first; then the delivery is
@@ -50,6 +52,9 @@ type Queue struct {
 	running map[string]*inflight
 	// maxAttempts is maxDeliveryAttempts; tests shorten it.
 	maxAttempts uint64
+	// ackWait and heartbeatInterval are shortened by recovery tests.
+	ackWait           time.Duration
+	heartbeatInterval time.Duration
 }
 
 // inflight is the activation a consumer is currently running.
@@ -70,7 +75,7 @@ func New(ctx context.Context, provider pubsub.DurablePubSub, spawn activation.Sp
 		return nil, err
 	}
 	queueCtx, cancel := context.WithCancel(ctx)
-	return &Queue{ctx: queueCtx, cancel: cancel, pubsub: provider, spawn: spawn, logger: logger, active: map[string]struct{}{}, removed: map[string]struct{}{}, publish: map[string]*sync.Mutex{}, running: map[string]*inflight{}, maxAttempts: maxDeliveryAttempts}, nil
+	return &Queue{ctx: queueCtx, cancel: cancel, pubsub: provider, spawn: spawn, logger: logger, active: map[string]struct{}{}, removed: map[string]struct{}{}, publish: map[string]*sync.Mutex{}, running: map[string]*inflight{}, maxAttempts: maxDeliveryAttempts, ackWait: agentDeliveryAckWait, heartbeatInterval: agentDeliveryHeartbeatInterval}, nil
 }
 
 func (q *Queue) Close() { q.cancel() }
@@ -245,7 +250,7 @@ func (q *Queue) consume(name, subject string) error {
 	q.active[name] = struct{}{}
 	q.mu.Unlock()
 
-	_, err := q.pubsub.ConsumeDurable(q.ctx, streamName, name, subject, 30*time.Minute, func(msg *pubsub.Message) error {
+	_, err := q.pubsub.ConsumeDurable(q.ctx, streamName, name, subject, q.ackWait, func(msg *pubsub.Message) error {
 		q.handle(msg)
 		return nil
 	})
@@ -276,7 +281,7 @@ func (q *Queue) handle(msg *pubsub.Message) {
 	delivery.Trigger.DeliveryID = fmt.Sprintf("%s/%d", streamName, msg.Sequence)
 	done := make(chan struct{})
 	go func() {
-		ticker := time.NewTicker(10 * time.Minute)
+		ticker := time.NewTicker(q.heartbeatInterval)
 		defer ticker.Stop()
 		for {
 			select {
