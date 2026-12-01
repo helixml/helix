@@ -1,5 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import useApi from '../hooks/useApi';
+import { extractErrorMessage } from '../hooks/useErrorCallback'
 import { TypesAccountUpdateRequest, TypesUserChatSettings } from '../api/api';
 
 export const userChatSettingsQueryKey = () => ["user", "chat-settings"];
@@ -151,10 +152,25 @@ export function useRegenerateUserAPIKey() {
         type: 'api',
         app_id: '',
       })
-      await apiClient.v1ApiKeysDelete({ key: keyToRegenerate })
-      return response.data
+      const newKey = response.data
+      try {
+        await apiClient.v1ApiKeysDelete({ key: keyToRegenerate })
+      } catch (deleteError) {
+        // Roll back so a failed regenerate doesn't leave an extra live key.
+        try {
+          await apiClient.v1ApiKeysDelete({ key: newKey })
+        } catch (rollbackError) {
+          throw new Error(
+            `${extractErrorMessage(deleteError)}; the new key could not be removed either ` +
+            `(${extractErrorMessage(rollbackError)}), so both keys are still active`,
+          )
+        }
+        throw deleteError
+      }
+      return newKey
     },
-    onSuccess: () => {
+    // Refresh after failures too: a partial regenerate may have changed the keys.
+    onSettled: () => {
       queryClient.invalidateQueries({ queryKey: userQueryKey("api-keys") })
     },
   })
