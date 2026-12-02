@@ -34,7 +34,6 @@ import useSnackbar from '../hooks/useSnackbar'
 import { useGetProjectRepositories, useListProjects } from '../services'
 import { projectHasPullRequests } from '../services/specTaskPRProposalService'
 import {
-  SPEC_TASK_ATTACHMENT_ACCEPTED_MIME,
   SPEC_TASK_ATTACHMENT_MAX_BYTES,
   SPEC_TASK_ATTACHMENT_MAX_PER_TASK,
   useUploadSpecTaskAttachments,
@@ -58,11 +57,6 @@ import {
 } from '../utils/specTaskSandboxRuntime'
 
 const T3_FONT_FAMILY = WELCOME_FONT_FAMILY
-const TASK_ATTACHMENT_ACCEPT = Object.entries(SPEC_TASK_ATTACHMENT_ACCEPTED_MIME)
-  .flatMap(([mime, extensions]) => [mime, ...extensions])
-  .join(',')
-const TASK_ATTACHMENT_MIME_TYPES = new Set(Object.keys(SPEC_TASK_ATTACHMENT_ACCEPTED_MIME))
-const TASK_ATTACHMENT_EXTENSIONS = Object.values(SPEC_TASK_ATTACHMENT_ACCEPTED_MIME).flat()
 
 const selectorButtonSx = {
   minWidth: 0,
@@ -86,13 +80,6 @@ const selectorButtonSx = {
     color: 'text.primary',
     backgroundColor: 'action.hover',
   },
-}
-
-function taskAttachmentValidation(file: File): string | null {
-  if (TASK_ATTACHMENT_MIME_TYPES.has(file.type)) return null
-  const lowerName = file.name.toLowerCase()
-  if (TASK_ATTACHMENT_EXTENSIONS.some((extension) => lowerName.endsWith(extension))) return null
-  return 'file type is not supported for task attachments'
 }
 
 function errorMessage(error: any, fallback: string): string {
@@ -511,10 +498,8 @@ const Home: FC = () => {
               disabled={submitting || !taskCodeAgentConfig?.model}
               placeholder="Describe what you want to build"
               deferredFileAttachments
-              attachmentAccept={TASK_ATTACHMENT_ACCEPT}
               attachmentMaxBytes={SPEC_TASK_ATTACHMENT_MAX_BYTES}
               attachmentMaxCount={SPEC_TASK_ATTACHMENT_MAX_PER_TASK}
-              validateAttachment={taskAttachmentValidation}
               leadingActions={projectActions}
               onSend={handleProjectTask}
             />

@@ -50,7 +50,6 @@ import { useGetProject, useGetProjectRepositories } from "../../services";
 import { projectHasPullRequests } from "../../services/specTaskPRProposalService";
 import { useSpecTasks, useProjectLabels, useAddLabel } from "../../services/specTaskService";
 import {
-  SPEC_TASK_ATTACHMENT_ACCEPTED_MIME,
   SPEC_TASK_ATTACHMENT_MAX_BYTES,
   SPEC_TASK_ATTACHMENT_MAX_PER_TASK,
   useUploadSpecTaskAttachments,
@@ -67,10 +66,6 @@ import {
   saveSpecTaskSandboxRuntimePreference,
 } from "../../utils/specTaskSandboxRuntime";
 import { DEFAULT_SANDBOX_PRESET, defaultSandboxResourceOverrides } from "../../constants/sandboxPresets";
-
-const ATTACHMENT_ACCEPT_ATTR = Object.entries(SPEC_TASK_ATTACHMENT_ACCEPTED_MIME)
-  .flatMap(([mime, exts]) => [mime, ...exts])
-  .join(",");
 
 function humanAttachmentSize(n: number): string {
   if (n >= 1024 * 1024) return `${(n / 1024 / 1024).toFixed(1)} MB`;
@@ -230,7 +225,6 @@ const NewSpecTaskForm: React.FC<NewSpecTaskFormProps> = ({
     isDragActive: isAttachmentDragActive,
   } = useDropzone({
     onDrop: handleAddFiles,
-    accept: SPEC_TASK_ATTACHMENT_ACCEPTED_MIME,
     noClick: true,
     noKeyboard: true,
     disabled: attachmentsFull,
@@ -857,7 +851,6 @@ const NewSpecTaskForm: React.FC<NewSpecTaskFormProps> = ({
               id="new-spectask-attach-input"
               type="file"
               multiple
-              accept={ATTACHMENT_ACCEPT_ATTR}
               style={{ display: "none" }}
               onChange={(e) => {
                 const files = Array.from(e.target.files || []);
