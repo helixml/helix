@@ -1161,7 +1161,7 @@ RUN mkdir -p /etc/skel/.config/google-chrome && \
 # ~/.npm cache and every later `npm install` by the agent fails with EACCES.
 # Build-time installs use a throwaway cache instead.
 RUN npm_config_cache=/tmp/npm-build-cache npm install -g \
-        chrome-devtools-mcp@0.25.0 \
+        chrome-devtools-mcp@1.14.0 \
         @modelcontextprotocol/server-github@2025.4.8 \
     && rm -rf /tmp/npm-build-cache \
     && fc-cache -f -v

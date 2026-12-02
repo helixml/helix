@@ -360,6 +360,11 @@ func GenerateZedMCPConfig(
 			// sandboxes must not phone home (air-gapped installs).
 			"--no-usage-statistics",
 			"--no-performance-crux",
+			// From 1.x, tools that write files (take_screenshot filePath,
+			// traces, heap snapshots) are confined to the OS temp dir unless
+			// the client negotiates MCP roots. Agents save into the workspace,
+			// so allow every path as 0.x did. Older versions ignore the flag.
+			"--workspace=/",
 		},
 		Env: map[string]string{
 			// Point to the actual browser binary (Chromium on ARM64, Chrome on amd64).
