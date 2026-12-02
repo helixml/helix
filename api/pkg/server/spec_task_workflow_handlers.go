@@ -268,7 +268,7 @@ func (s *HelixAPIServer) approveImplementation(w http.ResponseWriter, r *http.Re
 			}
 
 			// Steer: an automated follow-up must not cancel the agent's current turn.
-			err = s.enqueueSpecTaskAgentMessage(context.Background(), specTask, message, types.PromptDeliverySteer, "", types.TriggeredBySystemTurn(types.SystemTurnRebaseRequired, approver))
+			err = s.enqueueSpecTaskAgentMessage(context.Background(), specTask, message, "", types.TriggeredBySystemTurn(types.SystemTurnRebaseRequired, approver))
 			if err != nil {
 				log.Error().
 					Err(err).
@@ -376,7 +376,7 @@ func (s *HelixAPIServer) sendImplementationPushInstruction(ctx context.Context, 
 
 		// Steer: an automated follow-up must not cancel the agent's current
 		// turn; agents that cannot steer get it when the turn ends.
-		err := s.enqueueSpecTaskAgentMessage(context.Background(), specTask, message, types.PromptDeliverySteer, "", provenance)
+		err := s.enqueueSpecTaskAgentMessage(context.Background(), specTask, message, "", provenance)
 		if err != nil {
 			log.Error().
 				Err(err).

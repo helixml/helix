@@ -209,8 +209,8 @@ type SpecTasks interface {
 	// when the task is in skip-planning / just-do-it mode).
 	StartPlanning(ctx context.Context, orgID string, workerID orgchart.NodeID, projectID, taskID string) (SpecTaskView, error)
 	// SendAgentMessage queues a follow-up turn for the task's canonical
-	// planning session. A non-interrupt message waits for the current turn;
-	// an interrupt message cancels the current turn before delivery.
+	// planning session. A non-interrupt message is steered into the current
+	// turn; an interrupt message cancels the current turn before delivery.
 	SendAgentMessage(ctx context.Context, orgID string, workerID orgchart.NodeID, projectID, taskID string, in SpecTaskMessageInput) (SpecTaskMessageView, error)
 	// ListAgentMessages returns the latest turns from the task's canonical
 	// planning session in chronological order.
@@ -288,8 +288,9 @@ type UpdateSpecTaskInput struct {
 }
 
 // SpecTaskMessageInput is one follow-up turn for a task's running agent.
-// Interrupt false preserves ordering by waiting for the current turn; true
-// cancels the current turn before the message is dispatched.
+// Interrupt false steers the message into the current turn without stopping
+// it (or waits for the turn if the agent cannot steer); true cancels the
+// current turn before the message is dispatched.
 type SpecTaskMessageInput struct {
 	Content   string `json:"content"`
 	Interrupt bool   `json:"interrupt,omitempty"`

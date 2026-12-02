@@ -3433,6 +3433,12 @@ definitions:
         type: boolean
       notify_user_id:
         type: string
+      steer:
+        description: |-
+          Steer delivers the message into the agent's running turn without
+          cancelling it when the agent supports steering; otherwise it waits for
+          the turn like a queued message. Mutually exclusive with Interrupt.
+        type: boolean
     type: object
   server.SessionMessageResponse:
     properties:
@@ -4003,23 +4009,23 @@ definitions:
   transport.Kind:
     enum:
     - github
-    - slack
+    - helix_events
     - local
-    - cron
-    - email
     - gitlab
     - webhook
-    - helix_events
+    - cron
+    - slack
+    - email
     type: string
     x-enum-varnames:
     - KindGitHub
-    - KindSlack
+    - KindHelixEvents
     - KindLocal
-    - KindCron
-    - KindEmail
     - KindGitLab
     - KindWebhook
-    - KindHelixEvents
+    - KindCron
+    - KindSlack
+    - KindEmail
   transport.ResolvedActivation:
     properties:
       address:
@@ -23181,6 +23187,36 @@ paths:
       security:
       - BearerAuth: []
       summary: List repositories from an OAuth connection
+      tags:
+      - oauth
+  /api/v1/oauth/flow/browser-ticket/{provider_id}:
+    post:
+      description: Starts the OAuth flow for the caller and returns a single-flow
+        link, valid for two minutes, that binds the browser opening it to the flow
+        and redirects to the provider. For apps that embed Helix and hold the person's
+        own API key.
+      parameters:
+      - description: Provider ID
+        in: path
+        name: provider_id
+        required: true
+        type: string
+      - description: Comma-separated scopes
+        in: query
+        name: scopes
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+      security:
+      - BearerAuth: []
+      summary: Start an OAuth connection that a popup can finish without a Helix session
       tags:
       - oauth
   /api/v1/oauth/providers:

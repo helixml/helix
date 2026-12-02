@@ -9558,6 +9558,49 @@ const docTemplate = `{
                 }
             }
         },
+        "/api/v1/oauth/flow/browser-ticket/{provider_id}": {
+            "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Starts the OAuth flow for the caller and returns a single-flow link, valid for two minutes, that binds the browser opening it to the flow and redirects to the provider. For apps that embed Helix and hold the person's own API key.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "oauth"
+                ],
+                "summary": "Start an OAuth connection that a popup can finish without a Helix session",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Provider ID",
+                        "name": "provider_id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "Comma-separated scopes",
+                        "name": "scopes",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    }
+                }
+            }
+        },
         "/api/v1/oauth/providers": {
             "get": {
                 "security": [
@@ -31107,6 +31150,10 @@ const docTemplate = `{
                 },
                 "notify_user_id": {
                     "type": "string"
+                },
+                "steer": {
+                    "description": "Steer delivers the message into the agent's running turn without\ncancelling it when the agent supports steering; otherwise it waits for\nthe turn like a queued message. Mutually exclusive with Interrupt.",
+                    "type": "boolean"
                 }
             }
         },
@@ -31889,23 +31936,23 @@ const docTemplate = `{
             "type": "string",
             "enum": [
                 "github",
-                "slack",
+                "helix_events",
                 "local",
-                "cron",
-                "email",
                 "gitlab",
                 "webhook",
-                "helix_events"
+                "cron",
+                "slack",
+                "email"
             ],
             "x-enum-varnames": [
                 "KindGitHub",
-                "KindSlack",
+                "KindHelixEvents",
                 "KindLocal",
-                "KindCron",
-                "KindEmail",
                 "KindGitLab",
                 "KindWebhook",
-                "KindHelixEvents"
+                "KindCron",
+                "KindSlack",
+                "KindEmail"
             ]
         },
         "transport.ResolvedActivation": {

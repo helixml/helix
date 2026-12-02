@@ -271,8 +271,9 @@ func (t *SendSpecTaskAgentMessage) InputSchema() *jsonschema.Schema {
 }
 func (t *SendSpecTaskAgentMessage) Description() string {
 	return "Send a follow-up message to the agent inside a spec task. By default the durable " +
-		"message waits for the current turn to finish; set interrupt=true only when the current " +
-		"turn should be cancelled first. A stopped desktop is started automatically for delivery. " +
+		"message is steered into the agent's current turn at its next step without stopping its " +
+		"work (agents that cannot steer receive it when the turn ends); set interrupt=true only " +
+		"when the current turn must be cancelled first. A stopped desktop is started automatically for delivery. " +
 		"Responses appear on the existing spec-task transcript and event stream. Pass project_id " +
 		"for a task in a project you manage in your org; omit it for your own project."
 }

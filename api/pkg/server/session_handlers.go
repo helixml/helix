@@ -2691,19 +2691,36 @@ func (s *HelixAPIServer) stopExternalAgentSession(_ http.ResponseWriter, r *http
 
 // SessionMessageRequest is the request body for POST /sessions/{id}/messages.
 type SessionMessageRequest struct {
-	Content      string `json:"content"`
-	Interrupt    bool   `json:"interrupt,omitempty"`
+	Content   string `json:"content"`
+	Interrupt bool   `json:"interrupt,omitempty"`
+	// Steer delivers the message into the agent's running turn without
+	// cancelling it when the agent supports steering; otherwise it waits for
+	// the turn like a queued message. Mutually exclusive with Interrupt.
+	Steer        bool   `json:"steer,omitempty"`
 	NotifyUserID string `json:"notify_user_id,omitempty"`
 }
 
 // SessionMessageResponse is returned from POST /sessions/{id}/messages.
 // The message is enqueued onto the session-scoped prompt queue and dispatched
-// asynchronously (deferred until the agent is idle, or cancel-then-send for
-// interrupt=true), so the interaction/request id are not known at return time.
+// asynchronously (deferred until the agent is idle, steered into the running
+// turn for steer=true, or cancel-then-send for interrupt=true), so the interaction/request id are not known at return time.
 // prompt_id is the queue-entry handle; the streamed response arrives on
 // /api/v1/ws/user for the session.
 type SessionMessageResponse struct {
 	PromptID string `json:"prompt_id"`
+}
+
+// sessionMessageDelivery maps the request's flags to a delivery: queue unless
+// the caller asks for interrupt or steer.
+func sessionMessageDelivery(body SessionMessageRequest) (types.PromptDelivery, error) {
+	switch {
+	case body.Interrupt && body.Steer:
+		return "", fmt.Errorf("interrupt and steer are mutually exclusive")
+	case body.Steer:
+		return types.PromptDeliverySteer, nil
+	default:
+		return types.PromptDeliveryFromInterrupt(body.Interrupt), nil
+	}
 }
 
 // sendSessionMessage godoc
@@ -2746,6 +2763,10 @@ func (s *HelixAPIServer) sendSessionMessage(_ http.ResponseWriter, r *http.Reque
 	if strings.TrimSpace(body.Content) == "" {
 		return nil, system.NewHTTPError400("content is required")
 	}
+	delivery, err := sessionMessageDelivery(body)
+	if err != nil {
+		return nil, system.NewHTTPError400(err.Error())
+	}
 
 	session, err := s.Store.GetSession(ctx, sessionID)
 	if err != nil {
@@ -2772,9 +2793,9 @@ func (s *HelixAPIServer) sendSessionMessage(_ http.ResponseWriter, r *http.Reque
 	}
 
 	// Enqueue onto the session-scoped prompt queue (the single sender path).
-	// interrupt honours the caller's request; org bots pass false and thereby get
-	// proper busy-defer (previously they hit the direct path with no busy-check).
-	promptID, err := s.enqueueAgentMessage(ctx, sessionID, body.Content, types.PromptDeliveryFromInterrupt(body.Interrupt), body.NotifyUserID, "", provenance)
+	// Delivery honours the caller's request (queue by default); org activations
+	// pass steer=true.
+	promptID, err := s.enqueueAgentMessageAs(ctx, sessionID, body.Content, delivery, body.NotifyUserID, "", provenance)
 	if err != nil {
 		log.Error().Err(err).Str("session_id", sessionID).Msg("Failed to queue session message")
 		return nil, system.NewHTTPError500(fmt.Sprintf("failed to queue session message: %v", err))

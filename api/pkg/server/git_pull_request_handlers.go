@@ -479,7 +479,7 @@ func (apiServer *HelixAPIServer) requestGitRepositoryPullRebase(w http.ResponseW
 		writeInternalPRError(w, statusErr(http.StatusForbidden, "%s", err.Error()))
 		return
 	}
-	if err := apiServer.enqueueSpecTaskAgentMessage(r.Context(), task, message, types.PromptDeliverySteer, user.ID, provenance); err != nil {
+	if err := apiServer.enqueueSpecTaskAgentMessage(r.Context(), task, message, user.ID, provenance); err != nil {
 		writeInternalPRError(w, err)
 		return
 	}

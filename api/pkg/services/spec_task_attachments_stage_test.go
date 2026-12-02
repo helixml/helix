@@ -12,7 +12,6 @@ import (
 // whether (and how) the agent was notified about a late-arriving attachment.
 type stageEnqueue struct {
 	message      string
-	delivery     types.PromptDelivery
 	notifyUserID string
 	provenance   types.TurnProvenance
 }
@@ -28,8 +27,8 @@ func (s *GitIntegrationSuite) newStageService(captured *[]stageEnqueue) *SpecDri
 	svc.ReadAttachmentBlob = func(_ context.Context, path string) ([]byte, error) {
 		return []byte("fake-bytes-for-" + path), nil
 	}
-	svc.EnqueueMessageToAgent = func(_ context.Context, _ *types.SpecTask, message string, delivery types.PromptDelivery, notifyUserID string, provenance types.TurnProvenance) error {
-		*captured = append(*captured, stageEnqueue{message: message, delivery: delivery, notifyUserID: notifyUserID, provenance: provenance})
+	svc.EnqueueMessageToAgent = func(_ context.Context, _ *types.SpecTask, message string, notifyUserID string, provenance types.TurnProvenance) error {
+		*captured = append(*captured, stageEnqueue{message: message, notifyUserID: notifyUserID, provenance: provenance})
 		return nil
 	}
 	return svc
@@ -94,7 +93,6 @@ func (s *GitIntegrationSuite) TestStageUploadedAttachments_RacingUploadAfterPlan
 
 	// (c) agent notified exactly once, non-interrupt, to the task creator, pointing at the dir
 	require.Len(enqueued, 1, "agent must be notified about the late attachment")
-	require.Equal(types.PromptDeliverySteer, enqueued[0].delivery, "note must steer, not interrupt in-flight work")
 	require.Equal("test-user", enqueued[0].notifyUserID)
 	require.Equal(types.TriggeredBySystemTurn(types.SystemTurnAttachmentAdded, testUploader), enqueued[0].provenance,
 		"the note names whoever uploaded the file, not Helix alone")

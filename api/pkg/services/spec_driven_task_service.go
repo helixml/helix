@@ -1638,9 +1638,9 @@ func (s *SpecDrivenTaskService) ApproveSpecs(ctx context.Context, task *types.Sp
 		if s.EnqueueMessageToAgent != nil && !s.testMode {
 			go func(t *types.SpecTask, comments string) {
 				message := BuildRevisionInstructionPrompt(t, comments)
-				// interrupt=true: revision instruction is reviewer-driven feedback delivered via the
-				// task-state machine — same semantic as a comment, should preempt in-flight work.
-				err := s.EnqueueMessageToAgent(context.Background(), t, message, types.PromptDeliveryInterrupt, "", types.TriggeredBySystemTurn(types.SystemTurnRevisionRequested, t.QueuedBy))
+				// Steer: reviewer feedback delivered via the task-state machine — same
+				// semantic as a comment; it must not cancel in-flight work.
+				err := s.EnqueueMessageToAgent(context.Background(), t, message, "", types.TriggeredBySystemTurn(types.SystemTurnRevisionRequested, t.QueuedBy))
 				if err != nil {
 					log.Error().
 						Err(err).

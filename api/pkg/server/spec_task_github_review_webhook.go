@@ -342,7 +342,7 @@ func (s *HelixAPIServer) handleGitHubPRReview(ctx context.Context, repoID string
 		// Steer like CI results: the agent sees the review at its next step
 		// without its turn being cancelled; delivery is queued, so offline
 		// agents still receive it on reconnect.
-		if err := s.enqueueSpecTaskAgentMessage(ctx, task, message, types.PromptDeliverySteer, "", types.SystemTurn(types.SystemTurnReviewComment)); err != nil {
+		if err := s.enqueueSpecTaskAgentMessage(ctx, task, message, "", types.SystemTurn(types.SystemTurnReviewComment)); err != nil {
 			log.Error().Err(err).
 				Str("spec_task_id", task.ID).
 				Int64("review_id", payload.Review.ID).

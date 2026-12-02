@@ -57,8 +57,7 @@ func (s *PRProposalSuite) TestDecisionByCredentialThatCannotSendTurnsIsRefused()
 
 func (s *PRProposalSuite) TestCINotifierIsASystemTurn() {
 	var got []types.TurnProvenance
-	n := NewEnqueueCINotifier(func(_ context.Context, _ *types.SpecTask, _ string, delivery types.PromptDelivery, _ string, provenance types.TurnProvenance) error {
-		s.Equal(types.PromptDeliverySteer, delivery, "CI results must steer, not interrupt")
+	n := NewEnqueueCINotifier(func(_ context.Context, _ *types.SpecTask, _ string, _ string, provenance types.TurnProvenance) error {
 		got = append(got, provenance)
 		return nil
 	})

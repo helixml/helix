@@ -228,3 +228,46 @@ func TestSystemNotificationSteer_SteeringUnsupported_WaitsForTurnEnd(t *testing.
 	}
 	require.False(t, steerInteraction(t, mem, promptID).Steered, "delivered to an idle agent it is an ordinary turn")
 }
+
+// enqueueAgentMessage is the one entry point for messages Helix sends on its
+// own initiative; every one of them must steer, never interrupt or queue.
+func TestEnqueueAgentMessage_AlwaysSteers(t *testing.T) {
+	srv, mem, _, sessionID := steerTestSession(t, true)
+	ctx := context.Background()
+
+	promptID, err := srv.enqueueAgentMessage(ctx, sessionID, "Your pull request #1 was merged.", "", "", types.SystemTurn(types.SystemTurnPRSettled))
+	require.NoError(t, err)
+
+	entry, err := mem.GetPromptHistoryEntry(ctx, promptID)
+	require.NoError(t, err)
+	require.True(t, entry.Steer)
+	require.False(t, entry.Interrupt)
+}
+
+// The session-messages API keeps the caller's choice, and rejects asking for
+// both interrupt and steer.
+func TestSessionMessageDelivery(t *testing.T) {
+	cases := []struct {
+		body      SessionMessageRequest
+		interrupt bool
+		steer     bool
+		wantErr   bool
+	}{
+		{SessionMessageRequest{}, false, false, false},
+		{SessionMessageRequest{Steer: true}, false, true, false},
+		{SessionMessageRequest{Interrupt: true}, true, false, false},
+		{SessionMessageRequest{Interrupt: true, Steer: true}, false, false, true},
+	}
+	for _, c := range cases {
+		delivery, err := sessionMessageDelivery(c.body)
+		if c.wantErr {
+			require.Error(t, err)
+			continue
+		}
+		require.NoError(t, err)
+		interrupt, steer, err := delivery.Flags()
+		require.NoError(t, err)
+		require.Equal(t, c.interrupt, interrupt)
+		require.Equal(t, c.steer, steer)
+	}
+}

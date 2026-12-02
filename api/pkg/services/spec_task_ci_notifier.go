@@ -47,5 +47,5 @@ func (n *EnqueueCINotifier) NotifyCIResult(
 	if n == nil || n.enqueue == nil {
 		return nil
 	}
-	return n.enqueue(ctx, task, message, types.PromptDeliverySteer, "", types.SystemTurn(types.SystemTurnCIStatus))
+	return n.enqueue(ctx, task, message, "", types.SystemTurn(types.SystemTurnCIStatus))
 }
