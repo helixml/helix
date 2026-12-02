@@ -134,7 +134,7 @@ func (s *PRProposalService) DecideCompletion(ctx context.Context, user *types.Us
 		log.Warn().Err(err).Str("task_id", task.ID).Msg("completion: failed to dismiss request")
 	}
 	if s.enqueue != nil {
-		if err := s.enqueue(ctx, task, BuildCompletionSentBackPrompt(user, req.Comment), false, "", sentBack); err != nil {
+		if err := s.enqueue(ctx, task, BuildCompletionSentBackPrompt(user, req.Comment), types.PromptDeliverySteer, "", sentBack); err != nil {
 			log.Error().Err(err).Str("task_id", task.ID).Msg("completion: failed to notify agent")
 		}
 	}
@@ -179,7 +179,7 @@ func (s *PRProposalService) NotifyPRSettled(ctx context.Context, task *types.Spe
 	if s.enqueue == nil {
 		return
 	}
-	if err := s.enqueue(ctx, task, BuildPRSettledPrompt(task, pr), false, "", types.SystemTurn(types.SystemTurnPRSettled)); err != nil {
+	if err := s.enqueue(ctx, task, BuildPRSettledPrompt(task, pr), types.PromptDeliverySteer, "", types.SystemTurn(types.SystemTurnPRSettled)); err != nil {
 		log.Error().Err(err).Str("task_id", task.ID).Str("pr_id", pr.PRID).Msg("completion: failed to tell agent about settled PR")
 	}
 }

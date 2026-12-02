@@ -514,9 +514,10 @@ func (apiServer *HelixAPIServer) authorizeSyncEntryTargets(ctx context.Context, 
 // enqueueAgentMessage is the single server-side entry point for sending a
 // message to an agent. It inserts a pending prompt_history_entries row for the
 // session and nudges the session-scoped poller — the same mechanism the
-// frontend uses via syncPromptHistory. interrupt=false defers until the agent
-// is idle; interrupt=true is delivered as a proper interrupt (cancel current
-// turn, respecting the boot barrier). notifyUserID, when non-empty, is the user
+// frontend uses via syncPromptHistory. delivery picks how it reaches a busy
+// agent: queue defers until idle, steer lands in the running turn when the
+// agent supports steering (else waits like queue), interrupt cancels the
+// current turn (respecting the boot barrier). Automated notifications steer. notifyUserID, when non-empty, is the user
 // the response should be streamed to (design-review commenter); it is carried on
 // the row and registered as a commenter mapping at dispatch. specTaskID is
 // optional — general session sends (e.g. org bots) omit it.
@@ -526,8 +527,8 @@ func (apiServer *HelixAPIServer) authorizeSyncEntryTargets(ctx context.Context, 
 // session/prompts mid-turn.
 // Returns the created prompt-history entry ID so callers that need to correlate
 // the eventual response (e.g. the design-review comment path) can link to it.
-func (apiServer *HelixAPIServer) enqueueAgentMessage(ctx context.Context, sessionID, message string, interrupt bool, notifyUserID, specTaskID string, provenance types.TurnProvenance) (string, error) {
-	promptID, err := apiServer.persistQueuedPrompt(ctx, sessionID, message, interrupt, notifyUserID, specTaskID, provenance)
+func (apiServer *HelixAPIServer) enqueueAgentMessage(ctx context.Context, sessionID, message string, delivery types.PromptDelivery, notifyUserID, specTaskID string, provenance types.TurnProvenance) (string, error) {
+	promptID, err := apiServer.persistQueuedPrompt(ctx, sessionID, message, delivery, notifyUserID, specTaskID, provenance)
 	if err != nil {
 		return "", err
 	}
@@ -571,7 +572,7 @@ func (apiServer *HelixAPIServer) resolveSpecTaskIDForSession(ctx context.Context
 // comment.PromptID so the dispatch-time backfill can find it) use this + an
 // explicit nudgeSessionQueue once their link is saved, closing the race where
 // the async poller could dispatch before the link exists.
-func (apiServer *HelixAPIServer) persistQueuedPrompt(ctx context.Context, sessionID, message string, interrupt bool, notifyUserID, specTaskID string, provenance types.TurnProvenance) (string, error) {
+func (apiServer *HelixAPIServer) persistQueuedPrompt(ctx context.Context, sessionID, message string, delivery types.PromptDelivery, notifyUserID, specTaskID string, provenance types.TurnProvenance) (string, error) {
 	if err := provenance.Validate(); err != nil {
 		return "", fmt.Errorf("enqueueAgentMessage: %w", err)
 	}
@@ -580,6 +581,10 @@ func (apiServer *HelixAPIServer) persistQueuedPrompt(ctx context.Context, sessio
 	}
 	if message == "" {
 		return "", fmt.Errorf("enqueueAgentMessage: message is required")
+	}
+	interrupt, steer, err := delivery.Flags()
+	if err != nil {
+		return "", fmt.Errorf("enqueueAgentMessage: %w", err)
 	}
 
 	session, err := apiServer.Store.GetSession(ctx, sessionID)
@@ -609,6 +614,7 @@ func (apiServer *HelixAPIServer) persistQueuedPrompt(ctx context.Context, sessio
 		Content:      message,
 		Status:       "pending",
 		Interrupt:    interrupt,
+		Steer:        steer,
 		NotifyUserID: notifyUserID,
 		Provenance:   provenance,
 	}
@@ -619,7 +625,7 @@ func (apiServer *HelixAPIServer) persistQueuedPrompt(ctx context.Context, sessio
 	log.Info().
 		Str("session_id", sessionID).
 		Str("prompt_id", entry.ID).
-		Bool("interrupt", interrupt).
+		Str("delivery", string(delivery)).
 		Str("spec_task_id", specTaskID).
 		Msg("✉️  [QUEUE] Enqueued agent message")
 

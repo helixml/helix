@@ -2774,7 +2774,7 @@ func (s *HelixAPIServer) sendSessionMessage(_ http.ResponseWriter, r *http.Reque
 	// Enqueue onto the session-scoped prompt queue (the single sender path).
 	// interrupt honours the caller's request; org bots pass false and thereby get
 	// proper busy-defer (previously they hit the direct path with no busy-check).
-	promptID, err := s.enqueueAgentMessage(ctx, sessionID, body.Content, body.Interrupt, body.NotifyUserID, "", provenance)
+	promptID, err := s.enqueueAgentMessage(ctx, sessionID, body.Content, types.PromptDeliveryFromInterrupt(body.Interrupt), body.NotifyUserID, "", provenance)
 	if err != nil {
 		log.Error().Err(err).Str("session_id", sessionID).Msg("Failed to queue session message")
 		return nil, system.NewHTTPError500(fmt.Sprintf("failed to queue session message: %v", err))

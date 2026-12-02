@@ -118,7 +118,7 @@ func (s *SpecDrivenTaskService) StageUploadedAttachments(ctx context.Context, ta
 	// agent has already been told.
 	if len(newlyArrived) > 0 && task.PlanningSessionID != "" && s.EnqueueMessageToAgent != nil {
 		note := buildAttachmentAddedNote(newlyArrived, GetTaskDirName(task))
-		if err := s.EnqueueMessageToAgent(ctx, task, note, false, task.CreatedBy, types.TriggeredBySystemTurn(types.SystemTurnAttachmentAdded, uploader)); err != nil {
+		if err := s.EnqueueMessageToAgent(ctx, task, note, types.PromptDeliverySteer, task.CreatedBy, types.TriggeredBySystemTurn(types.SystemTurnAttachmentAdded, uploader)); err != nil {
 			return fmt.Errorf("enqueue attachment-added note: %w", err)
 		}
 	}

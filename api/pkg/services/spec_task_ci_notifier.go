@@ -29,15 +29,15 @@ type EnqueueCINotifier struct {
 }
 
 // NewEnqueueCINotifier returns a CINotifier that enqueues CI messages.
-// interrupt is always true: a CI pass/fail is worth surfacing to the agent
-// immediately (cancel the current turn, respecting the boot barrier, then send)
-// so it learns of failing tests straight away, even mid-turn. CI results are not
-// coalesced — each transition is delivered as its own interrupt.
+// Delivery is steer: the agent learns of a CI pass/fail at its next step
+// without its current turn being cancelled (an interrupt reads to the agent as
+// "stop what you're doing"). Agents that cannot steer get it when the turn
+// ends. CI results are not coalesced — each transition is its own message.
 func NewEnqueueCINotifier(enqueue SpecTaskMessageEnqueuer) *EnqueueCINotifier {
 	return &EnqueueCINotifier{enqueue: enqueue}
 }
 
-// NotifyCIResult enqueues the CI message to the agent as an interrupt.
+// NotifyCIResult enqueues the CI message to the agent as a steer.
 func (n *EnqueueCINotifier) NotifyCIResult(
 	ctx context.Context,
 	task *types.SpecTask,
@@ -47,5 +47,5 @@ func (n *EnqueueCINotifier) NotifyCIResult(
 	if n == nil || n.enqueue == nil {
 		return nil
 	}
-	return n.enqueue(ctx, task, message, true, "", types.SystemTurn(types.SystemTurnCIStatus))
+	return n.enqueue(ctx, task, message, types.PromptDeliverySteer, "", types.SystemTurn(types.SystemTurnCIStatus))
 }

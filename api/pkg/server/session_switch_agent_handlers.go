@@ -263,7 +263,7 @@ func (apiServer *HelixAPIServer) transitionSpecTaskToImplementation(
 		// Same thread, same agent, same container. interrupt=false defers
 		// behind an in-flight planning turn instead of interleaving two
 		// prompts on one ACP thread.
-		return apiServer.enqueueSpecTaskAgentMessage(ctx, task, prompt, false, "",
+		return apiServer.enqueueSpecTaskAgentMessage(ctx, task, prompt, types.PromptDeliveryQueue, "",
 			types.TriggeredBySystemTurn(types.SystemTurnImplementationPrompt, task.QueuedBy))
 	}
 

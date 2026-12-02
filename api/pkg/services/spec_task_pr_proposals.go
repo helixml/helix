@@ -870,7 +870,7 @@ func (s *PRProposalService) notifyAgent(ctx context.Context, owner proposalOwner
 	}
 	var err error
 	if owner.task != nil {
-		err = s.enqueue(ctx, owner.task, msg, false, "", provenance)
+		err = s.enqueue(ctx, owner.task, msg, types.PromptDeliverySteer, "", provenance)
 	} else {
 		err = s.orgBots.NotifyPRBot(ctx, owner.bot.OrganizationID, owner.bot.BotID, msg, provenance)
 	}

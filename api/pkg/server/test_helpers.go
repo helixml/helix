@@ -151,7 +151,7 @@ func (s *HelixAPIServer) SendChatMessageWithInterrupt(sessionID, message, reques
 // a live Zed binary. Returns the queue-entry (prompt) id. The drain is
 // synchronous so tests observe the outcome deterministically without polling.
 func (s *HelixAPIServer) EnqueueQueuedPrompt(sessionID, message string, interrupt bool) (string, error) {
-	promptID, err := s.persistQueuedPrompt(context.Background(), sessionID, message, interrupt, "", "", testHarnessTurn)
+	promptID, err := s.persistQueuedPrompt(context.Background(), sessionID, message, types.PromptDeliveryFromInterrupt(interrupt), "", "", testHarnessTurn)
 	if err != nil {
 		return "", err
 	}

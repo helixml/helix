@@ -647,7 +647,7 @@ func (s *HelixAPIServer) submitDesignReview(w http.ResponseWriter, r *http.Reque
 		// interrupt=true: reviewer-driven feedback should preempt any in-flight agent turn,
 		// matching the comment-queue semantic.
 		message := services.BuildRevisionInstructionPrompt(specTask, req.OverallComment)
-		err = s.enqueueSpecTaskAgentMessage(ctx, specTask, message, true, user.ID,
+		err = s.enqueueSpecTaskAgentMessage(ctx, specTask, message, types.PromptDeliveryInterrupt, user.ID,
 			types.TriggeredBySystemTurn(types.SystemTurnRevisionRequested, reviewer))
 		if err != nil {
 			log.Error().
@@ -1522,7 +1522,7 @@ func (s *HelixAPIServer) sendCommentToAgentNow(
 	if specTask.PlanningSessionID == "" {
 		return fmt.Errorf("cannot send comment to agent: spec task %s has no planning session", specTask.ID)
 	}
-	promptID, err := s.persistQueuedPrompt(ctx, specTask.PlanningSessionID, promptText, true, comment.CommentedBy, specTask.ID,
+	promptID, err := s.persistQueuedPrompt(ctx, specTask.PlanningSessionID, promptText, types.PromptDeliveryInterrupt, comment.CommentedBy, specTask.ID,
 		types.TriggeredBySystemTurn(types.SystemTurnDesignReviewComment, comment.Provenance))
 	if err != nil {
 		log.Error().
@@ -2010,14 +2010,14 @@ func (s *HelixAPIServer) backfillCommentLinkageForPrompt(ctx context.Context, pr
 
 // enqueueSpecTaskAgentMessage is the spec-task-shaped SpecTaskMessageEnqueuer:
 // it enqueues onto the session-scoped prompt queue for the task's canonical
-// planning session. Delivery is async (the poller dispatches when idle, or
-// cancels-then-sends for interrupt=true) — this is the single sender path that
+// planning session. Delivery is async (see enqueueAgentMessage for how each
+// PromptDelivery reaches a busy agent) — this is the single sender path that
 // replaces the old immediate direct dispatch.
-func (s *HelixAPIServer) enqueueSpecTaskAgentMessage(ctx context.Context, task *types.SpecTask, message string, interrupt bool, notifyUserID string, provenance types.TurnProvenance) error {
+func (s *HelixAPIServer) enqueueSpecTaskAgentMessage(ctx context.Context, task *types.SpecTask, message string, delivery types.PromptDelivery, notifyUserID string, provenance types.TurnProvenance) error {
 	if task.PlanningSessionID == "" {
 		return fmt.Errorf("cannot enqueue message: spec task %s has no planning session", task.ID)
 	}
-	_, err := s.enqueueAgentMessage(ctx, task.PlanningSessionID, message, interrupt, notifyUserID, task.ID, provenance)
+	_, err := s.enqueueAgentMessage(ctx, task.PlanningSessionID, message, delivery, notifyUserID, task.ID, provenance)
 	return err
 }
 

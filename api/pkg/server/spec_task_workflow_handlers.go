@@ -267,8 +267,8 @@ func (s *HelixAPIServer) approveImplementation(w http.ResponseWriter, r *http.Re
 				return
 			}
 
-			// interrupt=false: post-merge-failure rebase instruction is system-driven follow-up.
-			err = s.enqueueSpecTaskAgentMessage(context.Background(), specTask, message, false, "", types.TriggeredBySystemTurn(types.SystemTurnRebaseRequired, approver))
+			// Steer: an automated follow-up must not cancel the agent's current turn.
+			err = s.enqueueSpecTaskAgentMessage(context.Background(), specTask, message, types.PromptDeliverySteer, "", types.TriggeredBySystemTurn(types.SystemTurnRebaseRequired, approver))
 			if err != nil {
 				log.Error().
 					Err(err).
@@ -374,9 +374,9 @@ func (s *HelixAPIServer) sendImplementationPushInstruction(ctx context.Context, 
 	go func() {
 		defer s.wg.Done()
 
-		// interrupt=false: the push instruction is a system-driven follow-up, not
-		// reactive feedback — enqueue it to defer behind any in-flight agent turn.
-		err := s.enqueueSpecTaskAgentMessage(context.Background(), specTask, message, false, "", provenance)
+		// Steer: an automated follow-up must not cancel the agent's current
+		// turn; agents that cannot steer get it when the turn ends.
+		err := s.enqueueSpecTaskAgentMessage(context.Background(), specTask, message, types.PromptDeliverySteer, "", provenance)
 		if err != nil {
 			log.Error().
 				Err(err).

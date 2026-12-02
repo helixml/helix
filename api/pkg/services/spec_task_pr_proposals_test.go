@@ -241,8 +241,8 @@ func (s *PRProposalSuite) SetupTest() {
 	s.messages = nil
 	s.provenances = nil
 	s.svc = NewPRProposalService(s.store, s.provider, nil, "http://helix.test")
-	s.svc.SetMessageEnqueuer(func(_ context.Context, _ *types.SpecTask, msg string, interrupt bool, _ string, provenance types.TurnProvenance) error {
-		s.False(interrupt, "proposal outcomes must not interrupt the agent")
+	s.svc.SetMessageEnqueuer(func(_ context.Context, _ *types.SpecTask, msg string, delivery types.PromptDelivery, _ string, provenance types.TurnProvenance) error {
+		s.Equal(types.PromptDeliverySteer, delivery, "automated notifications must steer, not interrupt")
 		s.messages = append(s.messages, msg)
 		s.provenances = append(s.provenances, provenance)
 		return nil
