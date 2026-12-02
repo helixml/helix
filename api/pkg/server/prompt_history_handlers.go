@@ -416,6 +416,17 @@ func (apiServer *HelixAPIServer) processPendingPromptsForSession(ctx context.Con
 				Msg("🧭 [QUEUE] Session is busy and the agent can steer, delivering steer prompt into the running turn")
 			apiServer.processSteerPrompt(ctx, sessionID)
 		} else {
+			if wsLive && latest.PendingQuestion != nil {
+				for _, entry := range entries {
+					if (entry.Status != "pending" && entry.Status != "failed") || entry.Interrupt || !isChatReply(entry) {
+						continue
+					}
+					if err := apiServer.cancelQuestionForChatReply(ctx, latest, entry); err != nil {
+						log.Error().Err(err).Str("session_id", sessionID).Msg("Failed to cancel the pending question for a queued chat message")
+					}
+					break
+				}
+			}
 			log.Debug().
 				Str("session_id", sessionID).
 				Int("queue_count", queueCount).

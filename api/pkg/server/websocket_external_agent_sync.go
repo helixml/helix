@@ -3869,6 +3869,11 @@ func (apiServer *HelixAPIServer) sendQueuedPromptToSession(ctx context.Context, 
 	// message mid-turn (canSteerMidTurn); otherwise they wait like a queued
 	// prompt.
 	threadNotEstablished := session.Metadata.ZedThreadID == ""
+	if !threadNotEstablished {
+		if err := apiServer.cancelPendingQuestionForChatMessage(ctx, session, prompt); err != nil {
+			return err
+		}
+	}
 	steersMidTurn := prompt.Steer && canSteerMidTurn(session)
 	deliversMidTurn := prompt.Interrupt || steersMidTurn
 	// A steer only counts as one when it lands in a running turn; delivered

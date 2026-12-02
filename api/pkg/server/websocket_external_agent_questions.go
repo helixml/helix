@@ -249,3 +249,53 @@ func (apiServer *HelixAPIServer) publishQuestionInteractionUpdate(interaction *t
 	}
 	return apiServer.publishInteractionUpdateToFrontend(interaction.SessionID, session.Owner, interaction)
 }
+
+// cancelPendingQuestionForChatMessage cancels the question the running turn is
+// blocked on when a person sends a chat message instead of answering it. The
+// agent cannot take the message (steered or queued) while it waits on the
+// question: a queued message would wait forever for the turn to end, and a
+// steer splits the turn so the question disappears from the chat while the
+// agent stays blocked on it. The cancel goes through the agent, exactly as the
+// question card's Cancel does, and is credited to the message's sender.
+func (apiServer *HelixAPIServer) cancelPendingQuestionForChatMessage(
+	ctx context.Context,
+	session *types.Session,
+	prompt *types.PromptHistoryEntry,
+) error {
+	if !isChatReply(prompt) {
+		return nil
+	}
+	latest, _, err := apiServer.Store.ListInteractions(ctx, &types.ListInteractionsQuery{
+		SessionID:    session.ID,
+		GenerationID: session.GenerationID,
+		PerPage:      1,
+		Order:        "created DESC, id DESC",
+	})
+	if err != nil {
+		return fmt.Errorf("check for a pending question before delivering prompt %s: %w", prompt.ID, err)
+	}
+	if len(latest) == 0 {
+		return nil
+	}
+	return apiServer.cancelQuestionForChatReply(ctx, latest[0], prompt)
+}
+
+func isChatReply(prompt *types.PromptHistoryEntry) bool {
+	return prompt.Provenance.Origin == types.TurnOriginUser || prompt.Provenance.Origin == types.TurnOriginAPI
+}
+
+func (apiServer *HelixAPIServer) cancelQuestionForChatReply(
+	ctx context.Context,
+	interaction *types.Interaction,
+	prompt *types.PromptHistoryEntry,
+) error {
+	if interaction.State != types.InteractionStateWaiting || interaction.PendingQuestion == nil {
+		return nil
+	}
+	requestID := interaction.PendingQuestion.RequestID
+	err := apiServer.submitQuestionAction(ctx, interaction, requestID, "cancelled", nil, prompt.Provenance)
+	if err != nil && !errors.Is(err, errQuestionActionInFlight) {
+		return fmt.Errorf("cancel pending question %s before delivering prompt %s: %w", requestID, prompt.ID, err)
+	}
+	return nil
+}
