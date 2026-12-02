@@ -887,6 +887,23 @@ const InteractionMarkdown: FC<InteractionMarkdownProps> = ({
           "& .interactionMessage > * + *": {
             marginTop: 1.75,
           },
+          "& h1, & h2, & h3, & h4, & h5, & h6": {
+            fontWeight: TYPOGRAPHY.chatHeading.fontWeight,
+            lineHeight: TYPOGRAPHY.chatHeading.lineHeight,
+          },
+          "& h1": { fontSize: TYPOGRAPHY.chatHeading.h1FontSize },
+          "& h2": { fontSize: TYPOGRAPHY.chatHeading.h2FontSize },
+          "& h3": { fontSize: TYPOGRAPHY.chatHeading.h3FontSize },
+          "& h4, & h5, & h6": {
+            fontSize: TYPOGRAPHY.chatHeading.minorFontSize,
+          },
+          // A heading belongs to the content below it: more room above, less below.
+          "& .interactionMessage > * + :is(h1, h2, h3, h4, h5, h6)": {
+            marginTop: 2.5,
+          },
+          "& .interactionMessage > :is(h1, h2, h3, h4, h5, h6) + *": {
+            marginTop: 0.75,
+          },
           // Empty response entries remain in the DOM, but must not receive
           // spacing of their own.
           "& + [data-chat-markdown][data-chat-markdown-visible='true']": {

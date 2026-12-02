@@ -37,6 +37,7 @@ Consumers:
 | `chatFontSize` / `chatLineHeight` | `0.875rem` / `1.625` | T3's `text-sm leading-relaxed` |
 | `codeFontSize` / `codeLineHeight` | 13px / 1.55 | px so it never scales twice |
 | `inlineCodeFontSize` | `0.75rem` | Stays under the sentence rather than towering over it |
+| `chatHeading` | h1 `1.25em`, h2 `1.125em`, h3–h6 `1em`; weight 600, line-height 1.4 | Relative to chat prose. Without it, chat `#` headings fell back to the browser's 2em (~28px) |
 | `smoothing` | `true` | Grayscale `antialiased`; macOS engines only |
 
 Helix previously defaulted to DM Sans (geometric, wider, larger x-height), which
