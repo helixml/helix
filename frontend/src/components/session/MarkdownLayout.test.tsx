@@ -35,6 +35,33 @@ describe('Markdown chat spacing', () => {
     expect(roots[1]).toHaveStyle({ marginTop: '14px' })
   })
 
+  it('keeps chat headings close to prose size instead of browser-default display type', () => {
+    const { container } = render(
+      <ThemeProvider theme={theme}>
+        <Markdown text={'# Title'} session={session} getFileURL={() => ''} isStreaming={false} />
+      </ThemeProvider>,
+    )
+
+    const root = container.querySelector<HTMLElement>('[data-chat-markdown]')
+    if (!root) throw new Error('markdown root not found')
+    root.innerHTML = [
+      '<div class="interactionMessage">',
+      '<p>Intro</p><h1>Pull request opened</h1><p>Body</p><h2>Section</h2><h4>Minor</h4>',
+      '</div>',
+    ].join('')
+
+    const h1 = container.querySelector<HTMLElement>('h1')!
+    const h2 = container.querySelector<HTMLElement>('h2')!
+    const h4 = container.querySelector<HTMLElement>('h4')!
+    const body = h1.nextElementSibling as HTMLElement
+
+    expect(root).toHaveStyle({ fontSize: '0.875rem' })
+    expect(h1).toHaveStyle({ fontSize: '1.25em', fontWeight: '600', lineHeight: '1.4', marginTop: '20px' })
+    expect(h2).toHaveStyle({ fontSize: '1.125em' })
+    expect(h4).toHaveStyle({ fontSize: '1em' })
+    expect(body).toHaveStyle({ marginTop: '6px' })
+  })
+
   it('uses restrained T3-style inline code and table surfaces', () => {
     const { container } = render(
       <ThemeProvider theme={theme}>
