@@ -69,6 +69,16 @@ func (s *ProviderFailureExplainSuite) TestRecentProviderFailureExplainsAbort() {
 	s.NotContains(got, "Zed.log")
 }
 
+func (s *ProviderFailureExplainSuite) TestContextLengthFailureExplainsAbort() {
+	s.store.EXPECT().ListLLMCalls(gomock.Any(), gomock.Any()).Return([]*types.LLMCall{
+		llmCall(time.Second, `error, status code: 400, message: The input is longer than the model's context length`),
+	}, int64(1), nil)
+
+	got, failure := s.server.maybeExplainProviderFailure(context.Background(), "ses_1", genericAbort)
+	s.Equal(contextLengthFailureMessage, got)
+	s.NotNil(failure)
+}
+
 // A single failure is reported without the "consecutive" clause — claiming a
 // pattern from one data point would be a fabrication.
 func (s *ProviderFailureExplainSuite) TestSingleFailureOmitsAttemptCount() {

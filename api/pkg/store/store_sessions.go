@@ -357,7 +357,7 @@ func (s *PostgresStore) SetSessionProviderRecovery(ctx context.Context, sessionI
 
 func (s *PostgresStore) ClearSessionProviderRecovery(ctx context.Context, sessionID, promptID, interactionID string) (bool, error) {
 	result := s.gdb.WithContext(ctx).Model(&types.Session{}).
-		Where("id = ? AND config->'provider_recovery'->>'prompt_id' = ? AND config->'provider_recovery'->>'interaction_id' = ?", sessionID, promptID, interactionID).
+		Where("id = ? AND config->'provider_recovery'->>'prompt_id' = ? AND COALESCE(config->'provider_recovery'->>'interaction_id', '') = ?", sessionID, promptID, interactionID).
 		Update("config", gorm.Expr("config - 'provider_recovery'"))
 	return result.RowsAffected > 0, result.Error
 }

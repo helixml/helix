@@ -4483,6 +4483,8 @@ const providerFailureLookback = 3 * time.Minute
 
 const maxProviderRecoveryAttempts = 3
 
+const contextLengthFailureMessage = "The conversation exceeded the model's context limit, so this task did not run."
+
 // maybeExplainProviderFailure replaces opaque ACP transport errors with a
 // user-facing provider explanation only when a recent failed LLM call proves it.
 //
@@ -4504,6 +4506,9 @@ func (apiServer *HelixAPIServer) maybeExplainProviderFailure(ctx context.Context
 	failure, ok := apiServer.recentProviderFailure(ctx, helixSessionID)
 	if !ok {
 		return errorMsg, nil
+	}
+	if isContextLengthFailure(failure.call) {
+		return contextLengthFailureMessage, failure.call
 	}
 	return "The AI model was temporarily unavailable, so this task did not run.", failure.call
 }
@@ -4593,6 +4598,12 @@ func (apiServer *HelixAPIServer) recordProviderRecovery(ctx context.Context, int
 	}
 	session, err := apiServer.Store.GetSession(ctx, interaction.SessionID)
 	if err != nil || session.Metadata.OrgWorkerID == "" || !session.Metadata.AutoRestartOnCrash {
+		return false
+	}
+	if isContextLengthFailure(failure) {
+		if _, clearErr := apiServer.clearMatchingProviderRecovery(ctx, session, interaction, failure); clearErr != nil {
+			log.Warn().Err(clearErr).Str("session_id", session.ID).Msg("Failed to clear context length provider recovery")
+		}
 		return false
 	}
 	attempts := 0
