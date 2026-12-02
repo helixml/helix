@@ -56,7 +56,7 @@ func (m transcriptTruncationMode) String() string {
 // result is not indistinguishable from "there was nothing to send".
 type transcriptStats struct {
 	blocks             int
-	skippedNotComplete int
+	skippedInFlight    int
 	skippedForkMarkers int
 	originalBytes      int
 	finalBytes         int
@@ -80,7 +80,10 @@ func serializeTranscript(interactions []*types.Interaction, maxBytes int) string
 // Skips:
 //   - fork_seed / fork_handoff interactions (the seed itself shouldn't
 //     recursively appear; the handoff is meta-prompt, not conversation)
-//   - interactions in non-Complete state (partial / errored turns add noise)
+//   - interactions still in flight (waiting / editing). Interrupted and
+//     errored turns are kept and marked: switching agents interrupts the
+//     running turn first, and dropping it would drop the user's request and
+//     the work done so far.
 func serializeTranscriptWithMode(
 	interactions []*types.Interaction,
 	maxBytes int,
@@ -106,8 +109,8 @@ func serializeTranscriptWithMode(
 			stats.skippedForkMarkers++
 			continue
 		}
-		if in.State != types.InteractionStateComplete {
-			stats.skippedNotComplete++
+		if !transcriptIncludesState(in.State) {
+			stats.skippedInFlight++
 			continue
 		}
 		block := serializeInteractionBlock(in)
@@ -244,11 +247,23 @@ func cutTailOnRuneBoundary(s string, n int) string {
 
 // serializeInteractionBlock formats one complete interaction as a "**User:** …"
 // + "**Assistant:** …" block. Returns "" when both sides are empty.
+func transcriptIncludesState(state types.InteractionState) bool {
+	return state == types.InteractionStateComplete ||
+		state == types.InteractionStateInterrupted ||
+		state == types.InteractionStateError
+}
+
 func serializeInteractionBlock(in *types.Interaction) string {
 	user := strings.TrimSpace(in.PromptMessage)
 	assistant := strings.TrimSpace(serializeAgentResponse(in))
 	if user == "" && assistant == "" {
 		return ""
+	}
+	switch in.State {
+	case types.InteractionStateInterrupted:
+		assistant = strings.TrimSpace(assistant + "\n\n[This turn was interrupted before it finished.]")
+	case types.InteractionStateError:
+		assistant = strings.TrimSpace(assistant + "\n\n[This turn ended with an error.]")
 	}
 	var b strings.Builder
 	if user != "" {
