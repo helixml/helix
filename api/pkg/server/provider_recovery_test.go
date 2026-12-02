@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/helixml/helix/api/pkg/config"
+	"github.com/helixml/helix/api/pkg/controller"
 	"github.com/helixml/helix/api/pkg/store"
 	"github.com/helixml/helix/api/pkg/store/memorystore"
 	"github.com/helixml/helix/api/pkg/types"
@@ -22,14 +23,70 @@ func TestRecoverProviderFailedSession(t *testing.T) {
 		OrgWorkerID:        "chief-of-staff",
 		AutoRestartOnCrash: true,
 		Recovery: &types.ProviderRecovery{
-			Provider: "pe_1", Model: "glm-5.3-flash", PromptID: "prompt_1", FailedAt: now.Add(-2 * time.Second), NextCheckAt: now.Add(-time.Second),
+			Provider: "pe_1", Model: "glm-5.3-flash", PromptID: "prompt_1", InteractionID: "int_1",
+			FailedAt: now.Add(-2 * time.Second), NextCheckAt: now.Add(-time.Second),
 		},
 	}}
+	st.EXPECT().GetInteraction(gomock.Any(), "int_1").Return(nil, store.ErrNotFound)
 	st.EXPECT().RecoverProviderPrompt(gomock.Any(), "ses_1", "prompt_1", gomock.Any(), gomock.Any(), maxProviderRecoveryAttempts).Return(true, nil)
 
 	recovered, err := server.recoverProviderFailedSession(context.Background(), session, []types.OpenAIModel{{ID: "glm-5.3-flash"}}, now, now)
 	require.NoError(t, err)
 	require.True(t, recovered)
+}
+
+func TestRecoverProviderFailedSessionDoesNotResurrectClearedRecovery(t *testing.T) {
+	ctx := context.Background()
+	memory := memorystore.New()
+	now := time.Now()
+	recovery := &types.ProviderRecovery{
+		Provider: "pe_1", Model: "glm-5.3-flash", PromptID: "prompt_1", InteractionID: "int_1",
+		FailedAt: now.Add(-2 * time.Second), NextCheckAt: now.Add(-time.Second),
+	}
+	_, err := memory.CreateSession(ctx, types.Session{ID: "ses_1", Metadata: types.SessionMetadata{
+		OrgWorkerID: "chief-of-staff", AutoRestartOnCrash: true, Recovery: recovery,
+	}})
+	require.NoError(t, err)
+	stale, err := memory.GetSession(ctx, "ses_1")
+	require.NoError(t, err)
+	cleared, err := memory.ClearSessionProviderRecovery(ctx, "ses_1", recovery.PromptID, recovery.InteractionID)
+	require.NoError(t, err)
+	require.True(t, cleared)
+
+	server := &HelixAPIServer{Cfg: &config.ServerConfig{}, Store: memory}
+	recovered, err := server.recoverProviderFailedSession(ctx, stale, []types.OpenAIModel{{ID: "glm-5.3-flash"}}, now, now)
+	require.NoError(t, err)
+	require.False(t, recovered)
+}
+
+func TestRecoverProviderFailedSessionClearsContextLengthFailureAtAttemptLimit(t *testing.T) {
+	ctrl := gomock.NewController(t)
+	st := store.NewMockStore(ctrl)
+	server := &HelixAPIServer{Cfg: &config.ServerConfig{}, Store: st}
+	now := time.Now()
+	interaction := &types.Interaction{
+		ID: "int_1", SessionID: "ses_1", PromptID: "prompt_1", State: types.InteractionStateError,
+		CodeAgentConfigSnapshot: &types.InteractionCodeAgentConfigSnapshot{Provider: "pe_1", Model: "glm-5.3-flash"},
+	}
+	session := &types.Session{ID: interaction.SessionID, Metadata: types.SessionMetadata{
+		OrgWorkerID: "chief-of-staff", AutoRestartOnCrash: true,
+		Recovery: &types.ProviderRecovery{
+			Provider: "pe_1", Model: "glm-5.3-flash", PromptID: interaction.PromptID, InteractionID: interaction.ID,
+			Attempts: maxProviderRecoveryAttempts,
+		},
+	}}
+	failure := &types.LLMCall{
+		InteractionID: interaction.ID, Provider: "pe_1", Model: "glm-5.3-flash",
+		Error: `error, status code: 400, message: The input (923247 tokens) is longer than the model's context length (524288 tokens).`,
+	}
+	st.EXPECT().GetInteraction(gomock.Any(), interaction.ID).Return(interaction, nil)
+	st.EXPECT().ListLLMCalls(gomock.Any(), gomock.Any()).Return([]*types.LLMCall{failure}, int64(1), nil)
+	st.EXPECT().ClearSessionProviderRecovery(gomock.Any(), session.ID, interaction.PromptID, interaction.ID).Return(true, nil)
+
+	recovered, err := server.recoverProviderFailedSession(context.Background(), session, []types.OpenAIModel{{ID: "glm-5.3-flash"}}, now, now)
+	require.NoError(t, err)
+	require.False(t, recovered)
+	require.Nil(t, session.Metadata.Recovery)
 }
 
 func TestRecoverProviderFailedWorkersMatchesGlobalProviderAlias(t *testing.T) {
@@ -105,10 +162,11 @@ func TestRecoverProviderFailedSessionStopsAtAttemptLimit(t *testing.T) {
 		OrgWorkerID:        "chief-of-staff",
 		AutoRestartOnCrash: true,
 		Recovery: &types.ProviderRecovery{
-			Provider: "pe_1", Model: "glm-5.3-flash", PromptID: "prompt_1", Attempts: maxProviderRecoveryAttempts,
+			Provider: "pe_1", Model: "glm-5.3-flash", PromptID: "prompt_1", InteractionID: "int_1", Attempts: maxProviderRecoveryAttempts,
 			FailedAt: now.Add(-2 * time.Second), NextCheckAt: now.Add(-time.Second),
 		},
 	}}
+	st.EXPECT().GetInteraction(gomock.Any(), "int_1").Return(nil, store.ErrNotFound)
 
 	recovered, err := server.recoverProviderFailedSession(context.Background(), session, []types.OpenAIModel{{ID: "glm-5.3-flash"}}, now, now)
 	require.NoError(t, err)
@@ -506,6 +564,84 @@ func TestRecordProviderRecoveryOnlyForAutonomousOrgWorker(t *testing.T) {
 
 	scheduled := server.recordProviderRecovery(context.Background(), &types.Interaction{
 		ID: "int_1", SessionID: "ses_1", PromptID: "prompt_1",
-	}, &types.LLMCall{Provider: "pe_1", Model: "glm-5.3-flash", Created: started, Updated: completed})
+	}, &types.LLMCall{
+		Provider: "pe_1", Model: "glm-5.3-flash", Created: started, Updated: completed,
+		Error: "error, status code: 500, message: provider echoed status code: 400 while checking maximum context length",
+	})
 	require.True(t, scheduled)
+}
+
+func TestRecordProviderRecoverySkipsContextLengthFailure(t *testing.T) {
+	st := store.NewMockStore(gomock.NewController(t))
+	server := &HelixAPIServer{Cfg: &config.ServerConfig{}, Store: st}
+	session := &types.Session{ID: "ses_1", Metadata: types.SessionMetadata{
+		OrgWorkerID: "chief-of-staff", AutoRestartOnCrash: true,
+		Recovery: &types.ProviderRecovery{
+			Provider: "pe_1", Model: "glm-5.3-flash", PromptID: "prompt_1", InteractionID: "int_1",
+		},
+	}}
+	st.EXPECT().GetSession(gomock.Any(), session.ID).Return(session, nil)
+	st.EXPECT().ClearSessionProviderRecovery(gomock.Any(), session.ID, "prompt_1", "int_1").Return(true, nil)
+
+	scheduled := server.recordProviderRecovery(context.Background(), &types.Interaction{
+		ID: "int_1", SessionID: "ses_1", PromptID: "prompt_1",
+	}, &types.LLMCall{
+		Provider: "pe_1", Model: "glm-5.3-flash",
+		Error: `error, status code: 400, message: The input (923247 tokens) is longer than the model's context length (524288 tokens).`,
+	})
+	require.False(t, scheduled)
+	require.Nil(t, session.Metadata.Recovery)
+}
+
+func TestContextLengthFailureDoesNotClearNewerRecovery(t *testing.T) {
+	server := &HelixAPIServer{Cfg: &config.ServerConfig{}, Store: store.NewMockStore(gomock.NewController(t))}
+	session := &types.Session{ID: "ses_1", Metadata: types.SessionMetadata{Recovery: &types.ProviderRecovery{
+		Provider: "pe_1", Model: "glm-5.3-flash", PromptID: "prompt_1", InteractionID: "int_new",
+	}}}
+
+	cleared, err := server.clearMatchingProviderRecovery(context.Background(), session, &types.Interaction{
+		ID: "int_old", PromptID: "prompt_1",
+	}, &types.LLMCall{Provider: "pe_1", Model: "glm-5.3-flash"})
+	require.NoError(t, err)
+	require.False(t, cleared)
+	require.NotNil(t, session.Metadata.Recovery)
+}
+
+func TestCommitTurnErrorReportsContextLengthWithoutProviderRecovery(t *testing.T) {
+	ctrl := gomock.NewController(t)
+	st := store.NewMockStore(ctrl)
+	server := &HelixAPIServer{
+		Cfg: &config.ServerConfig{}, Store: st,
+		Controller: &controller.Controller{Options: controller.Options{Store: st}},
+	}
+	interaction := &types.Interaction{
+		ID: "int_1", SessionID: "ses_1", PromptID: "prompt_1", State: types.InteractionStateError,
+		CodeAgentConfigSnapshot: &types.InteractionCodeAgentConfigSnapshot{Provider: "pe_1", Model: "glm-5.3-flash"},
+	}
+	failure := &types.LLMCall{
+		InteractionID: interaction.ID, Provider: "pe_1", Model: "glm-5.3-flash",
+		Error: `error, status code: 400, message: The input (923247 tokens) is longer than the model's context length (524288 tokens).`,
+	}
+	session := &types.Session{ID: interaction.SessionID, Metadata: types.SessionMetadata{
+		OrgWorkerID: "chief-of-staff", AutoRestartOnCrash: true,
+		Recovery: &types.ProviderRecovery{
+			Provider: "pe_1", Model: "glm-5.3-flash", PromptID: interaction.PromptID, InteractionID: interaction.ID,
+		},
+	}}
+	st.EXPECT().ListLLMCalls(gomock.Any(), gomock.Any()).Return([]*types.LLMCall{failure}, int64(1), nil)
+	st.EXPECT().GetSession(gomock.Any(), session.ID).Return(session, nil)
+	st.EXPECT().ClearSessionProviderRecovery(gomock.Any(), session.ID, interaction.PromptID, interaction.ID).Return(true, nil)
+	st.EXPECT().UpdateInteraction(gomock.Any(), gomock.Any()).DoAndReturn(
+		func(_ context.Context, updated *types.Interaction) (*types.Interaction, error) {
+			require.Equal(t, contextLengthFailureMessage, updated.Error)
+			require.NotContains(t, updated.Error, "available")
+			require.NotContains(t, updated.Error, "try again")
+			return updated, nil
+		},
+	)
+	st.EXPECT().FinishTriggerExecution(gomock.Any(), session.ID, types.TriggerExecutionStatusError, contextLengthFailureMessage).
+		Return(nil, store.ErrNotFound)
+
+	server.commitTurnError(context.Background(), interaction, `agent turn aborted: invalid request format: Bad Request`)
+	require.Nil(t, session.Metadata.Recovery)
 }

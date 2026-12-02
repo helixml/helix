@@ -51,6 +51,14 @@ func writeUpstreamError(w http.ResponseWriter, status int, typ, code, message st
 	}})
 }
 
+func writeTopLevelUpstreamError(w http.ResponseWriter, status int, typ string, code any, message string) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(map[string]any{
+		"object": "error", "message": message, "type": typ, "code": code, "param": nil,
+	})
+}
+
 // newChatServerWithUpstream wires the real handler, controller, provider
 // client and logging middleware to a fake provider at baseURL.
 // providerDeadlineClient bounds each provider call with its own deadline, as
@@ -136,6 +144,23 @@ func TestCreateChatCompletion_UpstreamFailures(t *testing.T) {
 			message: "maximum context length is 8192 tokens",
 		},
 		{
+			name: "400 top-level context length exceeded",
+			upstream: func(w http.ResponseWriter, _ *http.Request) {
+				writeTopLevelUpstreamError(w, http.StatusBadRequest, "BadRequestError", 400, plantedMessage("The input (923247 tokens) is longer than the model's context length (524288 tokens)."))
+			},
+			status: http.StatusBadRequest, errType: "invalid_request_error", code: "context_length_exceeded",
+			message: "longer than the model's context length",
+		},
+		{
+			name:   "400 top-level context length exceeded, streaming",
+			stream: true,
+			upstream: func(w http.ResponseWriter, _ *http.Request) {
+				writeTopLevelUpstreamError(w, http.StatusBadRequest, "BadRequestError", 400, plantedMessage("The input (923247 tokens) is longer than the model's context length (524288 tokens)."))
+			},
+			status: http.StatusBadRequest, errType: "invalid_request_error", code: "context_length_exceeded",
+			message: "longer than the model's context length",
+		},
+		{
 			name: "404 model not found",
 			upstream: func(w http.ResponseWriter, _ *http.Request) {
 				writeUpstreamError(w, http.StatusNotFound, "invalid_request_error", "model_not_found", plantedMessage("The model `test-model` does not exist."))
@@ -187,6 +212,13 @@ func TestCreateChatCompletion_UpstreamFailures(t *testing.T) {
 			name: "500 from upstream",
 			upstream: func(w http.ResponseWriter, _ *http.Request) {
 				writeUpstreamError(w, http.StatusInternalServerError, "server_error", "internal_error", plantedMessage("The server had an error."))
+			},
+			status: http.StatusBadGateway, errType: "upstream_error",
+		},
+		{
+			name: "500 top-level context wording remains upstream failure",
+			upstream: func(w http.ResponseWriter, _ *http.Request) {
+				writeTopLevelUpstreamError(w, http.StatusInternalServerError, "ServerError", 500, "failed while checking maximum context length")
 			},
 			status: http.StatusBadGateway, errType: "upstream_error",
 		},

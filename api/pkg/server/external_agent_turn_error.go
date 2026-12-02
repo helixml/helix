@@ -122,14 +122,19 @@ func (apiServer *HelixAPIServer) commitTurnError(ctx context.Context, interactio
 			Str("interaction_id", interaction.ID).
 			Msg("[TURN] Failed to inspect model provider evidence")
 	}
-	if isOpaqueProviderAbort(errorMsg) && providerFailure != nil {
-		errorMsg = "The AI model was temporarily unavailable, so this task did not run."
-	}
 	if providerFailure != nil {
-		if apiServer.recordProviderRecovery(ctx, interaction, providerFailure) {
-			errorMsg += " The bot will try again automatically when the model is available."
+		if isContextLengthFailure(providerFailure) {
+			errorMsg = contextLengthFailureMessage
+			apiServer.recordProviderRecovery(ctx, interaction, providerFailure)
 		} else {
-			errorMsg += " Try again later."
+			if isOpaqueProviderAbort(errorMsg) {
+				errorMsg = "The AI model was temporarily unavailable, so this task did not run."
+			}
+			if apiServer.recordProviderRecovery(ctx, interaction, providerFailure) {
+				errorMsg += " The bot will try again automatically when the model is available."
+			} else {
+				errorMsg += " Try again later."
+			}
 		}
 	}
 	if updated, _, err := apiServer.settlePendingQuestionAsCancelled(ctx, interaction); err != nil {

@@ -813,14 +813,14 @@ func (c *openAIClientInterceptor) Do(req *http.Request) (*http.Response, error) 
 	// field deserializes correctly regardless of which convention the upstream
 	// provider uses.
 	//
-	// Only wrap successful (2xx) responses. Error bodies are often non-JSON
-	// (e.g. NVIDIA returns plain text "Unauthorized" on 401), and routing them
-	// through the line-buffered scanner hides the real upstream message behind
-	// a JSON parse error like "invalid character 'U' looking for beginning of
-	// value". Letting error bodies pass through unmodified preserves the raw
-	// status text so go-openai can surface it to the caller.
+	// Only route successful (2xx) responses through the line-buffered mapper.
+	// Error bodies are often non-JSON; the structured compatibility rewrite
+	// below leaves those untouched so go-openai can report the provider status.
 	if resp != nil && resp.Body != nil && resp.StatusCode >= 200 && resp.StatusCode < 300 {
 		resp.Body = &reasoningFieldMapper{ReadCloser: resp.Body}
+	}
+	if resp != nil && resp.StatusCode >= 400 {
+		normalizeProviderErrorBody(resp)
 	}
 
 	recordProviderResponse(req.Context(), resp)
@@ -880,6 +880,37 @@ func (c *openAIClientInterceptor) Do(req *http.Request) (*http.Response, error) 
 // logging. Provider error payloads are small; anything larger is not a
 // diagnostic, it is log spam.
 const peekErrorBodyLimit = 2048
+
+// normalizeProviderErrorBody wraps the top-level error object returned by
+// vLLM-compatible providers in the OpenAI error envelope expected by the SDK.
+func normalizeProviderErrorBody(resp *http.Response) {
+	body := peekResponseBody(resp)
+	var raw map[string]json.RawMessage
+	if json.Unmarshal([]byte(body), &raw) != nil || raw["error"] != nil {
+		return
+	}
+	var object string
+	if json.Unmarshal(raw["object"], &object) != nil || object != "error" {
+		return
+	}
+	var apiErr openai.APIError
+	if json.Unmarshal([]byte(body), &apiErr) != nil || apiErr.Message == "" {
+		return
+	}
+	message := strings.ToLower(apiErr.Message)
+	if resp.StatusCode == http.StatusBadRequest && strings.Contains(message, "context length") &&
+		(strings.Contains(message, "longer than") || strings.Contains(message, "maximum")) {
+		apiErr.Type = "invalid_request_error"
+		apiErr.Code = "context_length_exceeded"
+	}
+	normalized, err := json.Marshal(openai.ErrorResponse{Error: &apiErr})
+	if err != nil {
+		return
+	}
+	_ = resp.Body.Close()
+	resp.Body = io.NopCloser(bytes.NewReader(normalized))
+	resp.ContentLength = int64(len(normalized))
+}
 
 // peekResponseBody returns the start of resp.Body for logging and leaves the
 // body fully readable by the caller — the response is handed back to go-openai,
