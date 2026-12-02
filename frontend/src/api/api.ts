@@ -3850,7 +3850,14 @@ export interface TypesCodexAuthTokens {
   access_token?: string;
   account_id?: string;
   id_token?: string;
+  login_owner_id?: string;
+  oauth_provenance?: TypesCodexOAuthProvenance;
   refresh_token?: string;
+}
+
+export interface TypesCodexOAuthProvenance {
+  client_id?: string;
+  issuer?: string;
 }
 
 export interface TypesCodexSubscription {

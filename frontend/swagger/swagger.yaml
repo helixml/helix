@@ -5994,7 +5994,18 @@ definitions:
         type: string
       id_token:
         type: string
+      login_owner_id:
+        type: string
+      oauth_provenance:
+        $ref: '#/definitions/types.CodexOAuthProvenance'
       refresh_token:
+        type: string
+    type: object
+  types.CodexOAuthProvenance:
+    properties:
+      client_id:
+        type: string
+      issuer:
         type: string
     type: object
   types.CodexSubscription:
