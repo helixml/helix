@@ -30,6 +30,7 @@ BASE_ARGS = [
     "--chrome-arg=--disable-extensions",
     "--no-usage-statistics",
     "--no-performance-crux",
+    "--workspace=/",
 ]
 
 
