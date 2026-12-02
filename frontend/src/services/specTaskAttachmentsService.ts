@@ -10,18 +10,6 @@ const SPEC_TASK_ATTACHMENTS_KEY = 'spec-task-attachments'
 export const SPEC_TASK_ATTACHMENT_MAX_BYTES = 100 * 1024 * 1024 // 100 MB
 export const SPEC_TASK_ATTACHMENT_MAX_PER_TASK = 10
 
-export const SPEC_TASK_ATTACHMENT_ACCEPTED_MIME: Record<string, string[]> = {
-  'image/png': ['.png'],
-  'image/jpeg': ['.jpg', '.jpeg'],
-  'image/gif': ['.gif'],
-  'image/webp': ['.webp'],
-  'image/svg+xml': ['.svg'],
-  'application/pdf': ['.pdf'],
-  'text/plain': ['.txt'],
-  'text/markdown': ['.md', '.markdown'],
-  'text/csv': ['.csv'],
-}
-
 // useSpecTaskAttachments fetches the attachment list for a task.
 export function useSpecTaskAttachments(taskId: string | undefined, enabled = true) {
   const api = useApi()

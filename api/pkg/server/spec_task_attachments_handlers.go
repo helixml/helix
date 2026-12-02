@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"mime"
 	"net/http"
 	"path/filepath"
 	"strings"
@@ -100,13 +101,10 @@ func prepareSpecTaskAttachment(name string, body []byte, caption string) (*prepa
 			),
 		}
 	}
+	// Any file type is accepted (Word docs, spreadsheets, archives…): the
+	// download handler serves anything that is not render-safe as a sandboxed
+	// attachment (applyServedFilePolicy), so the type needs no allowlist.
 	mimeType := detectAttachmentMime(filename, body)
-	if !types.SpecTaskAttachmentAllowedMimeTypes[mimeType] {
-		return nil, &specTaskAttachmentInputError{
-			status:  http.StatusBadRequest,
-			message: fmt.Sprintf("unsupported mime type for %s: %s", name, mimeType),
-		}
-	}
 	if mimeType == "image/svg+xml" && svgContainsScript(body) {
 		return nil, &specTaskAttachmentInputError{
 			status:  http.StatusBadRequest,
@@ -649,7 +647,7 @@ func detectAttachmentMime(filename string, body []byte) string {
 		return "text/csv"
 	}
 	if len(body) == 0 {
-		return ""
+		return attachmentMimeByExtension(ext)
 	}
 	head := body
 	if len(head) > 512 {
@@ -661,7 +659,42 @@ func detectAttachmentMime(filename string, body []byte) string {
 	if i := strings.IndexByte(ct, ';'); i > 0 {
 		ct = strings.TrimSpace(ct[:i])
 	}
+	// A sniff only says "zip" or "binary" for Office documents and most other
+	// formats; the extension is more specific there.
+	if ct == "application/zip" || ct == "application/octet-stream" {
+		if byExt := attachmentMimeByExtension(ext); byExt != "application/octet-stream" {
+			return byExt
+		}
+	}
 	return ct
+}
+
+// officeAttachmentMimes covers the formats customers send most, independent of
+// the host OS's MIME table (slim containers often have none).
+var officeAttachmentMimes = map[string]string{
+	".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+	".xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+	".pptx": "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+	".doc":  "application/msword",
+	".xls":  "application/vnd.ms-excel",
+	".ppt":  "application/vnd.ms-powerpoint",
+	".odt":  "application/vnd.oasis.opendocument.text",
+	".ods":  "application/vnd.oasis.opendocument.spreadsheet",
+	".zip":  "application/zip",
+}
+
+// attachmentMimeByExtension names a type from the file extension alone, or
+// application/octet-stream when it is unknown.
+func attachmentMimeByExtension(ext string) string {
+	if t, ok := officeAttachmentMimes[ext]; ok {
+		return t
+	}
+	if byExt := mime.TypeByExtension(ext); byExt != "" {
+		if mediaType, _, err := mime.ParseMediaType(byExt); err == nil {
+			return mediaType
+		}
+	}
+	return "application/octet-stream"
 }
 
 // svgContainsScript runs a cheap case-insensitive substring check for "<script".
