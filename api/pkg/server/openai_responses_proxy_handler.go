@@ -47,7 +47,8 @@ type openAIResponsesEnvelope struct {
 }
 
 type openAIResponsesAPIError struct {
-	Message string `json:"message"`
+	Message string          `json:"message"`
+	Code    json.RawMessage `json:"code"`
 }
 
 type openAIResponsesEvent struct {
@@ -61,6 +62,8 @@ type openAIResponsesProxyResult struct {
 	Usage            *openAIResponsesUsage
 	Model            string
 	Error            string
+	ErrorCode        string
+	StatusCode       int
 	Terminal         bool
 	TimeToFirstToken time.Duration
 }
@@ -220,7 +223,11 @@ func newOpenAIResponsesTransport(tlsSkipVerify bool) http.RoundTripper {
 	return transport
 }
 
-func proxyOpenAIResponsesBody(w http.ResponseWriter, response *http.Response, started time.Time) (openAIResponsesProxyResult, error) {
+func proxyOpenAIResponsesBody(w http.ResponseWriter, response *http.Response, started time.Time) (result openAIResponsesProxyResult, err error) {
+	defer func() {
+		result.StatusCode = response.StatusCode
+	}()
+
 	if !strings.HasPrefix(strings.ToLower(response.Header.Get("Content-Type")), "text/event-stream") {
 		body, err := io.ReadAll(response.Body)
 		if err != nil {
@@ -229,7 +236,7 @@ func proxyOpenAIResponsesBody(w http.ResponseWriter, response *http.Response, st
 		if _, err := w.Write(body); err != nil {
 			return openAIResponsesProxyResult{}, err
 		}
-		result := parseOpenAIResponsesEnvelope(body)
+		result = parseOpenAIResponsesEnvelope(body)
 		result.Response = body
 		result.TimeToFirstToken = time.Since(started)
 		return result, nil
@@ -237,7 +244,6 @@ func proxyOpenAIResponsesBody(w http.ResponseWriter, response *http.Response, st
 
 	flusher, _ := w.(http.Flusher)
 	reader := bufio.NewReader(response.Body)
-	var result openAIResponsesProxyResult
 	for {
 		line, err := reader.ReadBytes('\n')
 		if len(line) > 0 {
@@ -284,6 +290,7 @@ func parseOpenAIResponsesEnvelope(body []byte) openAIResponsesProxyResult {
 	result := openAIResponsesProxyResult{Usage: envelope.Usage, Model: envelope.Model}
 	if envelope.Error != nil {
 		result.Error = envelope.Error.Message
+		result.ErrorCode = parseOpenAIResponsesErrorCode(envelope.Error.Code)
 	}
 	return result
 }
@@ -310,10 +317,12 @@ func parseOpenAIResponsesEvent(line []byte) (openAIResponsesProxyResult, bool) {
 		result.Model = event.Response.Model
 		if event.Response.Error != nil {
 			result.Error = event.Response.Error.Message
+			result.ErrorCode = parseOpenAIResponsesErrorCode(event.Response.Error.Code)
 		}
 	}
 	if event.Error != nil {
 		result.Error = event.Error.Message
+		result.ErrorCode = parseOpenAIResponsesErrorCode(event.Error.Code)
 	}
 	return result, true
 }
@@ -327,6 +336,9 @@ func mergeOpenAIResponsesResult(current, event openAIResponsesProxyResult) openA
 	}
 	if event.Error != "" {
 		current.Error = event.Error
+		current.ErrorCode = event.ErrorCode
+	} else if event.ErrorCode != "" {
+		current.ErrorCode = event.ErrorCode
 	}
 	if len(event.Response) > 0 {
 		current.Response = event.Response
@@ -335,6 +347,31 @@ func mergeOpenAIResponsesResult(current, event openAIResponsesProxyResult) openA
 		current.Terminal = true
 	}
 	return current
+}
+
+func parseOpenAIResponsesErrorCode(raw json.RawMessage) string {
+	var code string
+	if json.Unmarshal(raw, &code) == nil && code == "context_length_exceeded" {
+		return code
+	}
+	return ""
+}
+
+func openAIResponsesLoggedError(result openAIResponsesProxyResult) string {
+	if result.Error == "" && result.ErrorCode == "" {
+		return ""
+	}
+	statusCode := result.StatusCode
+	if statusCode == http.StatusOK && result.ErrorCode == "context_length_exceeded" {
+		statusCode = http.StatusBadRequest
+	}
+	if statusCode < http.StatusBadRequest {
+		return result.Error
+	}
+	if result.ErrorCode != "" {
+		return fmt.Sprintf("error, status code: %d, code: %s, message: %s", statusCode, result.ErrorCode, result.Error)
+	}
+	return fmt.Sprintf("error, status code: %d, message: %s", statusCode, result.Error)
 }
 
 func (s *HelixAPIServer) recordOpenAIResponsesCall(
@@ -408,7 +445,7 @@ func (s *HelixAPIServer) recordOpenAIResponsesCall(
 		TotalCost:          cost.Total(),
 		UserID:             user.ID,
 		Stream:             stream,
-		Error:              result.Error,
+		Error:              openAIResponsesLoggedError(result),
 		FinishReason:       tools.FinishReason,
 		ToolsOffered:       tools.Result.ToolsOffered,
 		ToolCallsReturned:  tools.Result.Calls,
