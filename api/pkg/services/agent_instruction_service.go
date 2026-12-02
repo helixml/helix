@@ -690,11 +690,11 @@ func (s *AgentInstructionService) SendApprovalInstructionMessage(
 		Str("branch_name", task.BranchName).
 		Msg("Sending approval instruction to agent")
 
-	// Enqueue onto the session-scoped prompt queue. interrupt=false: approval
-	// kickoff begins a new phase and should respect the queue (defer until idle).
+	// Enqueue onto the session-scoped prompt queue as a steer: automated
+	// messages never cancel the agent's turn.
 	// userID is carried as notifyUserID so the response streams to the same user
 	// as before.
-	if err := s.enqueuer(ctx, task, message, false, userID, types.TriggeredBySystemTurn(types.SystemTurnImplementationPrompt, task.QueuedBy)); err != nil {
+	if err := s.enqueuer(ctx, task, message, userID, types.TriggeredBySystemTurn(types.SystemTurnImplementationPrompt, task.QueuedBy)); err != nil {
 		return fmt.Errorf("failed to enqueue approval instruction to agent: %w", err)
 	}
 

@@ -1301,6 +1301,7 @@ func (c *inProcHelixClient) SendMessage(ctx context.Context, sessionID, prompt, 
 			SessionID:  sessionID,
 			Content:    prompt,
 			Status:     "reserved",
+			Steer:      true, // like enqueueAgentMessage: automated messages steer
 			Provenance: types.SystemTurn(types.SystemTurnOrgActivation),
 		}
 		created, err := c.server.Store.CreatePromptHistoryEntryIfAbsent(ctx, entry)
@@ -1372,7 +1373,7 @@ func (c *inProcHelixClient) SendMessage(ctx context.Context, sessionID, prompt, 
 			return runtimehelix.DeliveryResult{}, err
 		}
 	}
-	body := SessionMessageRequest{Content: prompt}
+	body := SessionMessageRequest{Content: prompt, Steer: true}
 	r, err := c.newRequest(withSystemTurn(ctx, types.SystemTurn(types.SystemTurnOrgActivation)), http.MethodPost, "/api/v1/sessions/"+sessionID+"/messages", body, map[string]string{"id": sessionID})
 	if err != nil {
 		return runtimehelix.DeliveryResult{}, err

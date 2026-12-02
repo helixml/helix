@@ -232,7 +232,7 @@ func (s *PromptHistoryHandlersSuite) TestPersistQueuedPrompt_CreatesRowWithField
 			return nil
 		})
 
-	promptID, err := s.server.persistQueuedPrompt(context.Background(), sessionID, "hello agent", true, "commenter-1", "spt_1", testHarnessTurn)
+	promptID, err := s.server.persistQueuedPrompt(context.Background(), sessionID, "hello agent", types.PromptDeliveryInterrupt, "commenter-1", "spt_1", testHarnessTurn)
 	s.Require().NoError(err)
 	s.Require().NotEmpty(promptID)
 	s.Require().NotNil(captured)
@@ -248,7 +248,7 @@ func (s *PromptHistoryHandlersSuite) TestPersistQueuedPrompt_CreatesRowWithField
 // TestPersistQueuedPrompt_RequiresSession verifies the enqueue primitive rejects
 // an empty session id rather than silently dropping the message.
 func (s *PromptHistoryHandlersSuite) TestPersistQueuedPrompt_RequiresSession() {
-	_, err := s.server.persistQueuedPrompt(context.Background(), "", "msg", false, "", "", testHarnessTurn)
+	_, err := s.server.persistQueuedPrompt(context.Background(), "", "msg", types.PromptDeliveryQueue, "", "", testHarnessTurn)
 	s.Require().Error(err)
 }
 

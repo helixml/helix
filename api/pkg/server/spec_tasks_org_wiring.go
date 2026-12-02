@@ -30,15 +30,15 @@ func (w specTaskWorkflow) EnsurePullRequests(ctx context.Context, task *types.Sp
 // RequestChanges delivers the reviewer's comment to the task's agent as a
 // revision instruction — the exact mechanism the REST design-review
 // "request_changes" branch uses (BuildRevisionInstructionPrompt +
-// enqueueSpecTaskAgentMessage, interrupt=true). The status transition itself
+// enqueueSpecTaskAgentMessage, which steers). The status transition itself
 // is already persisted by the runtime impl; this only carries the comment.
 func (w specTaskWorkflow) RequestChanges(ctx context.Context, task *types.SpecTask, comment, userID string, provenance types.TurnProvenance) error {
 	message := services.BuildRevisionInstructionPrompt(task, comment)
-	return w.apiServer.enqueueSpecTaskAgentMessage(ctx, task, message, true, userID, provenance)
+	return w.apiServer.enqueueSpecTaskAgentMessage(ctx, task, message, userID, provenance)
 }
 
 func (w specTaskWorkflow) SendAgentMessage(ctx context.Context, task *types.SpecTask, message string, interrupt bool, userID string, provenance types.TurnProvenance) (string, error) {
-	return w.apiServer.enqueueAgentMessage(ctx, task.PlanningSessionID, message, interrupt, userID, task.ID, provenance)
+	return w.apiServer.enqueueAgentMessageAs(ctx, task.PlanningSessionID, message, steerUnlessInterrupt(interrupt), userID, task.ID, provenance)
 }
 
 func (w specTaskWorkflow) CompleteTask(ctx context.Context, task *types.SpecTask) error {
@@ -116,4 +116,14 @@ func (w specTaskWorkflow) loadActorAndSession(ctx context.Context, task *types.S
 		return nil, nil, fmt.Errorf("planning session %s not found", task.PlanningSessionID)
 	}
 	return user, session, nil
+}
+
+// steerUnlessInterrupt is the delivery for a bot's message to a task's agent:
+// steer by default, so the agent is not stopped; interrupt only when the bot
+// explicitly asks for the current turn to be cancelled.
+func steerUnlessInterrupt(interrupt bool) types.PromptDelivery {
+	if interrupt {
+		return types.PromptDeliveryInterrupt
+	}
+	return types.PromptDeliverySteer
 }
