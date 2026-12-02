@@ -58,6 +58,7 @@ func TestGenerateZedMCPConfigUsesPersistentChromeProfile(t *testing.T) {
 			assert.Contains(t, chrome.Args, "--chrome-arg=--ozone-platform=wayland")
 			assert.Contains(t, chrome.Args, "--no-usage-statistics")
 			assert.Contains(t, chrome.Args, "--no-performance-crux")
+			assert.Contains(t, chrome.Args, "--workspace=/")
 		}
 	}
 }
