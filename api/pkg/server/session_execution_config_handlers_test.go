@@ -7,6 +7,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -568,6 +569,49 @@ func TestUpdateSessionExecutionConfigWhileStoppedStaysIdleAndSeedsNextTurn(t *te
 	seededPrompt := srv.maybePrependTranscript(ctx, updated, "first message after start")
 	assert.Contains(t, seededPrompt, "agent reply 1")
 	assert.Contains(t, seededPrompt, "first message after start")
+}
+
+// Switching models while the first turn is still running interrupts that turn.
+// The new agent must still receive the request and the partial work; before the
+// fix the seed was empty and the new agent started with no context.
+func TestUpdateSessionExecutionConfigCarriesInterruptedTurnIntoSeed(t *testing.T) {
+	srv, mem := newForkTestServer(t)
+	ctrl := gomock.NewController(t)
+	executor := external_agent.NewMockExecutor(ctrl)
+	srv.externalAgentExecutor = executor
+	ctx := context.Background()
+	seedCodingAgent(mem, "app_parent", "anthropic", "claude-opus-4-7")
+	session := newOrgChatSession("user_a")
+	session.Metadata.ZedThreadID = "ctx_glm_thread"
+	session.Metadata.ExternalAgentStatus = "stopped"
+	seedParentWithInteractions(t, mem, session, 0)
+	_, err := mem.CreateInteraction(ctx, &types.Interaction{
+		Created:         time.Now(),
+		Updated:         time.Now(),
+		SessionID:       session.ID,
+		UserID:          session.Owner,
+		GenerationID:    session.GenerationID,
+		Mode:            types.SessionModeInference,
+		State:           types.InteractionStateInterrupted,
+		PromptMessage:   "PLANNING INSTRUCTIONS",
+		ResponseMessage: "GLM PARTIAL WORK",
+	})
+	require.NoError(t, err)
+	executor.EXPECT().HasRunningContainer(gomock.Any(), session.ID).Return(false)
+
+	rr := callUpdateSessionExecutionConfig(t, srv, types.User{ID: "user_a", TokenType: types.TokenTypeOIDC}, session.ID,
+		types.SessionExecutionConfigUpdateRequest{
+			CodeAgentOverrides: &types.CodeAgentOverrides{ProviderRef: "anthropic", Model: "claude-sonnet-4-7"},
+		})
+	require.Equal(t, http.StatusOK, rr.Code, rr.Body.String())
+
+	updated, err := mem.GetSession(ctx, session.ID)
+	require.NoError(t, err)
+	firstMessage := srv.maybePrependTranscript(ctx, updated, "Keep going.")
+	assert.Contains(t, firstMessage, "PLANNING INSTRUCTIONS")
+	assert.Contains(t, firstMessage, "GLM PARTIAL WORK")
+	assert.Contains(t, firstMessage, "[This turn was interrupted before it finished.]")
+	assert.True(t, strings.HasSuffix(firstMessage, "Keep going."))
 }
 
 // The session endpoint is the generic one: a SpecTask session writes through to

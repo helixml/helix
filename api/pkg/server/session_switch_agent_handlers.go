@@ -465,14 +465,13 @@ func (apiServer *HelixAPIServer) switchAgentInPlaceForNextTurn(
 	}
 
 	// An empty serialisation from a non-empty interaction list reads exactly
-	// like "there was nothing to send". It is reachable by construction: the
-	// caller cancels in-flight turns before this runs, and serializeTranscript
-	// skips anything not Complete.
+	// like "there was nothing to send". serializeTranscript keeps interrupted
+	// and errored turns, so this means the session had no content to carry.
 	if transcript == "" && len(interactions) > 0 {
 		log.Warn().
 			Str("session_id", session.ID).
 			Int("interactions", len(interactions)).
-			Int("skipped_not_complete", stats.skippedNotComplete).
+			Int("skipped_in_flight", stats.skippedInFlight).
 			Int("skipped_fork_markers", stats.skippedForkMarkers).
 			Msg("switch-agent: serialized an EMPTY transcript from a non-empty interaction list; the new thread starts blind")
 	}
