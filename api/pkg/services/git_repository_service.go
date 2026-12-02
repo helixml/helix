@@ -572,6 +572,12 @@ func (s *GitRepositoryService) CreateRepository(ctx context.Context, request *ty
 			}
 		}
 
+		if len(gitRepo.Branches) == 0 && len(request.InitialFiles) > 0 {
+			if err := s.seedEmptyExternalRepository(ctx, gitRepo, remote, request); err != nil {
+				return nil, err
+			}
+		}
+
 		log.Info().
 			Str("repo_id", repoID).
 			Str("external_url", RedactURLCredentials(gitRepo.ExternalURL)).
@@ -1420,6 +1426,118 @@ func initialFileMode(path string, executable []string) os.FileMode {
 	return 0644
 }
 
+// seedEmptyExternalRepository makes the initial files the first commit of an
+// empty external repository's default branch and pushes it, so the upstream's
+// default branch has them before anything else arrives. A repository with
+// branches is never written to.
+func (s *GitRepositoryService) seedEmptyExternalRepository(ctx context.Context, gitRepo *types.GitRepository, remote upstreamRemote, request *types.GitRepositoryCreateRequest) error {
+	if request.CreatorName == "" || request.CreatorEmail == "" {
+		return fmt.Errorf("creator name and email are required to write initial files")
+	}
+	if gitRepo.DefaultBranch == "" {
+		gitRepo.DefaultBranch = "main"
+	}
+	if err := commitInitialFiles(ctx, gitRepo.LocalPath, gitRepo.DefaultBranch, gitRepo.Name, request.InitialFiles, request.InitialExecutableFiles, request.CreatorName, request.CreatorEmail); err != nil {
+		return fmt.Errorf("failed to write initial files to the empty external repository: %w", err)
+	}
+	if err := SetHEAD(ctx, gitRepo.LocalPath, gitRepo.DefaultBranch); err != nil {
+		return fmt.Errorf("failed to point HEAD at %s: %w", gitRepo.DefaultBranch, err)
+	}
+	if err := pushBranchNative(ctx, gitRepo.LocalPath, remote, gitRepo.DefaultBranch, false); err != nil {
+		return fmt.Errorf("failed to push initial files to the empty external repository: %w", err)
+	}
+	gitRepo.Branches = []string{gitRepo.DefaultBranch}
+	s.markUpstreamHasBranches(gitRepo)
+	log.Info().
+		Str("repo_id", gitRepo.ID).
+		Str("default_branch", gitRepo.DefaultBranch).
+		Int("files", len(request.InitialFiles)).
+		Msg("Seeded empty external repository with initial files")
+	return nil
+}
+
+// commitInitialFiles commits files to branch of the bare repository at
+// repoPath as its first commit, through a temporary working copy.
+func commitInitialFiles(ctx context.Context, repoPath, defaultBranch, repoName string, initialFiles map[string]string, executableFiles []string, userName, userEmail string) error {
+	// Create temporary working directory to add initial files
+	tempClone, err := os.MkdirTemp("", "helix-git-init-*")
+	if err != nil {
+		return fmt.Errorf("failed to create temp directory: %w", err)
+	}
+	defer os.RemoveAll(tempClone)
+
+	// Initialize a new non-bare repo in the temp directory
+	if err := giteagit.InitRepository(ctx, tempClone, false, "sha1"); err != nil {
+		return fmt.Errorf("failed to initialize temp repository: %w", err)
+	}
+
+	// Ensure we have at least one file
+	if len(initialFiles) == 0 {
+		initialFiles = map[string]string{
+			"README.md": fmt.Sprintf("# %s\n", repoName),
+		}
+	}
+
+	// Write initial files to temp clone
+	for filePath, content := range initialFiles {
+		fullPath := filepath.Join(tempClone, filePath)
+		dir := filepath.Dir(fullPath)
+		if err := os.MkdirAll(dir, 0755); err != nil {
+			return fmt.Errorf("failed to create directory %s: %w", dir, err)
+		}
+		if err := os.WriteFile(fullPath, []byte(content), initialFileMode(filePath, executableFiles)); err != nil {
+			return fmt.Errorf("failed to write file %s: %w", filePath, err)
+		}
+	}
+
+	// Add all files using gitea's wrapper
+	if err := giteagit.AddChanges(ctx, tempClone, true); err != nil {
+		return fmt.Errorf("failed to add files: %w", err)
+	}
+
+	// Commit using gitea's wrapper
+	if err := giteagit.CommitChanges(ctx, tempClone, giteagit.CommitChangesOptions{
+		Committer: &giteagit.Signature{
+			Name:  userName,
+			Email: userEmail,
+			When:  time.Now(),
+		},
+		Author: &giteagit.Signature{
+			Name:  userName,
+			Email: userEmail,
+			When:  time.Now(),
+		},
+		Message: "Initial commit",
+	}); err != nil {
+		return fmt.Errorf("failed to commit: %w", err)
+	}
+
+	// Rename branch if needed (native git init creates 'master' by default)
+	currentBranch, err := GetHEADBranch(ctx, tempClone)
+	if err == nil && currentBranch == "master" && defaultBranch == "main" {
+		if err := GitRenameBranch(ctx, tempClone, "master", "main"); err != nil {
+			log.Warn().Err(err).Msg("Failed to rename master to main in temp clone")
+		} else {
+			log.Info().Msg("Renamed temp clone branch from master to main")
+		}
+	}
+
+	// Add the bare repo as a remote and push
+	if err := AddRemote(ctx, tempClone, "origin", repoPath); err != nil {
+		return fmt.Errorf("failed to add remote: %w", err)
+	}
+
+	// Push to bare repo using gitea's Push
+	refspec := fmt.Sprintf("+refs/heads/%s:refs/heads/%s", defaultBranch, defaultBranch)
+	if err := giteagit.Push(ctx, tempClone, giteagit.PushOptions{
+		Remote: "origin",
+		Branch: refspec,
+	}); err != nil {
+		return fmt.Errorf("failed to push to bare repo: %w", err)
+	}
+	return nil
+}
+
 // initializeGitRepository initializes a new git repository with initial files
 // userName and userEmail are required - must be the actual user's credentials for enterprise deployments
 //
@@ -1458,81 +1576,8 @@ func (s *GitRepositoryService) initializeGitRepository(
 			log.Warn().Err(err).Str("default_branch", defaultBranch).Msg("Failed to set HEAD in bare repo")
 		}
 
-		// Create temporary working directory to add initial files
-		tempClone, err := os.MkdirTemp("", "helix-git-init-*")
-		if err != nil {
-			return fmt.Errorf("failed to create temp directory: %w", err)
-		}
-		defer os.RemoveAll(tempClone)
-
-		// Initialize a new non-bare repo in the temp directory
-		if err := giteagit.InitRepository(ctx, tempClone, false, "sha1"); err != nil {
-			return fmt.Errorf("failed to initialize temp repository: %w", err)
-		}
-
-		// Ensure we have at least one file
-		if len(initialFiles) == 0 {
-			initialFiles = map[string]string{
-				"README.md": fmt.Sprintf("# %s\n", repoName),
-			}
-		}
-
-		// Write initial files to temp clone
-		for filePath, content := range initialFiles {
-			fullPath := filepath.Join(tempClone, filePath)
-			dir := filepath.Dir(fullPath)
-			if err := os.MkdirAll(dir, 0755); err != nil {
-				return fmt.Errorf("failed to create directory %s: %w", dir, err)
-			}
-			if err := os.WriteFile(fullPath, []byte(content), initialFileMode(filePath, executableFiles)); err != nil {
-				return fmt.Errorf("failed to write file %s: %w", filePath, err)
-			}
-		}
-
-		// Add all files using gitea's wrapper
-		if err := giteagit.AddChanges(ctx, tempClone, true); err != nil {
-			return fmt.Errorf("failed to add files: %w", err)
-		}
-
-		// Commit using gitea's wrapper
-		if err := giteagit.CommitChanges(ctx, tempClone, giteagit.CommitChangesOptions{
-			Committer: &giteagit.Signature{
-				Name:  userName,
-				Email: userEmail,
-				When:  time.Now(),
-			},
-			Author: &giteagit.Signature{
-				Name:  userName,
-				Email: userEmail,
-				When:  time.Now(),
-			},
-			Message: "Initial commit",
-		}); err != nil {
-			return fmt.Errorf("failed to commit: %w", err)
-		}
-
-		// Rename branch if needed (native git init creates 'master' by default)
-		currentBranch, err := GetHEADBranch(ctx, tempClone)
-		if err == nil && currentBranch == "master" && defaultBranch == "main" {
-			if err := GitRenameBranch(ctx, tempClone, "master", "main"); err != nil {
-				log.Warn().Err(err).Msg("Failed to rename master to main in temp clone")
-			} else {
-				log.Info().Msg("Renamed temp clone branch from master to main")
-			}
-		}
-
-		// Add the bare repo as a remote and push
-		if err := AddRemote(ctx, tempClone, "origin", repoPath); err != nil {
-			return fmt.Errorf("failed to add remote: %w", err)
-		}
-
-		// Push to bare repo using gitea's Push
-		refspec := fmt.Sprintf("+refs/heads/%s:refs/heads/%s", defaultBranch, defaultBranch)
-		if err := giteagit.Push(ctx, tempClone, giteagit.PushOptions{
-			Remote: "origin",
-			Branch: refspec,
-		}); err != nil {
-			return fmt.Errorf("failed to push to bare repo: %w", err)
+		if err := commitInitialFiles(ctx, repoPath, defaultBranch, repoName, initialFiles, executableFiles, userName, userEmail); err != nil {
+			return err
 		}
 
 		// Install pre-receive hook to protect helix-specs from force push
