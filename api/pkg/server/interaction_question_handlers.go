@@ -93,43 +93,77 @@ func (s *HelixAPIServer) forwardQuestionAction(
 	if err != nil {
 		return nil, system.NewHTTPError403("this credential cannot answer agent questions")
 	}
-	if !s.beginQuestionAction(interaction.ID, question.RequestID) {
-		return nil, system.NewHTTPError409(questionActionInFlight)
+	if err := s.submitQuestionAction(ctx, interaction, question.RequestID, outcome, answers, by); err != nil {
+		switch {
+		case errors.Is(err, errQuestionActionInFlight):
+			return nil, system.NewHTTPError409(questionActionInFlight)
+		case errors.Is(err, errQuestionActionUndelivered):
+			return nil, system.NewHTTPError409(unavailable)
+		case errors.Is(err, errQuestionActionNotRecorded):
+			return nil, system.NewHTTPError500("failed to record question response")
+		default:
+			return nil, system.NewHTTPError500("failed to withdraw the undelivered question response")
+		}
+	}
+	return &types.QuestionActionResponse{Status: "accepted"}, nil
+}
+
+var (
+	errQuestionActionInFlight    = errors.New(questionActionInFlight)
+	errQuestionActionNotRecorded = errors.New("failed to record question response")
+	errQuestionActionUndelivered = errors.New("agent did not receive the question response")
+)
+
+// submitQuestionAction records a submission for the pending question and
+// sends it to the agent. The submission is compare-and-set, so a second
+// action in flight gets errQuestionActionInFlight; it is withdrawn again if
+// the send fails, so a later action in the agent's own UI is never credited
+// to by.
+func (s *HelixAPIServer) submitQuestionAction(
+	ctx context.Context,
+	interaction *types.Interaction,
+	requestID string,
+	outcome string,
+	answers map[string]string,
+	by types.TurnProvenance,
+) error {
+	if !s.beginQuestionAction(interaction.ID, requestID) {
+		return errQuestionActionInFlight
 	}
 
 	submission := types.QuestionSubmission{
 		ID:          system.GenerateUUID(),
-		RequestID:   question.RequestID,
+		RequestID:   requestID,
 		Outcome:     outcome,
 		Answers:     answers,
 		By:          by,
 		SubmittedAt: time.Now(),
 	}
-	// The submission write and its withdrawal run detached from the request:
+	// The submission write and its withdrawal run detached from the caller:
 	// a client that disconnects mid-way must not leave a recorded submission
 	// behind that was never delivered (it would credit this caller for what
 	// someone later does in the agent's own UI).
 	storeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 	defer cancel()
-	recorded, err := s.Store.RecordInteractionQuestionSubmission(storeCtx, interaction.ID, interaction.GenerationID, question.RequestID, submission)
+	recorded, err := s.Store.RecordInteractionQuestionSubmission(storeCtx, interaction.ID, interaction.GenerationID, requestID, submission)
 	if err != nil {
-		s.finishQuestionAction(interaction.ID, question.RequestID)
-		return nil, system.NewHTTPError500("failed to record question response")
+		s.finishQuestionAction(interaction.ID, requestID)
+		return fmt.Errorf("%w: %v", errQuestionActionNotRecorded, err)
 	}
 	if !recorded {
-		s.finishQuestionAction(interaction.ID, question.RequestID)
-		return nil, system.NewHTTPError409(questionActionInFlight)
+		s.finishQuestionAction(interaction.ID, requestID)
+		return errQuestionActionInFlight
 	}
 
 	if err := s.sendCommandToExternalAgent(interaction.SessionID, questionCommand(&submission)); err != nil {
-		clearErr := s.Store.ClearInteractionQuestionSubmission(storeCtx, interaction.ID, interaction.GenerationID, question.RequestID, submission.ID)
-		s.finishQuestionAction(interaction.ID, question.RequestID)
+		clearErr := s.Store.ClearInteractionQuestionSubmission(storeCtx, interaction.ID, interaction.GenerationID, requestID, submission.ID)
+		s.finishQuestionAction(interaction.ID, requestID)
 		if clearErr != nil {
-			return nil, system.NewHTTPError500("failed to withdraw the undelivered question response")
+			return fmt.Errorf("withdraw undelivered question response: %w", clearErr)
 		}
-		return nil, system.NewHTTPError409(unavailable)
+		return fmt.Errorf("%w: %v", errQuestionActionUndelivered, err)
 	}
-	return &types.QuestionActionResponse{Status: "accepted"}, nil
+	return nil
 }
 
 const questionActionInFlight = "question is no longer pending or already has a response in flight"

@@ -2219,6 +2219,12 @@ export interface ServerSessionMessageRequest {
   content?: string;
   interrupt?: boolean;
   notify_user_id?: string;
+  /**
+   * Steer delivers the message into the agent's running turn without
+   * cancelling it when the agent supports steering; otherwise it waits for
+   * the turn like a queued message. Mutually exclusive with Interrupt.
+   */
+  steer?: boolean;
 }
 
 export interface ServerSessionMessageResponse {
@@ -2590,13 +2596,13 @@ export enum TransportFieldType {
 
 export enum TransportKind {
   KindGitHub = "github",
-  KindSlack = "slack",
+  KindHelixEvents = "helix_events",
   KindLocal = "local",
-  KindCron = "cron",
-  KindEmail = "email",
   KindGitLab = "gitlab",
   KindWebhook = "webhook",
-  KindHelixEvents = "helix_events",
+  KindCron = "cron",
+  KindSlack = "slack",
+  KindEmail = "email",
 }
 
 export interface TransportResolvedActivation {
@@ -15314,6 +15320,32 @@ export class Api<SecurityDataType extends unknown> extends HttpClient<SecurityDa
       this.request<TypesListOAuthRepositoriesResponse, any>({
         path: `/api/v1/oauth/connections/${id}/repositories`,
         method: "GET",
+        secure: true,
+        format: "json",
+        ...params,
+      }),
+
+    /**
+     * @description Starts the OAuth flow for the caller and returns a single-flow link, valid for two minutes, that binds the browser opening it to the flow and redirects to the provider. For apps that embed Helix and hold the person's own API key.
+     *
+     * @tags oauth
+     * @name V1OauthFlowBrowserTicketCreate
+     * @summary Start an OAuth connection that a popup can finish without a Helix session
+     * @request POST:/api/v1/oauth/flow/browser-ticket/{provider_id}
+     * @secure
+     */
+    v1OauthFlowBrowserTicketCreate: (
+      providerId: string,
+      query?: {
+        /** Comma-separated scopes */
+        scopes?: string;
+      },
+      params: RequestParams = {},
+    ) =>
+      this.request<Record<string, string>, any>({
+        path: `/api/v1/oauth/flow/browser-ticket/${providerId}`,
+        method: "POST",
+        query: query,
         secure: true,
         format: "json",
         ...params,

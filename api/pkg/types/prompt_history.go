@@ -1,6 +1,7 @@
 package types
 
 import (
+	"fmt"
 	"time"
 
 	"gorm.io/gorm"
@@ -59,6 +60,41 @@ type PromptHistoryEntry struct {
 	CreatedAt time.Time  `json:"created_at" gorm:"not null;index"`
 	UpdatedAt time.Time  `json:"updated_at" gorm:"not null"`
 	DeletedAt *time.Time `json:"deleted_at,omitempty" gorm:"index"` // Soft-delete: non-nil means user removed from queue
+}
+
+// PromptDelivery is how a server-enqueued prompt reaches an agent that is
+// mid-turn. It maps onto the entry's Interrupt and Steer flags.
+type PromptDelivery string
+
+const (
+	// PromptDeliveryQueue waits until the running turn finishes.
+	PromptDeliveryQueue PromptDelivery = "queue"
+	// PromptDeliverySteer lands in the running turn without cancelling it when
+	// the agent supports steering, and otherwise waits like a queued prompt.
+	PromptDeliverySteer PromptDelivery = "steer"
+	// PromptDeliveryInterrupt cancels the running turn, then sends.
+	PromptDeliveryInterrupt PromptDelivery = "interrupt"
+)
+
+// PromptDeliveryFromInterrupt maps a caller's interrupt flag to its delivery.
+func PromptDeliveryFromInterrupt(interrupt bool) PromptDelivery {
+	if interrupt {
+		return PromptDeliveryInterrupt
+	}
+	return PromptDeliveryQueue
+}
+
+// Flags returns the entry's Interrupt and Steer values for d.
+func (d PromptDelivery) Flags() (interrupt, steer bool, err error) {
+	switch d {
+	case PromptDeliveryQueue:
+		return false, false, nil
+	case PromptDeliverySteer:
+		return false, true, nil
+	case PromptDeliveryInterrupt:
+		return true, false, nil
+	}
+	return false, false, fmt.Errorf("unknown prompt delivery %q", d)
 }
 
 // BeforeCreate sets up the entry before creation

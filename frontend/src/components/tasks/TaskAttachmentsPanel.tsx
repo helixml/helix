@@ -12,7 +12,6 @@ import InsertDriveFileOutlinedIcon from '@mui/icons-material/InsertDriveFileOutl
 import { FC, useMemo, useRef, useState } from 'react'
 import {
   attachmentContentURL,
-  SPEC_TASK_ATTACHMENT_ACCEPTED_MIME,
   SPEC_TASK_ATTACHMENT_MAX_BYTES,
   SPEC_TASK_ATTACHMENT_MAX_PER_TASK,
   useDeleteSpecTaskAttachment,
@@ -33,10 +32,6 @@ const READ_ONLY_STATUSES: Partial<Record<TypesSpecTaskStatus, true>> = {
   done: true,
   implementation_failed: true,
 } as any
-
-const ACCEPT_ATTR = Object.entries(SPEC_TASK_ATTACHMENT_ACCEPTED_MIME)
-  .flatMap(([mime, exts]) => [mime, ...exts])
-  .join(',')
 
 function humanSize(n: number): string {
   if (n >= 1024 * 1024) return `${(n / 1024 / 1024).toFixed(1)} MB`
@@ -119,7 +114,6 @@ const TaskAttachmentsPanel: FC<TaskAttachmentsPanelProps> = ({ taskId, status })
               id={`task-attach-input-${taskId}`}
               type="file"
               multiple
-              accept={ACCEPT_ATTR}
               style={{ display: 'none' }}
               onChange={(e) => {
                 const files = Array.from(e.target.files || [])

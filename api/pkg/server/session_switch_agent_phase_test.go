@@ -305,7 +305,7 @@ func TestSerializeTranscript_EmptyWhenNothingComplete(t *testing.T) {
 	}
 	out, stats := serializeTranscriptWithMode(interactions, maxTranscriptBytes, truncateMiddleOut)
 	assert.Empty(t, out)
-	assert.Equal(t, 1, stats.skippedNotComplete)
+	assert.Equal(t, 1, stats.skippedInFlight)
 	assert.Equal(t, 1, stats.skippedForkMarkers)
 }
 

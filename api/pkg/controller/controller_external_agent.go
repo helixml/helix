@@ -184,6 +184,12 @@ func (c *Controller) RunExternalAgent(ctx context.Context, req RunExternalAgentR
 			"message":       outgoingMessage,
 			"request_id":    requestID,
 			"agent_name":    agentName,
+			// Steer, like the server's enqueueAgentMessage: if the agent is
+			// mid-turn and supports steering, Zed
+			// injects the message into that turn instead of making it wait;
+			// otherwise (idle, no thread yet, or no steering support) Zed
+			// delivers it as an ordinary follow-up. Never cancels the turn.
+			"steer": true,
 		},
 	}
 

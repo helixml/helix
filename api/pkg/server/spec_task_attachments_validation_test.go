@@ -93,17 +93,15 @@ func TestSpecTaskAttachmentLimits(t *testing.T) {
 	assert.Equal(t, 100*1024*1024, types.SpecTaskInlineAttachmentsMaxBytes)
 }
 
-func TestAllowedMimeTypes(t *testing.T) {
-	for _, mime := range []string{
-		"image/png", "image/jpeg", "image/gif", "image/webp", "image/svg+xml",
-		"application/pdf", "text/plain", "text/markdown", "text/csv",
-	} {
-		assert.True(t, types.SpecTaskAttachmentAllowedMimeTypes[mime], "%s should be allowed", mime)
-	}
-	for _, mime := range []string{
-		"image/bmp", "application/zip", "application/x-executable",
-		"video/mp4", "text/html",
-	} {
-		assert.False(t, types.SpecTaskAttachmentAllowedMimeTypes[mime], "%s should be rejected", mime)
-	}
+func TestAnyAttachmentTypeIsAccepted(t *testing.T) {
+	docx := "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+	// A .docx is a zip container: the sniff says application/zip, the extension wins.
+	zipHeader := []byte("PK\x03\x04\x14\x00\x06\x00")
+	assert.Equal(t, docx, detectAttachmentMime("Processes.docx", zipHeader))
+	assert.Equal(t, "application/zip", detectAttachmentMime("bundle.zip", zipHeader))
+	assert.Equal(t, "application/octet-stream", detectAttachmentMime("blob.unknownext", []byte{0x00, 0x01, 0x02}))
+	assert.Equal(t, "application/octet-stream", detectAttachmentMime("empty.unknownext", nil))
+	// Content sniffing still wins over a misleading extension.
+	png := []byte{0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0}
+	assert.Equal(t, "image/png", detectAttachmentMime("picture.docx", png))
 }

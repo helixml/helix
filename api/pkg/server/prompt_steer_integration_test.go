@@ -160,3 +160,114 @@ func TestSteerPrompt_RetryAfterFailedSend_DoesNotDispatchTwice(t *testing.T) {
 	}
 	require.Equal(t, 1, count, "a retried steer must not create a second interaction")
 }
+
+// Automated notifications are enqueued with steer delivery. On an agent that
+// can steer they land in the running turn without cancelling it.
+func TestSystemNotificationSteer_MidTurn_DoesNotInterrupt(t *testing.T) {
+	srv, mem, conn, sessionID := steerTestSession(t, true)
+	ctx := context.Background()
+
+	promptID, err := srv.persistQueuedPrompt(ctx, sessionID, "Your pull request #1 was merged.", types.PromptDeliverySteer, "", "", types.SystemTurn(types.SystemTurnPRSettled))
+	require.NoError(t, err)
+	srv.processPendingPromptsForSession(ctx, sessionID)
+
+	select {
+	case cmd := <-conn.SendChan:
+		require.Equal(t, "chat_message", cmd.Type)
+		require.Equal(t, true, cmd.Data["steer"])
+		require.Equal(t, false, cmd.Data["interrupt"])
+	case <-time.After(2 * time.Second):
+		t.Fatal("notification was not steered into the running turn")
+	}
+	require.True(t, steerInteraction(t, mem, promptID).Steered)
+	for _, in := range mem.GetAllInteractions() {
+		require.NotEqual(t, types.InteractionStateInterrupted, in.State, "steer must not cancel the running turn")
+	}
+}
+
+// On an agent that cannot steer (e.g. opencode over ACP) an automated
+// notification waits for the running turn to finish, like a queued prompt. It
+// is never upgraded to an interrupt.
+func TestSystemNotificationSteer_SteeringUnsupported_WaitsForTurnEnd(t *testing.T) {
+	srv, mem, conn, sessionID := steerTestSession(t, true)
+	ctx := context.Background()
+	session, err := mem.GetSession(ctx, sessionID)
+	require.NoError(t, err)
+	session.Metadata.AgentSteeringSupported = false
+	require.NoError(t, mem.UpdateSessionMetadata(ctx, sessionID, session.Metadata))
+
+	promptID, err := srv.persistQueuedPrompt(ctx, sessionID, "CI failed", types.PromptDeliverySteer, "", "", types.SystemTurn(types.SystemTurnCIStatus))
+	require.NoError(t, err)
+	srv.processPendingPromptsForSession(ctx, sessionID)
+
+	select {
+	case cmd := <-conn.SendChan:
+		t.Fatalf("notification was sent mid-turn to an agent that cannot steer: %+v", cmd)
+	case <-time.After(200 * time.Millisecond):
+	}
+	var running *types.Interaction
+	for _, in := range mem.GetAllInteractions() {
+		require.NotEqual(t, types.InteractionStateInterrupted, in.State, "the running turn must not be cancelled")
+		if in.State == types.InteractionStateWaiting {
+			running = in
+		}
+	}
+	require.NotNil(t, running, "the running turn must still be in flight")
+
+	running.State = types.InteractionStateComplete
+	_, err = mem.UpdateInteraction(ctx, running)
+	require.NoError(t, err)
+	srv.processPendingPromptsForSession(ctx, sessionID)
+
+	select {
+	case cmd := <-conn.SendChan:
+		require.Equal(t, "chat_message", cmd.Type)
+		require.Equal(t, false, cmd.Data["interrupt"])
+	case <-time.After(2 * time.Second):
+		t.Fatal("notification was not delivered after the turn finished")
+	}
+	require.False(t, steerInteraction(t, mem, promptID).Steered, "delivered to an idle agent it is an ordinary turn")
+}
+
+// enqueueAgentMessage is the one entry point for messages Helix sends on its
+// own initiative; every one of them must steer, never interrupt or queue.
+func TestEnqueueAgentMessage_AlwaysSteers(t *testing.T) {
+	srv, mem, _, sessionID := steerTestSession(t, true)
+	ctx := context.Background()
+
+	promptID, err := srv.enqueueAgentMessage(ctx, sessionID, "Your pull request #1 was merged.", "", "", types.SystemTurn(types.SystemTurnPRSettled))
+	require.NoError(t, err)
+
+	entry, err := mem.GetPromptHistoryEntry(ctx, promptID)
+	require.NoError(t, err)
+	require.True(t, entry.Steer)
+	require.False(t, entry.Interrupt)
+}
+
+// The session-messages API keeps the caller's choice, and rejects asking for
+// both interrupt and steer.
+func TestSessionMessageDelivery(t *testing.T) {
+	cases := []struct {
+		body      SessionMessageRequest
+		interrupt bool
+		steer     bool
+		wantErr   bool
+	}{
+		{SessionMessageRequest{}, false, false, false},
+		{SessionMessageRequest{Steer: true}, false, true, false},
+		{SessionMessageRequest{Interrupt: true}, true, false, false},
+		{SessionMessageRequest{Interrupt: true, Steer: true}, false, false, true},
+	}
+	for _, c := range cases {
+		delivery, err := sessionMessageDelivery(c.body)
+		if c.wantErr {
+			require.Error(t, err)
+			continue
+		}
+		require.NoError(t, err)
+		interrupt, steer, err := delivery.Flags()
+		require.NoError(t, err)
+		require.Equal(t, c.interrupt, interrupt)
+		require.Equal(t, c.steer, steer)
+	}
+}

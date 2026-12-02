@@ -32,7 +32,7 @@ import (
 // RepoPullRequests (repository_id + PR number) → fetch the review's inline
 // comments through the GitRepositoryService (webhook payloads don't include
 // them) → enqueue one normalized message to each matching task's agent via
-// the same prompt-queue path CI results use (interrupt=true).
+// the same prompt-queue path CI results use (steer).
 //
 // Isolation: the signing secret is per-repo (generated at webhook install,
 // stored on the repo row). One org's repo secret can only produce deliveries
@@ -309,7 +309,7 @@ func (s *HelixAPIServer) specTaskGitHubReviewWebhook(w http.ResponseWriter, r *h
 
 // handleGitHubPRReview correlates the review to spec tasks tracking this PR
 // on the delivering repo and enqueues the normalized feedback to each eligible
-// task's agent. Mirrors the CI notifier path (interrupt=true, best-effort per
+// task's agent. Mirrors the CI notifier path (steer, best-effort per
 // task). repoID is the webhook URL's repo — correlation by repository_id
 // inherits the repo row's org ownership, which is the tenant boundary.
 func (s *HelixAPIServer) handleGitHubPRReview(ctx context.Context, repoID string, payload *githubReviewWebhookPayload) error {
@@ -339,10 +339,10 @@ func (s *HelixAPIServer) handleGitHubPRReview(ctx context.Context, repoID string
 		if !specTaskReceivesPRFeedback(task.Status) {
 			continue
 		}
-		// interrupt=true like CI results: a review verdict is worth surfacing
-		// immediately even mid-turn; delivery is queued, so offline agents
-		// still receive it on reconnect.
-		if err := s.enqueueSpecTaskAgentMessage(ctx, task, message, true, "", types.SystemTurn(types.SystemTurnReviewComment)); err != nil {
+		// Steer like CI results: the agent sees the review at its next step
+		// without its turn being cancelled; delivery is queued, so offline
+		// agents still receive it on reconnect.
+		if err := s.enqueueSpecTaskAgentMessage(ctx, task, message, "", types.SystemTurn(types.SystemTurnReviewComment)); err != nil {
 			log.Error().Err(err).
 				Str("spec_task_id", task.ID).
 				Int64("review_id", payload.Review.ID).

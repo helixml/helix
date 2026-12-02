@@ -43,7 +43,6 @@ vi.mock("../../services/specTaskService", () => ({
   useAddLabel: () => ({ mutateAsync: vi.fn() }),
 }));
 vi.mock("../../services/specTaskAttachmentsService", () => ({
-  SPEC_TASK_ATTACHMENT_ACCEPTED_MIME: { "text/plain": [".txt"] },
   SPEC_TASK_ATTACHMENT_MAX_BYTES: 1_000_000,
   SPEC_TASK_ATTACHMENT_MAX_PER_TASK: 10,
   useUploadSpecTaskAttachments: () => ({ mutateAsync: vi.fn() }),
