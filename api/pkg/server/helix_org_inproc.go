@@ -1144,6 +1144,23 @@ func interactionCompleted(interaction *types.Interaction) bool {
 
 const externalAgentStoppedTurnError = "External agent stopped before completing the turn"
 
+func recoverableActivationDeliveryError(interaction *types.Interaction) bool {
+	if interaction == nil || interaction.State != types.InteractionStateError {
+		return false
+	}
+	// The agent never came online, so no work happened and the turn is safe
+	// to replay. Without this a retried activation re-reads the old error
+	// forever instead of delivering again.
+	if interaction.Error == externalAgentStoppedTurnError || interaction.Error == agentNeverConnectedReason {
+		return true
+	}
+	// Zed emits this registration error before it starts the harness command.
+	return strings.HasPrefix(interaction.Error, "agent connect failed: Custom agent server `") &&
+		strings.HasSuffix(interaction.Error, "` is not registered") &&
+		interaction.ResponseMessage == "" && len(interaction.ResponseEntries) == 0 &&
+		len(interaction.ToolCalls) == 0 && interaction.LastZedMessageID == ""
+}
+
 func (c *inProcHelixClient) StartSession(ctx context.Context, params runtimehelix.StartSessionParams) (runtimehelix.DeliveryResult, error) {
 	if params.Prompt == "" {
 		return runtimehelix.DeliveryResult{}, errors.New("StartSession: Prompt is required")
@@ -1271,11 +1288,10 @@ func (c *inProcHelixClient) SendMessage(ctx context.Context, sessionID, prompt, 
 			return runtimehelix.DeliveryResult{}, errors.New(err.Error())
 		}
 		defer c.server.lockPromptDrain(sessionID)()
-		if entry != nil && entry.Status == "sent" && interaction != nil &&
-			interaction.State == types.InteractionStateError && interaction.Error == externalAgentStoppedTurnError {
+		if entry != nil && (entry.Status == "sent" || entry.Status == "sending") && recoverableActivationDeliveryError(interaction) {
 			_, recoverErr := c.server.Store.RecoverFailedPrompt(ctx, sessionID, promptID, interaction.ID)
 			if recoverErr != nil {
-				return runtimehelix.DeliveryResult{}, fmt.Errorf("recover interrupted activation: %w", recoverErr)
+				return runtimehelix.DeliveryResult{}, fmt.Errorf("recover failed activation: %w", recoverErr)
 			}
 		}
 		entry = &types.PromptHistoryEntry{
@@ -1310,10 +1326,6 @@ func (c *inProcHelixClient) SendMessage(ctx context.Context, sessionID, prompt, 
 		if interactionCompleted(interaction) {
 			return runtimehelix.DeliveryResult{SessionID: sessionID, InteractionID: interaction.ID, PromptID: promptID, Completed: true}, nil
 		}
-		if interaction != nil && interaction.State == types.InteractionStateError &&
-			interaction.Error == externalAgentStoppedTurnError && entry.Status != "sent" {
-			previousInteractionID = interaction.ID
-		}
 		if entry.Status == "reserved" {
 			if resetSession {
 				if err := c.ClearSession(ctx, sessionID); err != nil {
@@ -1332,10 +1344,19 @@ func (c *inProcHelixClient) SendMessage(ctx context.Context, sessionID, prompt, 
 			entry.Status = "pending"
 		}
 		if entry.Status == "failed" {
+			if store.PromptRetriesExhausted(entry) {
+				return runtimehelix.DeliveryResult{}, orgactivation.NonRetryable(fmt.Errorf("activation prompt %s will not be retried: %s", promptID, entry.ErrorMessage))
+			}
 			c.server.nudgeSessionQueue(sessionID)
 			return runtimehelix.DeliveryResult{}, fmt.Errorf("activation prompt %s is pending retry", promptID)
 		}
+		if interaction != nil && interaction.State == types.InteractionStateError && entry.Status == "sent" {
+			return runtimehelix.DeliveryResult{}, orgactivation.NonRetryable(fmt.Errorf("activation turn %s failed: %s", interaction.ID, interaction.Error))
+		}
 		if entry.Status == "pending" {
+			if recoverableActivationDeliveryError(interaction) {
+				previousInteractionID = interaction.ID
+			}
 			c.server.nudgeSessionQueue(sessionID)
 		}
 		queuedInteractionID := ""
@@ -1450,7 +1471,7 @@ func (c *inProcHelixClient) SyncAgentProfile(ctx context.Context, sessionID, ses
 		}
 		changed = true
 	}
-	if session.ParentApp != "" {
+	if session.ParentApp != "" && session.Metadata.CodeAgentConfig == nil {
 		app, appErr := c.server.Store.GetApp(ctx, session.ParentApp)
 		if appErr != nil {
 			return fmt.Errorf("get agent app %s for session %s: %w", session.ParentApp, sessionID, appErr)

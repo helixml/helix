@@ -304,7 +304,7 @@ func (w *WaylandInput) MouseMoveAbsolute(x, y float64, extentX, extentY int) err
 	defer w.mu.Unlock()
 
 	if w.closed || w.pointer == nil {
-		return nil
+		return fmt.Errorf("%w: Wayland pointer is not available", errDesktopInputUnavailable)
 	}
 
 	// Convert normalized (0-1) to absolute pixel coordinates
@@ -326,10 +326,6 @@ func (w *WaylandInput) MouseButtonDown(button int) error {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 
-	if w.closed || w.pointer == nil {
-		return nil
-	}
-
 	var btn uint32
 	switch button {
 	case 1:
@@ -339,12 +335,16 @@ func (w *WaylandInput) MouseButtonDown(button int) error {
 	case 3:
 		btn = virtual_pointer.BTN_RIGHT
 	default:
-		return nil
+		return fmt.Errorf("unsupported mouse button %d", button)
+	}
+	if w.closed || w.pointer == nil {
+		return fmt.Errorf("%w: Wayland pointer is not available", errDesktopInputUnavailable)
 	}
 
-	w.pointer.Button(time.Now(), btn, virtual_pointer.BUTTON_STATE_PRESSED)
-	w.pointer.Frame()
-	return nil
+	if err := w.pointer.Button(time.Now(), btn, virtual_pointer.BUTTON_STATE_PRESSED); err != nil {
+		return err
+	}
+	return w.pointer.Frame()
 }
 
 // MouseButtonUp releases a mouse button.
@@ -352,10 +352,6 @@ func (w *WaylandInput) MouseButtonUp(button int) error {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 
-	if w.closed || w.pointer == nil {
-		return nil
-	}
-
 	var btn uint32
 	switch button {
 	case 1:
@@ -365,12 +361,16 @@ func (w *WaylandInput) MouseButtonUp(button int) error {
 	case 3:
 		btn = virtual_pointer.BTN_RIGHT
 	default:
-		return nil
+		return fmt.Errorf("unsupported mouse button %d", button)
+	}
+	if w.closed || w.pointer == nil {
+		return fmt.Errorf("%w: Wayland pointer is not available", errDesktopInputUnavailable)
 	}
 
-	w.pointer.Button(time.Now(), btn, virtual_pointer.BUTTON_STATE_RELEASED)
-	w.pointer.Frame()
-	return nil
+	if err := w.pointer.Button(time.Now(), btn, virtual_pointer.BUTTON_STATE_RELEASED); err != nil {
+		return err
+	}
+	return w.pointer.Frame()
 }
 
 // MouseClick performs a complete click (down + up).

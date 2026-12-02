@@ -347,6 +347,8 @@ func serve(cmd *cobra.Command, cfg *config.ServerConfig) error {
 		return fmt.Errorf("failed to create model info provider: %w", err)
 	}
 
+	baseInfoProvider.StartRefresh(ctx, filepath.Join(cfg.FileStore.LocalFSPath, ".models-dev", "catalog.json.gz"))
+
 	// Dynamic info providers allows overriding the base model prices and model information (defining Helix LLM prices)
 	dynamicInfoProvider := model.NewDynamicModelInfoProvider(postgresStore, baseInfoProvider)
 

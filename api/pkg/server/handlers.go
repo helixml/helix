@@ -1186,7 +1186,12 @@ func (apiServer *HelixAPIServer) createAPIKey(_ http.ResponseWriter, req *http.R
 		}
 		newAPIKey.Name = nameStr
 		newAPIKey.Type = types.APIKeyType(typeStr)
-		newAPIKey.AppID = &sql.NullString{String: apiKeyStr, Valid: true}
+		// An empty app_id means no app: store NULL, since api_keys.app_id
+		// references apps(id) (createFK in store/postgres.go) and an empty
+		// string violates that key.
+		if apiKeyStr != "" {
+			newAPIKey.AppID = &sql.NullString{String: apiKeyStr, Valid: true}
+		}
 	}
 
 	// A scoped key must not mint an unscoped one: the new key would drop the

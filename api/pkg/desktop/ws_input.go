@@ -1,10 +1,14 @@
 package desktop
 
 import (
+	"context"
 	"encoding/binary"
+	"errors"
+	"fmt"
 	"math"
 	"net/http"
 	"sync"
+	"time"
 
 	"github.com/gorilla/websocket"
 )
@@ -30,6 +34,8 @@ const (
 type wsInputState struct {
 	mu sync.Mutex
 }
+
+var errDesktopInputUnavailable = errors.New("desktop input is not ready")
 
 var wsUpgrader = websocket.Upgrader{
 	ReadBufferSize:  1024,
@@ -402,6 +408,16 @@ func (s *Server) handleWSMouseButton(data []byte) {
 
 // handleMouseButtonClick handles a mouse button press/release
 func (s *Server) handleMouseButtonClick(button int, isDown bool) {
+	if err := s.sendMouseButton(context.Background(), button, isDown); err != nil {
+		if errors.Is(err, errDesktopInputUnavailable) {
+			s.logger.Debug("WebSocket mouse button unavailable", "button", button, "err", err)
+		} else {
+			s.logger.Error("WebSocket mouse button failed", "button", button, "err", err)
+		}
+	}
+}
+
+func (s *Server) sendMouseButton(ctx context.Context, button int, isDown bool) error {
 	// Convert button codes to evdev button codes
 	// Input: 1=left, 2=middle, 3=right
 	// Evdev: 272=BTN_LEFT, 273=BTN_RIGHT, 274=BTN_MIDDLE
@@ -422,11 +438,7 @@ func (s *Server) handleMouseButtonClick(button int, isDown bool) {
 	// Try D-Bus RemoteDesktop first (GNOME)
 	if s.conn != nil && s.rdSessionPath != "" {
 		rdSession := s.conn.Object(remoteDesktopBus, s.rdSessionPath)
-		err := rdSession.Call(remoteDesktopSessionIface+".NotifyPointerButton", 0, evdevButton, isDown).Err
-		if err != nil {
-			s.logger.Error("WebSocket mouse button D-Bus call failed", "button", evdevButton, "err", err)
-		}
-		return
+		return rdSession.CallWithContext(ctx, remoteDesktopSessionIface+".NotifyPointerButton", 0, evdevButton, isDown).Err
 	}
 
 	// Fallback to Wayland-native virtual mouse for Sway/wlroots
@@ -437,10 +449,9 @@ func (s *Server) handleMouseButtonClick(button int, isDown bool) {
 		} else {
 			err = s.waylandInput.MouseButtonUp(button)
 		}
-		if err != nil {
-			s.logger.Debug("Wayland virtual mouse button failed", "button", button, "err", err)
-		}
+		return err
 	}
+	return errDesktopInputUnavailable
 }
 
 // handleMouseWheel handles scroll wheel events with smooth scrolling.
@@ -513,39 +524,11 @@ func (s *Server) handleWSMouseAbsoluteWithClient(data []byte, sessionID string, 
 	// Screen dimensions are read from GAMESCOPE_WIDTH/HEIGHT env vars at startup
 	absX := float64(x) / float64(refWidth) * float64(s.screenWidth)
 	absY := float64(y) / float64(refHeight) * float64(s.screenHeight)
-
-	// Try D-Bus RemoteDesktop first (GNOME)
-	if s.conn != nil && s.rdSessionPath != "" {
-		stream := string(s.scStreamPath)
-		if stream == "" {
-			return
-		}
-		rdSession := s.conn.Object(remoteDesktopBus, s.rdSessionPath)
-		err := rdSession.Call(remoteDesktopSessionIface+".NotifyPointerMotionAbsolute", 0, stream, absX, absY).Err
-		if err != nil {
-			s.logger.Error("WebSocket mouse absolute D-Bus call failed", "err", err)
-		}
-		// Continue to broadcast cursor position (don't return early)
-	} else if s.waylandInput != nil {
-		// Fallback to Wayland-native input for Sway/wlroots
-		// WaylandInput converts absolute to relative movement internally
-		//
-		// IMPORTANT: Use LOGICAL dimensions for Sway, not physical!
-		// With scale 2.0, physical 3840x2160 → logical 1920x1080.
-		// The video is captured at physical resolution, so frontend sends physical coords.
-		// We must normalize to 0-1 using physical, then let WaylandInput convert to logical.
-
-		// Normalize using physical dimensions (what the video is captured at)
-		sw := float64(s.screenWidth)
-		sh := float64(s.screenHeight)
-		normX := absX / sw
-		normY := absY / sh
-
-		// WaylandInput was created with logical dimensions, so pass those
-		logicalW := int(sw / s.displayScale)
-		logicalH := int(sh / s.displayScale)
-		if err := s.waylandInput.MouseMoveAbsolute(normX, normY, logicalW, logicalH); err != nil {
-			s.logger.Debug("Wayland virtual mouse absolute failed", "err", err)
+	if err := s.moveMouseAbsolute(context.Background(), absX, absY); err != nil {
+		if errors.Is(err, errDesktopInputUnavailable) {
+			s.logger.Debug("WebSocket mouse absolute unavailable", "err", err)
+		} else {
+			s.logger.Error("WebSocket mouse absolute failed", "err", err)
 		}
 	}
 
@@ -561,6 +544,71 @@ func (s *Server) handleWSMouseAbsoluteWithClient(data []byte, sessionID string, 
 		// receive video at the same resolution and scale independently
 		GetSessionRegistry().BroadcastCursorPosition(sessionID, clientID, int32(absX), int32(absY))
 	}
+}
+
+func (s *Server) moveMouseAbsolute(ctx context.Context, absX, absY float64) error {
+	// Try D-Bus RemoteDesktop first (GNOME)
+	if s.conn != nil && s.rdSessionPath != "" {
+		stream := string(s.scStreamPath)
+		if stream == "" {
+			return fmt.Errorf("%w: screen cast stream is not ready", errDesktopInputUnavailable)
+		}
+		rdSession := s.conn.Object(remoteDesktopBus, s.rdSessionPath)
+		return rdSession.CallWithContext(ctx, remoteDesktopSessionIface+".NotifyPointerMotionAbsolute", 0, stream, absX, absY).Err
+	}
+	if s.waylandInput != nil {
+		sw := float64(s.screenWidth)
+		sh := float64(s.screenHeight)
+		logicalW := int(sw / s.displayScale)
+		logicalH := int(sh / s.displayScale)
+		return s.waylandInput.MouseMoveAbsolute(absX/sw, absY/sh, logicalW, logicalH)
+	}
+	return errDesktopInputUnavailable
+}
+
+// MouseClick injects one compositor-isolated click at absolute screen coordinates.
+func (s *Server) MouseClick(ctx context.Context, x, y float64, button string) error {
+	s.mouseClickMu.Lock()
+	defer s.mouseClickMu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if math.IsNaN(x) || math.IsNaN(y) || x < 0 || x >= float64(s.screenWidth) || y < 0 || y >= float64(s.screenHeight) {
+		return fmt.Errorf("coordinates (%.0f, %.0f) are outside the %dx%d desktop", x, y, s.screenWidth, s.screenHeight)
+	}
+	buttonCode := 1
+	switch button {
+	case "left":
+	case "middle":
+		buttonCode = 2
+	case "right":
+		buttonCode = 3
+	default:
+		return fmt.Errorf("unsupported mouse button %q", button)
+	}
+	if err := s.moveMouseAbsolute(ctx, x, y); err != nil {
+		return err
+	}
+	GetGlobalCursorState().UpdatePosition(int32(x), int32(y))
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	downErr := s.sendMouseButton(ctx, buttonCode, true)
+	if downErr == nil {
+		select {
+		case <-ctx.Done():
+		case <-time.After(10 * time.Millisecond):
+		}
+	}
+	cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Second)
+	defer cancel()
+	if err := s.sendMouseButton(cleanupCtx, buttonCode, false); err != nil {
+		return err
+	}
+	if downErr != nil {
+		return downErr
+	}
+	return nil
 }
 
 // handleWSMouseRelative handles relative mouse movement messages.

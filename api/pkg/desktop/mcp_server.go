@@ -24,6 +24,7 @@ type MCPServer struct {
 	mcpServer     *server.MCPServer
 	httpServer    *server.StreamableHTTPServer
 	screenshotURL string // URL to the local screenshot HTTP endpoint
+	mouseClick    func(context.Context, float64, float64, string) error
 	logger        *slog.Logger
 }
 
@@ -33,6 +34,8 @@ type MCPConfig struct {
 	Port string
 	// ScreenshotURL is the local screenshot endpoint (default: http://localhost:9876/screenshot)
 	ScreenshotURL string
+	// MouseClick injects a click through the desktop's compositor-native input path.
+	MouseClick func(context.Context, float64, float64, string) error
 }
 
 // NewMCPServer creates a new MCP server for desktop tools.
@@ -46,6 +49,7 @@ func NewMCPServer(cfg MCPConfig, logger *slog.Logger) *MCPServer {
 
 	m := &MCPServer{
 		screenshotURL: cfg.ScreenshotURL,
+		mouseClick:    cfg.MouseClick,
 		logger:        logger,
 	}
 
@@ -346,30 +350,14 @@ func (m *MCPServer) handleMouseClick(ctx context.Context, request mcp.CallToolRe
 
 	// Broadcast agent cursor position to all connected clients (before action)
 	GetSessionRegistry().BroadcastAgentCursor(int32(x), int32(y), AgentActionClicking, true)
+	defer GetSessionRegistry().BroadcastAgentCursor(int32(x), int32(y), AgentActionIdle, true)
 
-	// Use ydotool for mouse control
-	// First move, then click
-	moveCmd := exec.CommandContext(ctx, "ydotool", "mousemove", "--absolute", "-x", fmt.Sprintf("%.0f", x), "-y", fmt.Sprintf("%.0f", y))
-	if err := moveCmd.Run(); err != nil {
-		return mcp.NewToolResultError("failed to move mouse: " + err.Error()), nil
+	if m.mouseClick == nil {
+		return mcp.NewToolResultError("desktop input is not ready"), nil
 	}
-
-	// Map button name to ydotool button code
-	buttonCode := "0" // left
-	switch button {
-	case "right":
-		buttonCode = "1"
-	case "middle":
-		buttonCode = "2"
-	}
-
-	clickCmd := exec.CommandContext(ctx, "ydotool", "click", buttonCode)
-	if err := clickCmd.Run(); err != nil {
+	if err := m.mouseClick(ctx, x, y, button); err != nil {
 		return mcp.NewToolResultError("failed to click: " + err.Error()), nil
 	}
-
-	// Broadcast agent cursor as idle after action
-	GetSessionRegistry().BroadcastAgentCursor(int32(x), int32(y), AgentActionIdle, true)
 
 	return mcp.NewToolResultText(fmt.Sprintf("Clicked %s button at (%d, %d)", button, int(x), int(y))), nil
 }

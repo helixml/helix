@@ -229,3 +229,28 @@ func TestCreateAPIKey_AllowedCallers(t *testing.T) {
 		require.NotEmpty(t, key)
 	}
 }
+
+// The account page regenerates the personal key with app_id "". api_keys.app_id
+// references apps(id), so it must be stored as NULL, not as an empty string.
+func TestCreateAPIKey_EmptyAppIDStoredAsNull(t *testing.T) {
+	ctrl := gomock.NewController(t)
+	mockStore := store.NewMockStore(ctrl)
+	server := &HelixAPIServer{
+		Store:      mockStore,
+		Controller: &controller.Controller{Options: controller.Options{Store: mockStore}},
+	}
+	mockStore.EXPECT().CreateAPIKey(gomock.Any(), gomock.Any()).DoAndReturn(
+		func(_ context.Context, key *types.ApiKey) (*types.ApiKey, error) {
+			require.Nil(t, key.AppID)
+			require.Equal(t, types.APIkeytypeAPI, key.Type)
+			return key, nil
+		},
+	)
+
+	session := types.User{ID: "user_1", Type: types.OwnerTypeUser, TokenType: types.TokenTypeSession}
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/api_keys", strings.NewReader(`{"name":"API Key","type":"api","app_id":""}`))
+	req = req.WithContext(setRequestUser(context.Background(), session))
+	key, err := server.createAPIKey(nil, req)
+	require.NoError(t, err)
+	require.NotEmpty(t, key)
+}

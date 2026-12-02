@@ -70,6 +70,7 @@ func main() {
 	if mcpEnabled && !cfg.WorkspaceOnly {
 		mcpCfg := desktop.MCPConfig{
 			ScreenshotURL: fmt.Sprintf("http://localhost:%s/screenshot", cfg.HTTPPort),
+			MouseClick:    server.MouseClick,
 		}
 		mcpServer := desktop.NewMCPServer(mcpCfg, logger)
 		server.SetMCPHandler(mcpServer)

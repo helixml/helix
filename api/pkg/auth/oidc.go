@@ -414,6 +414,7 @@ func (c *OIDCClient) ValidateUserToken(ctx context.Context, accessToken string) 
 			ID:            userInfo.Subject,
 			Username:      userInfo.Subject,
 			OIDCSubject:   userInfo.Subject,
+			Type:          types.OwnerTypeUser,
 			Email:         userInfo.Email,
 			EmailVerified: userInfo.EmailVerified,
 			FullName:      fullName,

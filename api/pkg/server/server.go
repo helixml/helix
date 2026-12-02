@@ -267,6 +267,9 @@ type HelixAPIServer struct {
 	// runnerTokenTunnels maps a RevDial key to the per-runner token that
 	// registered its current tunnel (closeRunnerTokenTunnels).
 	runnerTokenTunnels sync.Map
+	// oauthBrowserKey* sign OAuth browser tickets (oauth_browser_flow.go).
+	oauthBrowserKeyOnce  sync.Once
+	oauthBrowserKeyBytes []byte
 }
 
 func NewServer(
@@ -1132,6 +1135,9 @@ func (apiServer *HelixAPIServer) registerRoutes(ctx context.Context) (*mux.Route
 
 	// Setup OAuth callback route (no auth required)
 	insecureRouter.Handle("/oauth/flow/callback", apiServer.oauthCallbackHandler()).Methods("GET")
+	// A popup opened from an app embedding Helix finishes a flow the app started
+	// with the person's key; the signed ticket is the credential.
+	insecureRouter.Handle("/oauth/flow/browser/{ticket}", apiServer.oauthBrowserFlowHandler()).Methods("GET")
 
 	insecureRouter.HandleFunc("/webhooks/{id}", apiServer.webhookTriggerHandler).Methods(http.MethodPost, http.MethodPut)
 
@@ -1548,6 +1554,7 @@ func (apiServer *HelixAPIServer) registerRoutes(ctx context.Context) (*mux.Route
 
 	adminRouter.HandleFunc("/admin/orgs", apiServer.adminListOrganizations).Methods(http.MethodGet)
 	adminRouter.HandleFunc("/admin/orgs/{id}/plan", apiServer.adminSetOrgPlan).Methods(http.MethodPost)
+	adminRouter.HandleFunc("/admin/models/replace", system.Wrapper(apiServer.adminReplaceModel)).Methods(http.MethodPost)
 	adminRouter.HandleFunc("/admin/service-accounts", system.Wrapper(apiServer.adminCreateServiceAccount)).Methods(http.MethodPost)
 
 	// Request audit trail reads (incident forensics): newest first, filterable.

@@ -786,6 +786,39 @@ const docTemplate = `{
                 }
             }
         },
+        "/api/v1/admin/models/replace": {
+            "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "When a provider stops serving a model, every org default\nruntime, agent, org bot, project, spec task and session that\nstill selects it fails on its next turn. This moves all of them\nto another model on the same provider. The replacement must be\nserved by the provider now. Use dry_run to list them first.",
+                "tags": [
+                    "admin"
+                ],
+                "summary": "Replace a model everywhere it is selected",
+                "parameters": [
+                    {
+                        "description": "Provider and models",
+                        "name": "request",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/types.ReplaceModelRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/types.ReplaceModelResponse"
+                        }
+                    }
+                }
+            }
+        },
         "/api/v1/admin/organization-domains": {
             "get": {
                 "security": [
@@ -26472,6 +26505,10 @@ const docTemplate = `{
                     "description": "ActivationError is the latest completed activation failure. It clears\nwhen a newer activation starts or succeeds.",
                     "type": "string"
                 },
+                "activation_failure_streak": {
+                    "description": "ActivationFailureStreak counts the newest activations that failed in a\nrow. Operator chat turns do not reset it, so repeated bounces of\nscheduled deliveries surface even while the desktop answers chat.",
+                    "type": "integer"
+                },
                 "agent_model": {
                     "type": "string"
                 },
@@ -26533,6 +26570,10 @@ const docTemplate = `{
                 "keep_alive": {
                     "description": "KeepAlive exempts the bot's desktop from idle shutdown. Changed through\nPUT /orgs/{org}/bots/{id}/keep-alive.",
                     "type": "boolean"
+                },
+                "last_activation_failure": {
+                    "description": "LastActivationFailure is the error of the newest failed activation in\nActivationFailureStreak.",
+                    "type": "string"
                 },
                 "legacy_app_id": {
                     "type": "string"
@@ -27926,6 +27967,14 @@ const docTemplate = `{
         "hydra.BotHomeInventory": {
             "type": "object",
             "properties": {
+                "browser_profile": {
+                    "description": "BrowserProfile is the profile declared in .helix/browser.json (see\ndesktop/shared/helix-browser.sh); nil when none is declared, in which\ncase the browser uses .chrome-state.",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/hydra.DeclaredBrowserProfile"
+                        }
+                    ]
+                },
                 "chrome_profiles": {
                     "type": "array",
                     "items": {
@@ -28003,6 +28052,36 @@ const docTemplate = `{
                     "type": "integer"
                 }
             }
+        },
+        "hydra.DeclaredBrowserProfile": {
+            "type": "object",
+            "properties": {
+                "path": {
+                    "type": "string"
+                },
+                "state": {
+                    "$ref": "#/definitions/hydra.DeclaredBrowserProfileState"
+                }
+            }
+        },
+        "hydra.DeclaredBrowserProfileState": {
+            "type": "string",
+            "enum": [
+                "ok",
+                "missing",
+                "outside_workspace",
+                "wrong_identity",
+                "inconsistent",
+                "invalid_declaration"
+            ],
+            "x-enum-varnames": [
+                "DeclaredBrowserProfileOK",
+                "DeclaredBrowserProfileMissing",
+                "DeclaredBrowserProfileOutsideWorkspace",
+                "DeclaredBrowserProfileWrongIdentity",
+                "DeclaredBrowserProfileInconsistent",
+                "DeclaredBrowserProfileInvalidDeclaration"
+            ]
         },
         "hydra.DevContainerStatus": {
             "type": "string",
@@ -31809,23 +31888,23 @@ const docTemplate = `{
         "transport.Kind": {
             "type": "string",
             "enum": [
-                "slack",
                 "github",
+                "slack",
+                "local",
+                "cron",
                 "email",
                 "gitlab",
                 "webhook",
-                "cron",
-                "local",
                 "helix_events"
             ],
             "x-enum-varnames": [
-                "KindSlack",
                 "KindGitHub",
+                "KindSlack",
+                "KindLocal",
+                "KindCron",
                 "KindEmail",
                 "KindGitLab",
                 "KindWebhook",
-                "KindCron",
-                "KindLocal",
                 "KindHelixEvents"
             ]
         },
@@ -32493,7 +32572,7 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "spec_task_id": {
-                    "description": "SpecTaskID is the spec task whose task-confined key created the\nartifact, set by the server from the key and never from the request.\nSuch a key may change or delete only its own task's artifacts, and a\nreader can tell one lane's artifacts from another's. Empty for\nartifacts created any other way.",
+                    "description": "SpecTaskID is the spec task whose task-bound key created the\nartifact, set by the server from the key and never from the request.\nA reader can tell one lane's artifacts from another's. Empty for artifacts\ncreated outside a spec task.",
                     "type": "string"
                 },
                 "subdomain_url": {
@@ -34237,11 +34316,11 @@ const docTemplate = `{
                     }
                 },
                 "max_output_tokens": {
-                    "description": "MaxOutputTokens is the model's max completion tokens\nLooked up from model_info.json, 0 if not found",
+                    "description": "MaxOutputTokens is the model's max completion tokens\nLooked up from the model catalogue, 0 if not found",
                     "type": "integer"
                 },
                 "max_tokens": {
-                    "description": "MaxTokens is the model's context window size (max input tokens)\nLooked up from model_info.json, 0 if not found",
+                    "description": "MaxTokens is the model's context window size (max input tokens)\nLooked up from the model catalogue, 0 if not found",
                     "type": "integer"
                 },
                 "model": {
@@ -36880,6 +36959,10 @@ const docTemplate = `{
                 "status": {
                     "type": "string"
                 },
+                "steered": {
+                    "description": "Steered is true when this turn's prompt was a steer delivered while the\nagent was still working on an earlier turn. The chat labels it, and the\nearlier turn reads as continuing rather than incomplete.",
+                    "type": "boolean"
+                },
                 "summary": {
                     "description": "Summary is a one-line description of this interaction for search/indexing.\nGenerated lazily on first access or via background job.",
                     "type": "string"
@@ -37887,6 +37970,28 @@ const docTemplate = `{
                 },
                 "supports_reasoning_effort": {
                     "type": "boolean"
+                }
+            }
+        },
+        "types.ModelReference": {
+            "type": "object",
+            "properties": {
+                "fields": {
+                    "description": "Fields names the fields holding the model, e.g. \"code_agent_config\".",
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "id": {
+                    "type": "string"
+                },
+                "kind": {
+                    "description": "Kind is org_default, agent, org_bot, project, spec_task or session.",
+                    "type": "string"
+                },
+                "organization_id": {
+                    "type": "string"
                 }
             }
         },
@@ -40033,6 +40138,10 @@ const docTemplate = `{
                     "description": "Status tracks whether this was successfully sent\nValues: \"pending\", \"sent\", \"failed\"",
                     "type": "string"
                 },
+                "steer": {
+                    "description": "Steer delivers this message into the agent's running turn without\ncancelling it, when the agent supports steering. Otherwise it waits for\nthe turn to finish like a queued message. Mutually exclusive with Interrupt.",
+                    "type": "boolean"
+                },
                 "updated_at": {
                     "type": "string"
                 },
@@ -40063,6 +40172,10 @@ const docTemplate = `{
                 },
                 "status": {
                     "type": "string"
+                },
+                "steer": {
+                    "description": "If true, delivered into the running turn when the agent supports it",
+                    "type": "boolean"
                 },
                 "timestamp": {
                     "description": "Unix timestamp in milliseconds",
@@ -40678,6 +40791,38 @@ const docTemplate = `{
                 },
                 "password_confirm": {
                     "type": "string"
+                }
+            }
+        },
+        "types.ReplaceModelRequest": {
+            "type": "object",
+            "properties": {
+                "dry_run": {
+                    "description": "DryRun reports what would change without writing anything.",
+                    "type": "boolean"
+                },
+                "from_model": {
+                    "type": "string"
+                },
+                "provider_ref": {
+                    "type": "string"
+                },
+                "to_model": {
+                    "type": "string"
+                }
+            }
+        },
+        "types.ReplaceModelResponse": {
+            "type": "object",
+            "properties": {
+                "dry_run": {
+                    "type": "boolean"
+                },
+                "references": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/types.ModelReference"
+                    }
                 }
             }
         },
@@ -42558,6 +42703,10 @@ const docTemplate = `{
                 },
                 "agent_handoff_delivered_at": {
                     "type": "string"
+                },
+                "agent_steering_supported": {
+                    "description": "AgentSteeringSupported is reported by Zed for the session's thread: true\nwhen the agent can take a message into its running turn. Without it a\nsteer prompt waits for the turn to finish.",
+                    "type": "boolean"
                 },
                 "agent_switched_at": {
                     "description": "AgentSwitchedAt is set when the agent framework is switched IN PLACE on\nthis same session (no fork / new container) — see\ndesign/tasks/002111_so-we-recently-added-a/design.md. It marks that a\nfork_seed interaction carrying the prior thread's transcript exists on\nTHIS session, so maybePrependTranscript seeds the new Zed thread even\nthough ParentSessionID is empty (the session continues from itself).",
@@ -46762,6 +46911,14 @@ const docTemplate = `{
                 "provider": {
                     "type": "string"
                 },
+                "provider_kind": {
+                    "description": "ProviderKind says who a provider row was paid through; set on provider rows only.",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/types.UsageProviderKind"
+                        }
+                    ]
+                },
                 "request_size_bytes": {
                     "type": "integer"
                 },
@@ -46913,9 +47070,29 @@ const docTemplate = `{
                 }
             }
         },
+        "types.UsageProviderKind": {
+            "type": "string",
+            "enum": [
+                "helix",
+                "added",
+                "local",
+                "subscription",
+                "unknown"
+            ],
+            "x-enum-varnames": [
+                "UsageProviderKindHelix",
+                "UsageProviderKindAdded",
+                "UsageProviderKindLocal",
+                "UsageProviderKindSubscription",
+                "UsageProviderKindUnknown"
+            ]
+        },
         "types.UsageProviderTimeSeries": {
             "type": "object",
             "properties": {
+                "kind": {
+                    "$ref": "#/definitions/types.UsageProviderKind"
+                },
                 "metrics": {
                     "type": "array",
                     "items": {

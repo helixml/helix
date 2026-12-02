@@ -427,10 +427,17 @@ function build() {
   docker compose -f docker-compose.dev.yaml "${COMPOSE_TLS_OVERLAY_ARGS[@]}" build
 }
 
-function static-compile() {
-  export CGO_ENABLED=0
-  go build -ldflags '-extldflags "-static"' -o helix .
-}
+function static-compile() (
+  local catalog_build_dir
+  catalog_build_dir="$(mktemp -d)"
+  trap 'rm -f "$catalog_build_dir/catalog.json.gz" "$catalog_build_dir/overlay.json"; rmdir "$catalog_build_dir"' EXIT
+
+  go run ./api/tools/model-catalog "$catalog_build_dir/catalog.json.gz"
+  jq -n --arg source "$DIR/api/pkg/model/models_dev.json.gz" \
+    --arg snapshot "$catalog_build_dir/catalog.json.gz" \
+    '{Replace: {($source): $snapshot}}' > "$catalog_build_dir/overlay.json"
+  CGO_ENABLED=0 go build -overlay "$catalog_build_dir/overlay.json" -ldflags '-extldflags "-static"' -o helix .
+)
 
 # Background helper used by build-zed (and other long Rust builds) to keep
 # the helix-api container and sandbox-nvidia streaming pipeline responsive
@@ -1120,6 +1127,10 @@ function build-desktop() {
     exit 1
   fi
 
+  if ! "$DIR/scripts/check-image-layer-depth.sh" "${IMAGE_NAME}:latest"; then
+    return 1
+  fi
+
   # Capture image hash AFTER build
   local IMAGE_HASH_AFTER=$(docker images "${IMAGE_NAME}:latest" --format '{{.ID}}')
 
@@ -1159,7 +1170,9 @@ function build-desktop() {
   # Transfer to running sandbox via local registry
   # Skip if SKIP_DESKTOP_TRANSFER is set (called from build-sandbox)
   if [ -z "${SKIP_DESKTOP_TRANSFER:-}" ]; then
-    transfer-desktop-to-sandbox "$DESKTOP_NAME" "$IMAGE_TAG"
+    if ! transfer-desktop-to-sandbox "$DESKTOP_NAME" "$IMAGE_TAG"; then
+      return 1
+    fi
   fi
 
   echo ""
@@ -1668,7 +1681,8 @@ function build-sandbox() {
     _bs_elapsed "📤 Transferring helix-${desktop} to sandbox..."
     echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
     if ! transfer-desktop-to-sandbox "$desktop"; then
-      echo "⚠️  Failed to transfer helix-${desktop} - continuing anyway"
+      echo "ERROR: Failed to transfer required production desktop helix-${desktop}"
+      return 1
     fi
   done
 

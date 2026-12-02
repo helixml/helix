@@ -438,7 +438,7 @@ func Test_logLLMCall_WithBillingLogger_User(t *testing.T) {
 
 	// Create test request and response
 	req := &openai.ChatCompletionRequest{
-		Model: "gpt-3.5-turbo",
+		Model: "gpt-4o-mini",
 		Messages: []openai.ChatCompletionMessage{
 			{Role: "user", Content: "Hello, world!"},
 		},
@@ -472,7 +472,7 @@ func Test_logLLMCall_WithBillingLogger_User(t *testing.T) {
 	store.EXPECT().UpdateWalletBalance(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).DoAndReturn(
 		func(_ context.Context, walletID string, amount float64, metadata types.TransactionMetadata) (*types.Wallet, error) {
 			// Validate amount
-			assert.Equal(t, -0.08, amount)
+			assert.InDelta(t, -0.03, amount, 1e-12)
 
 			// Wallet
 			assert.Equal(t, "wallet_123", walletID)
@@ -534,7 +534,7 @@ func Test_logLLMCall_WithBillingLogger_Org(t *testing.T) {
 
 	// Create test request and response
 	req := &openai.ChatCompletionRequest{
-		Model: "gpt-3.5-turbo",
+		Model: "gpt-4o-mini",
 		Messages: []openai.ChatCompletionMessage{
 			{Role: "user", Content: "Hello, world!"},
 		},
@@ -568,7 +568,7 @@ func Test_logLLMCall_WithBillingLogger_Org(t *testing.T) {
 	store.EXPECT().UpdateWalletBalance(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).DoAndReturn(
 		func(_ context.Context, walletID string, amount float64, metadata types.TransactionMetadata) (*types.Wallet, error) {
 			// Validate amount
-			assert.Equal(t, -0.08, amount)
+			assert.InDelta(t, -0.03, amount, 1e-12)
 
 			// Wallet
 			assert.Equal(t, "wallet_123", walletID)

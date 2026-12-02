@@ -99,6 +99,12 @@ export interface ApiBotDTO {
    * when a newer activation starts or succeeds.
    */
   activation_error?: string;
+  /**
+   * ActivationFailureStreak counts the newest activations that failed in a
+   * row. Operator chat turns do not reset it, so repeated bounces of
+   * scheduled deliveries surface even while the desktop answers chat.
+   */
+  activation_failure_streak?: number;
   agent_model?: string;
   agent_runtime?: string;
   /**
@@ -144,6 +150,11 @@ export interface ApiBotDTO {
    * PUT /orgs/{org}/bots/{id}/keep-alive.
    */
   keep_alive?: boolean;
+  /**
+   * LastActivationFailure is the error of the newest failed activation in
+   * ActivationFailureStreak.
+   */
+  last_activation_failure?: string;
   legacy_app_id?: string;
   model?: string;
   /**
@@ -813,6 +824,12 @@ export interface HosthistorySample {
 }
 
 export interface HydraBotHomeInventory {
+  /**
+   * BrowserProfile is the profile declared in .helix/browser.json (see
+   * desktop/shared/helix-browser.sh); nil when none is declared, in which
+   * case the browser uses .chrome-state.
+   */
+  browser_profile?: HydraDeclaredBrowserProfile;
   chrome_profiles?: HydraChromeProfileStatus[];
   top_level_entries?: number;
 }
@@ -843,6 +860,20 @@ export interface HydraContainerBlkioStats {
   read_bytes?: number;
   session_id?: string;
   write_bytes?: number;
+}
+
+export interface HydraDeclaredBrowserProfile {
+  path?: string;
+  state?: HydraDeclaredBrowserProfileState;
+}
+
+export enum HydraDeclaredBrowserProfileState {
+  DeclaredBrowserProfileOK = "ok",
+  DeclaredBrowserProfileMissing = "missing",
+  DeclaredBrowserProfileOutsideWorkspace = "outside_workspace",
+  DeclaredBrowserProfileWrongIdentity = "wrong_identity",
+  DeclaredBrowserProfileInconsistent = "inconsistent",
+  DeclaredBrowserProfileInvalidDeclaration = "invalid_declaration",
 }
 
 export enum HydraDevContainerStatus {
@@ -2558,13 +2589,13 @@ export enum TransportFieldType {
 }
 
 export enum TransportKind {
-  KindSlack = "slack",
   KindGitHub = "github",
+  KindSlack = "slack",
+  KindLocal = "local",
+  KindCron = "cron",
   KindEmail = "email",
   KindGitLab = "gitlab",
   KindWebhook = "webhook",
-  KindCron = "cron",
-  KindLocal = "local",
   KindHelixEvents = "helix_events",
 }
 
@@ -2853,11 +2884,10 @@ export interface TypesArtifact {
   organization_id?: string;
   project_id?: string;
   /**
-   * SpecTaskID is the spec task whose task-confined key created the
+   * SpecTaskID is the spec task whose task-bound key created the
    * artifact, set by the server from the key and never from the request.
-   * Such a key may change or delete only its own task's artifacts, and a
-   * reader can tell one lane's artifacts from another's. Empty for
-   * artifacts created any other way.
+   * A reader can tell one lane's artifacts from another's. Empty for artifacts
+   * created outside a spec task.
    */
   spec_task_id?: string;
   subdomain_url?: string;
@@ -3704,12 +3734,12 @@ export interface TypesCodeAgentConfig {
   input_modalities?: TypesModality[];
   /**
    * MaxOutputTokens is the model's max completion tokens
-   * Looked up from model_info.json, 0 if not found
+   * Looked up from the model catalogue, 0 if not found
    */
   max_output_tokens?: number;
   /**
    * MaxTokens is the model's context window size (max input tokens)
-   * Looked up from model_info.json, 0 if not found
+   * Looked up from the model catalogue, 0 if not found
    */
   max_tokens?: number;
   /** Model is the model identifier (e.g., "claude-sonnet-4-5-latest", "gpt-4o") */
@@ -4979,6 +5009,12 @@ export interface TypesInteraction {
   state?: TypesInteractionState;
   status?: string;
   /**
+   * Steered is true when this turn's prompt was a steer delivered while the
+   * agent was still working on an earlier turn. The chat labels it, and the
+   * earlier turn reads as continuing rather than incomplete.
+   */
+  steered?: boolean;
+  /**
    * Summary is a one-line description of this interaction for search/indexing.
    * Generated lazily on first access or via background job.
    */
@@ -5430,6 +5466,15 @@ export interface TypesModelInfo {
   supported_reasoning_efforts?: string[];
   supports_reasoning?: boolean;
   supports_reasoning_effort?: boolean;
+}
+
+export interface TypesModelReference {
+  /** Fields names the fields holding the model, e.g. "code_agent_config". */
+  fields?: string[];
+  id?: string;
+  /** Kind is org_default, agent, org_bot, project, spec_task or session. */
+  kind?: string;
+  organization_id?: string;
 }
 
 export enum TypesModelType {
@@ -6365,6 +6410,12 @@ export interface TypesPromptHistoryEntry {
    * Values: "pending", "sent", "failed"
    */
   status?: string;
+  /**
+   * Steer delivers this message into the agent's running turn without
+   * cancelling it, when the agent supports steering. Otherwise it waits for
+   * the turn to finish like a queued message. Mutually exclusive with Interrupt.
+   */
+  steer?: boolean;
   updated_at?: string;
   user_id?: string;
 }
@@ -6378,6 +6429,8 @@ export interface TypesPromptHistoryEntrySync {
   queue_position?: number;
   session_id?: string;
   status?: string;
+  /** If true, delivered into the running turn when the agent supports it */
+  steer?: boolean;
   /** Unix timestamp in milliseconds */
   timestamp?: number;
 }
@@ -6665,6 +6718,19 @@ export interface TypesRegisterRequest {
   invitation_token?: string;
   password?: string;
   password_confirm?: string;
+}
+
+export interface TypesReplaceModelRequest {
+  /** DryRun reports what would change without writing anything. */
+  dry_run?: boolean;
+  from_model?: string;
+  provider_ref?: string;
+  to_model?: string;
+}
+
+export interface TypesReplaceModelResponse {
+  dry_run?: boolean;
+  references?: TypesModelReference[];
 }
 
 export interface TypesRepoPR {
@@ -7683,6 +7749,12 @@ export interface TypesSessionMetadata {
    */
   agent_config_applied_at?: string;
   agent_handoff_delivered_at?: string;
+  /**
+   * AgentSteeringSupported is reported by Zed for the session's thread: true
+   * when the agent can take a message into its running turn. Without it a
+   * steer prompt waits for the turn to finish.
+   */
+  agent_steering_supported?: boolean;
   /**
    * AgentSwitchedAt is set when the agent framework is switched IN PLACE on
    * this same session (no fork / new container) — see
@@ -9623,6 +9695,8 @@ export interface TypesUsageBreakdownRow {
   prompt_cost?: number;
   prompt_tokens?: number;
   provider?: string;
+  /** ProviderKind says who a provider row was paid through; set on provider rows only. */
+  provider_kind?: TypesUsageProviderKind;
   request_size_bytes?: number;
   response_size_bytes?: number;
   session_count?: number;
@@ -9679,7 +9753,16 @@ export interface TypesUsageModelTimeSeries {
   provider?: string;
 }
 
+export enum TypesUsageProviderKind {
+  UsageProviderKindHelix = "helix",
+  UsageProviderKindAdded = "added",
+  UsageProviderKindLocal = "local",
+  UsageProviderKindSubscription = "subscription",
+  UsageProviderKindUnknown = "unknown",
+}
+
 export interface TypesUsageProviderTimeSeries {
+  kind?: TypesUsageProviderKind;
   metrics?: TypesAggregatedUsageMetric[];
   name?: string;
   provider?: string;
@@ -11098,6 +11181,25 @@ export class Api<SecurityDataType extends unknown> extends HttpClient<SecurityDa
         method: "GET",
         secure: true,
         format: "json",
+        ...params,
+      }),
+
+    /**
+     * @description When a provider stops serving a model, every org default runtime, agent, org bot, project, spec task and session that still selects it fails on its next turn. This moves all of them to another model on the same provider. The replacement must be served by the provider now. Use dry_run to list them first.
+     *
+     * @tags admin
+     * @name V1AdminModelsReplaceCreate
+     * @summary Replace a model everywhere it is selected
+     * @request POST:/api/v1/admin/models/replace
+     * @secure
+     */
+    v1AdminModelsReplaceCreate: (request: TypesReplaceModelRequest, params: RequestParams = {}) =>
+      this.request<TypesReplaceModelResponse, any>({
+        path: `/api/v1/admin/models/replace`,
+        method: "POST",
+        body: request,
+        secure: true,
+        type: ContentType.Json,
         ...params,
       }),
 
