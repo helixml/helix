@@ -8,6 +8,7 @@ import (
 
 	"github.com/helixml/helix/api/pkg/system"
 	"github.com/helixml/helix/api/pkg/types"
+	"gorm.io/gorm"
 )
 
 func (suite *PostgresStoreTestSuite) TestPostgresStore_CreateSession() {
@@ -261,6 +262,34 @@ func (suite *PostgresStoreTestSuite) TestRecordSessionAgentConfigAppliedPreserve
 	suite.Require().NoError(err)
 	suite.WithinDuration(secondAppliedAt, stored.Metadata.AgentConfigAppliedAt, time.Microsecond)
 	suite.WithinDuration(appliedAt, stored.Metadata.AgentHandoffDeliveredAt, time.Microsecond)
+}
+
+func (suite *PostgresStoreTestSuite) TestClearSessionProviderRecoveryMatchesLegacyMissingInteractionID() {
+	ctx := context.Background()
+	session := types.Session{
+		ID: system.GenerateSessionID(), Owner: "user_id", Created: time.Now(), Updated: time.Now(),
+	}
+	_, err := suite.db.CreateSession(ctx, session)
+	suite.Require().NoError(err)
+	suite.T().Cleanup(func() { _, _ = suite.db.DeleteSession(ctx, session.ID) })
+
+	legacy := `{"provider_recovery":{"prompt_id":"prompt-old"}}`
+	suite.Require().NoError(suite.db.gdb.WithContext(ctx).Model(&types.Session{}).Where("id = ?", session.ID).
+		Update("config", gorm.Expr("config || ?::jsonb", legacy)).Error)
+
+	cleared, err := suite.db.ClearSessionProviderRecovery(ctx, session.ID, "prompt-old", "")
+	suite.Require().NoError(err)
+	suite.True(cleared)
+
+	newer := &types.ProviderRecovery{PromptID: "prompt-new", InteractionID: "interaction-new"}
+	suite.Require().NoError(suite.db.SetSessionProviderRecovery(ctx, session.ID, newer))
+	cleared, err = suite.db.ClearSessionProviderRecovery(ctx, session.ID, "prompt-new", "")
+	suite.Require().NoError(err)
+	suite.False(cleared)
+	stored, err := suite.db.GetSession(ctx, session.ID)
+	suite.Require().NoError(err)
+	suite.Require().NotNil(stored.Metadata.Recovery)
+	suite.Equal(newer.InteractionID, stored.Metadata.Recovery.InteractionID)
 }
 
 func (suite *PostgresStoreTestSuite) TestPostgresStore_UpdateSession() {

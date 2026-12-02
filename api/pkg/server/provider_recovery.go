@@ -11,6 +11,7 @@ import (
 	"github.com/helixml/helix/api/pkg/store"
 	"github.com/helixml/helix/api/pkg/system"
 	"github.com/helixml/helix/api/pkg/types"
+	"gorm.io/gorm"
 )
 
 func (s *HelixAPIServer) latestProviderCallForInteraction(ctx context.Context, interactionID string) (*types.LLMCall, error) {
@@ -119,6 +120,10 @@ func (s *HelixAPIServer) clearMatchingProviderRecovery(ctx context.Context, sess
 		state.Provider != failure.Provider || state.Model != failure.Model {
 		return false, nil
 	}
+	return s.clearProviderRecovery(ctx, session, state)
+}
+
+func (s *HelixAPIServer) clearProviderRecovery(ctx context.Context, session *types.Session, state *types.ProviderRecovery) (bool, error) {
 	cleared, err := s.Store.ClearSessionProviderRecovery(ctx, session.ID, state.PromptID, state.InteractionID)
 	if cleared {
 		session.Metadata.Recovery = nil
@@ -239,26 +244,32 @@ func (s *HelixAPIServer) recoverProviderFailedWorkers(ctx context.Context, endpo
 
 func (s *HelixAPIServer) recoverProviderFailedSession(ctx context.Context, session *types.Session, models []types.OpenAIModel, observedAt, now time.Time) (bool, error) {
 	state := session.Metadata.Recovery
-	if state == nil || session.Metadata.OrgWorkerID == "" || !session.Metadata.AutoRestartOnCrash ||
-		state.NextCheckAt.After(now) || !observedAt.After(state.FailedAt) ||
+	if state == nil || session.Metadata.OrgWorkerID == "" || !session.Metadata.AutoRestartOnCrash {
+		return false, nil
+	}
+	if state.InteractionID == "" || state.Attempts >= maxProviderRecoveryAttempts {
+		_, err := s.clearProviderRecovery(ctx, session, state)
+		return false, err
+	}
+	if state.NextCheckAt.After(now) || !observedAt.After(state.FailedAt) ||
 		!providerModelAvailable(state.Model, state.Provider, models) {
 		return false, nil
 	}
 	interaction, err := s.Store.GetInteraction(ctx, state.InteractionID)
-	if err == nil {
-		failure, failureErr := s.providerFailureForInteraction(ctx, interaction)
-		if failureErr != nil {
-			return false, failureErr
-		}
-		if isContextLengthFailure(failure) {
-			_, clearErr := s.clearMatchingProviderRecovery(ctx, session, interaction, failure)
-			return false, clearErr
-		}
-	} else if !errors.Is(err, store.ErrNotFound) {
+	if errors.Is(err, store.ErrNotFound) || errors.Is(err, gorm.ErrRecordNotFound) {
+		_, clearErr := s.clearProviderRecovery(ctx, session, state)
+		return false, clearErr
+	}
+	if err != nil {
 		return false, err
 	}
-	if state.Attempts >= maxProviderRecoveryAttempts {
-		return false, nil
+	failure, err := s.providerFailureForInteraction(ctx, interaction)
+	if err != nil {
+		return false, err
+	}
+	if isContextLengthFailure(failure) {
+		_, clearErr := s.clearMatchingProviderRecovery(ctx, session, interaction, failure)
+		return false, clearErr
 	}
 	return s.Store.RecoverProviderPrompt(ctx, session.ID, state.PromptID, now, now.Add(providerRecoveryDelay(state.Attempts+1)), maxProviderRecoveryAttempts)
 }
