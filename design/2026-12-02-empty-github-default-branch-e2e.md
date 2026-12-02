@@ -71,10 +71,16 @@ whose `helix_api_url` is `http://host.docker.internal:8180`. Reload the clients 
 | Same, after the 5-minute expiry | main, helix-specs | main |
 | HelixOS `POST /api/modules/new`, fix | main, helix-specs, helix-specs | main |
 | Same, fix disabled | helix-specs, helix-specs | helix-specs |
+| Agent's first push: `git push feature/agent-work` to Helix's git server for a linked empty repo with no project | main, feature/agent-work | main |
+| Same, fix disabled | feature/agent-work | feature/agent-work |
 
 Project creation itself pushes `helix-specs`; HelixOS's later startup-script update
 pushes it again. With the fix, a clone of the new repo checks out `main` with a README
 commit, and `helix-specs` holds `.helix/startup.sh`.
 
-Not covered: real github.com, and the agent's first push from a desktop
-(`helix-workspace-setup.sh` already seeds `main` for an empty clone).
+The agent-push run pushes from the host rather than a desktop. It exercises the same
+git server receive path; a desktop clone would also seed `main` itself
+(`helix-workspace-setup.sh`). In the fixed run the README commit is authored by the
+pusher (Agent Bot).
+
+Not covered: real github.com.
