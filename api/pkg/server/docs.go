@@ -34506,7 +34506,24 @@ const docTemplate = `{
                 "id_token": {
                     "type": "string"
                 },
+                "login_owner_id": {
+                    "type": "string"
+                },
+                "oauth_provenance": {
+                    "$ref": "#/definitions/types.CodexOAuthProvenance"
+                },
                 "refresh_token": {
+                    "type": "string"
+                }
+            }
+        },
+        "types.CodexOAuthProvenance": {
+            "type": "object",
+            "properties": {
+                "client_id": {
+                    "type": "string"
+                },
+                "issuer": {
                     "type": "string"
                 }
             }

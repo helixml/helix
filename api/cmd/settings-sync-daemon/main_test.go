@@ -84,6 +84,27 @@ func TestAgentConfigAppliedRequiresSuccessfulEventSync(t *testing.T) {
 	}
 }
 
+func TestCodexCredentialsPreserveOAuthProvenance(t *testing.T) {
+	input := `{
+		"auth_mode":"chatgpt",
+		"OPENAI_API_KEY":null,
+		"tokens":{
+			"id_token":"id",
+			"access_token":"access",
+			"refresh_token":"refresh",
+			"account_id":"account",
+			"oauth_provenance":{"issuer":"https://auth.openai.com","client_id":"app_O6X9R"},
+			"login_owner_id":"owner_1"
+		},
+		"last_refresh":"2026-07-12T12:00:00Z"
+	}`
+	var credentials codexAuthCredentials
+	require.NoError(t, json.Unmarshal([]byte(input), &credentials))
+	encoded, err := json.Marshal(credentials)
+	require.NoError(t, err)
+	assert.JSONEq(t, input, string(encoded))
+}
+
 func TestSyncInitialConfigReportsFatalConfigError(t *testing.T) {
 	var configRequests int
 	var startupErrorRequests int

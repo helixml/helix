@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"strings"
 	"testing"
@@ -43,6 +44,38 @@ func TestValidateCodexCredentials(t *testing.T) {
 func TestDecodeCodexCredentialsRejectsUnknownFields(t *testing.T) {
 	_, err := decodeCodexCredentials(strings.NewReader(`{"auth_mode":"chatgpt","unexpected":true}`))
 	require.ErrorContains(t, err, "unknown field")
+}
+
+func TestDecodeCodexCredentialsPreservesOAuthProvenance(t *testing.T) {
+	credentials, err := decodeCodexCredentials(strings.NewReader(`{
+		"auth_mode":"chatgpt",
+		"tokens":{
+			"id_token":"id",
+			"access_token":"access",
+			"refresh_token":"refresh",
+			"account_id":"account",
+			"oauth_provenance":{"issuer":"https://auth.openai.com","client_id":"app_O6X9R"},
+			"login_owner_id":"owner_1"
+		},
+		"last_refresh":"2026-07-12T12:00:00Z"
+	}`))
+	require.NoError(t, err)
+
+	encoded, err := json.Marshal(credentials)
+	require.NoError(t, err)
+	assert.JSONEq(t, `{
+		"auth_mode":"chatgpt",
+		"OPENAI_API_KEY":null,
+		"tokens":{
+			"id_token":"id",
+			"access_token":"access",
+			"refresh_token":"refresh",
+			"account_id":"account",
+			"oauth_provenance":{"issuer":"https://auth.openai.com","client_id":"app_O6X9R"},
+			"login_owner_id":"owner_1"
+		},
+		"last_refresh":"2026-07-12T12:00:00Z"
+	}`, string(encoded))
 }
 
 func TestNormalizeCodexSubscriptionCredentialsRemovesAPIKey(t *testing.T) {
