@@ -84,3 +84,25 @@ git server receive path; a desktop clone would also seed `main` itself
 pusher (Agent Bot).
 
 Not covered: real github.com.
+
+## Seeding the module template into an empty linked repository
+
+A module linked to an existing, empty GitHub repository was deployed before it had
+any code, so the web service never became healthy and recovery looped until the
+monitoring alerts fired. Now `CreateRepository` takes `initial_files` for an external
+repository too: when the linked upstream has no branches they become the first commit
+of the default branch, pushed during creation. An upstream with branches is never
+written to. HelixOS sends the module template for an existing GitHub/GitLab
+repository (not for an import).
+
+| Run (HelixOS `POST /api/modules/new`, empty fake repo) | Refs GitHub received | `main` |
+|---|---|---|
+| HelixOS without the change (stale build) | main, helix-specs, helix-specs | README only |
+| HelixOS and Helix with the change | main, helix-specs | 56 template files; `dev`, `selftest`, `scripts/update-from-template`, `.helix/startup.sh` executable; `DefaultKey` stamped |
+
+NOT tested: the first deploy actually becoming healthy, which needs a sandbox host
+(this stack has none, so the deploy fails at "ensure sandbox").
+
+Air in the API container did not always notice a file restored after a negative
+control, leaving a stale binary. Check `/helix`'s timestamp or restart the container
+before trusting a run; a restart also drops the test CA, so reinstall it.
