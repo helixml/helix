@@ -523,11 +523,11 @@ func TestQueueDeduplicatesConcurrentRedelivery(t *testing.T) {
 	q.mu.Unlock()
 	require.NotNil(t, original)
 
-	redelivered := make(chan struct{}, 1)
+	redelivered := make(chan uint64, 4)
 	sub, err := n.ConsumeDurable(context.Background(), streamName, name, subjectFor("org-test", "agent-a"), q.ackWait, func(msg *pubsub.Message) error {
 		if msg.NumDelivered > 1 {
 			select {
-			case redelivered <- struct{}{}:
+			case redelivered <- msg.NumDelivered:
 			default:
 			}
 		}
@@ -538,9 +538,16 @@ func TestQueueDeduplicatesConcurrentRedelivery(t *testing.T) {
 	defer sub.Unsubscribe()
 
 	select {
-	case <-redelivered:
+	case attempt := <-redelivered:
+		require.Equal(t, uint64(2), attempt)
 	case <-time.After(2 * time.Second):
 		t.Fatal("delivery did not expire while the first activation was running")
+	}
+	select {
+	case attempt := <-redelivered:
+		require.Equal(t, uint64(3), attempt)
+	case <-time.After(500 * time.Millisecond):
+		t.Fatal("concurrent handler changed the delivery's acknowledgement deadline")
 	}
 	select {
 	case eventID := <-started:

@@ -297,9 +297,6 @@ func (q *Queue) handle(msg *pubsub.Message) {
 	}
 	if running {
 		cancel()
-		if err := msg.NakWithDelay(10 * time.Second); err != nil {
-			q.logger.Error("agent delivery: defer concurrent redelivery", "agent", delivery.AgentID, "delivery_id", delivery.Trigger.DeliveryID, "err", err)
-		}
 		return
 	}
 	done := make(chan struct{})
