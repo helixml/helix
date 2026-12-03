@@ -258,3 +258,77 @@ func (s *RecoveryGateSuite) TestNoActiveSandboxIsNotAnError() {
 	s.Nil(deploy)
 	s.NoError(err)
 }
+
+func (s *RecoveryGateSuite) expectRunningSandbox() {
+	s.store.EXPECT().GetProjectWebServiceState(gomock.Any(), "prj_findai").Return(&types.ProjectWebServiceState{
+		ProjectID: "prj_findai", Enabled: true, ActiveSandboxID: "sbx_web", ContainerPort: 8080, HostDeviceID: "code-for-app",
+	}, nil)
+	s.store.EXPECT().GetProject(gomock.Any(), "prj_findai").Return(&types.Project{ID: "prj_findai", UserID: "usr_1"}, nil)
+	s.store.EXPECT().GetSandbox(gomock.Any(), "sbx_web").Return(&types.Sandbox{
+		ID: "sbx_web", Runtime: types.SandboxRuntimeUbuntuDesktop, Persistent: true,
+		HostDeviceID: "code-for-app", Status: types.SandboxStatusRunning,
+	}, nil)
+}
+
+// 2026-12-03: a runner upgrade restarted the sandbox's dockerd and the app
+// container (no restart policy) stayed exited. Starting it is the whole fix —
+// recovery must not go on to a redeploy, which re-fetches and can fail.
+func (s *RecoveryGateSuite) TestRestartsCrashedContainersWithoutRedeploy() {
+	s.expectRunningSandbox()
+	probes := 0
+	s.ctlr.probe = func(context.Context, *types.ProjectWebServiceState, time.Duration) bool {
+		probes++
+		return probes > 1 // down on the first re-probe, up once restarted
+	}
+	started := false
+	s.ctlr.startCrashedContainers = func(context.Context, *types.Sandbox) (int, error) {
+		started = true
+		return 1, nil
+	}
+	s.ctlr.readinessPoll = time.Millisecond
+
+	deploy, err := s.ctlr.RecoverWebService(s.ctx, "prj_findai")
+
+	s.Require().NoError(err)
+	s.Nil(deploy, "no redeploy once the restarted app answers")
+	s.True(started)
+}
+
+// Nothing to start (or the start failed): recovery carries on to the existing
+// path — here the runner gate, which defers rather than redeploying.
+func (s *RecoveryGateSuite) TestFallsThroughWhenNothingToRestart() {
+	for _, start := range []func(context.Context, *types.Sandbox) (int, error){
+		func(context.Context, *types.Sandbox) (int, error) { return 0, nil },
+		func(context.Context, *types.Sandbox) (int, error) { return 0, errors.New("no connection") },
+	} {
+		s.expectRunningSandbox()
+		s.ctlr.probe = func(context.Context, *types.ProjectWebServiceState, time.Duration) bool { return false }
+		s.ctlr.startCrashedContainers = start
+		s.ctlr.hostReadyForReplacement = func(context.Context, *types.Sandbox) (bool, string) {
+			return false, "Hydra is not ready"
+		}
+
+		deploy, err := s.ctlr.RecoverWebService(s.ctx, "prj_findai")
+
+		s.Nil(deploy)
+		s.True(IsRecoveryDeferred(err), "want the existing recovery path, got %v", err)
+	}
+}
+
+// The app came back up after a start but never answers: give up after
+// restartWait and fall through rather than hang the monitor.
+func (s *RecoveryGateSuite) TestRestartThatNeverAnswersFallsThrough() {
+	s.expectRunningSandbox()
+	s.ctlr.probe = func(context.Context, *types.ProjectWebServiceState, time.Duration) bool { return false }
+	s.ctlr.startCrashedContainers = func(context.Context, *types.Sandbox) (int, error) { return 2, nil }
+	s.ctlr.restartWait = 5 * time.Millisecond
+	s.ctlr.readinessPoll = time.Millisecond
+	s.ctlr.hostReadyForReplacement = func(context.Context, *types.Sandbox) (bool, string) {
+		return false, "Hydra is not ready"
+	}
+
+	deploy, err := s.ctlr.RecoverWebService(s.ctx, "prj_findai")
+
+	s.Nil(deploy)
+	s.True(IsRecoveryDeferred(err))
+}
