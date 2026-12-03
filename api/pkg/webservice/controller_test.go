@@ -200,6 +200,94 @@ func TestDeployScriptGitFailureLeavesCurrentAppRunning(t *testing.T) {
 	}
 }
 
+// TestDeployScriptDeploysOverLocalEdits — a hand-edited checkout must not
+// block the deploy (we-find.ai, 2026-12-03: every deploy and recovery failed on
+// "Your local changes ... would be overwritten by checkout"). The edits are
+// kept as a patch under /data and the requested commit is deployed.
+func TestDeployScriptDeploysOverLocalEdits(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git not installed")
+	}
+	tmp := t.TempDir()
+	dataDir := filepath.Join(tmp, "data")
+	origin := filepath.Join(tmp, "origin")
+	seed := filepath.Join(tmp, "seed")
+	codeDir := filepath.Join(tmp, "workspace", "myrepo")
+	gitEnv := append(os.Environ(),
+		"GIT_AUTHOR_NAME=t", "GIT_AUTHOR_EMAIL=t@t", "GIT_COMMITTER_NAME=t", "GIT_COMMITTER_EMAIL=t@t",
+		"GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_NOSYSTEM=1")
+	run := func(dir string, args ...string) string {
+		t.Helper()
+		cmd := exec.Command("git", args...)
+		cmd.Dir = dir
+		cmd.Env = gitEnv
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+		return strings.TrimSpace(string(out))
+	}
+	write := func(path, content string) {
+		t.Helper()
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(content), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	run(tmp, "init", "-q", "--bare", "-b", "main", origin)
+	run(tmp, "init", "-q", "-b", "main", seed)
+	write(filepath.Join(seed, "main.go"), "v1\n")
+	run(seed, "add", ".")
+	run(seed, "commit", "-qm", "v1")
+	run(seed, "push", "-q", origin, "main")
+	run(seed, "checkout", "-q", "--orphan", "helix-specs")
+	run(seed, "rm", "-rqf", ".")
+	write(filepath.Join(seed, ".helix", "startup.sh"), "#!/bin/bash\nexit 0\n")
+	run(seed, "add", ".")
+	run(seed, "commit", "-qm", "specs")
+	run(seed, "push", "-q", origin, "helix-specs")
+
+	// The deployed checkout, hand-edited the way the hotfix was.
+	run(tmp, "clone", "-q", origin, codeDir)
+	write(filepath.Join(codeDir, "main.go"), "hotfix\n")
+
+	// Upstream moves on to the commit being deployed.
+	run(seed, "checkout", "-q", "main")
+	write(filepath.Join(seed, "main.go"), "v2\n")
+	run(seed, "commit", "-qam", "v2")
+	run(seed, "push", "-q", origin, "main")
+	want := run(seed, "rev-parse", "HEAD")
+
+	script := deployScript(origin, want, "main", "myrepo", 8080)
+	script = strings.ReplaceAll(script, "/workspace", filepath.Join(tmp, "workspace"))
+	script = strings.ReplaceAll(script, "/data", dataDir)
+	cmd := exec.Command("/bin/bash", "-c", script)
+	cmd.Env = gitEnv
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("deploy failed over local edits: %v\n%s", err, out)
+	}
+	if !strings.Contains(string(out), "WARNING: discarding local changes") {
+		t.Errorf("discarded edits were not reported:\n%s", out)
+	}
+	if got := run(codeDir, "rev-parse", "HEAD"); got != want {
+		t.Errorf("deployed %s, want %s", got, want)
+	}
+	if b, _ := os.ReadFile(filepath.Join(codeDir, "main.go")); string(b) != "v2\n" {
+		t.Errorf("worktree has %q, want the deployed commit's content", b)
+	}
+	patches, _ := filepath.Glob(filepath.Join(dataDir, ".helix-webservice-discarded-*.patch"))
+	if len(patches) != 1 {
+		t.Fatalf("want one saved patch, got %v", patches)
+	}
+	if b, _ := os.ReadFile(patches[0]); !strings.Contains(string(b), "+hotfix") {
+		t.Errorf("saved patch does not hold the local edit:\n%s", b)
+	}
+}
+
 // TestDeployScriptExportsDataDirAndPort — the app receives the durable data
 // dir and its port via env so it knows where to persist state.
 func TestDeployScriptExportsDataDirAndPort(t *testing.T) {
@@ -226,6 +314,7 @@ func TestDeployScriptRunsRootlessStartupAsRetro(t *testing.T) {
 		`STARTUP_USER=()`,
 		`[ "${HELIX_ROOTLESS_CONTAINER_ENGINE:-}" = "1" ]`,
 		`chown -hR retro:retro "$CODE" "$SPECS"`,
+		`chown -hR retro:retro /home/retro/.docker`,
 		`STARTUP_USER=(gosu retro env HOME=/home/retro USER=retro LOGNAME=retro XDG_RUNTIME_DIR=/run/user/1000)`,
 		`setsid "${STARTUP_USER[@]}" env HELIX_WEB_SERVICE_PORT=8080 HELIX_WEB_SERVICE_DATA_DIR=/data bash "$SPECS/.helix/startup.sh" >"$LOGFILE" 2>&1 &`,
 	} {
@@ -239,7 +328,7 @@ func TestDeployScriptRunsRootlessStartupAsRetro(t *testing.T) {
 // code worktree).
 func TestDeployScriptChecksOutSHA(t *testing.T) {
 	script := deployScript("https://github.com/o/r.git", "deadbeef", "main", "myrepo", 8080)
-	if !strings.Contains(script, "checkout --detach 'deadbeef'") {
+	if !strings.Contains(script, "checkout --force --detach 'deadbeef'") {
 		t.Errorf("expected checkout of the requested SHA:\n%s", script)
 	}
 }
@@ -471,11 +560,11 @@ func TestMarkLiveIfCurrentDoesNotOverwriteNewerDeploy(t *testing.T) {
 func TestDeployScriptWithoutSHADeploysBranchTip(t *testing.T) {
 	script := deployScript("https://github.com/o/r.git", "", "main", "myrepo", 8080)
 	fetch := strings.Index(script, `git -c safe.directory="$CODE" -C "$CODE" fetch --all`)
-	checkout := strings.Index(script, "checkout --detach 'origin/main'")
+	checkout := strings.Index(script, "checkout --force --detach 'origin/main'")
 	if fetch < 0 || checkout < fetch {
 		t.Fatalf("expected the fetched origin/main to be checked out after the fetch:\n%s", script)
 	}
-	if !strings.Contains(deployScript("u", "", "", "myrepo", 8080), "checkout --detach 'origin/HEAD'") {
+	if !strings.Contains(deployScript("u", "", "", "myrepo", 8080), "checkout --force --detach 'origin/HEAD'") {
 		t.Error("no default branch recorded: expected origin/HEAD")
 	}
 	if !strings.Contains(script, deployedSHAMarker) {
@@ -490,5 +579,37 @@ func TestDeployedSHAFromOutput(t *testing.T) {
 	}
 	if got := deployedSHAFromOutput("no marker"); got != "" {
 		t.Fatalf("got %q", got)
+	}
+}
+
+// TestStartCrashedContainersScript runs the script against a fake docker:
+// containers that crashed (non-zero exit) get a restart policy and are
+// started; one-shot jobs that exited 0 are left alone.
+func TestStartCrashedContainersScript(t *testing.T) {
+	tmp := t.TempDir()
+	log := filepath.Join(tmp, "docker.log")
+	fake := `#!/bin/sh
+case "$1" in
+  ps) printf 'app\nmigrate\nworker\n' ;;
+  inspect) case "$4" in app) echo 255 ;; migrate) echo 0 ;; worker) echo 137 ;; esac ;;
+  *) echo "$@" >> "$DOCKER_LOG" ;;
+esac
+`
+	if err := os.WriteFile(filepath.Join(tmp, "docker"), []byte(fake), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command("/bin/sh", "-c", startCrashedContainersScript)
+	cmd.Env = append(os.Environ(), "PATH="+tmp+":"+os.Getenv("PATH"), "DOCKER_LOG="+log)
+	out, err := cmd.Output()
+	if err != nil {
+		t.Fatalf("script failed: %v", err)
+	}
+	if got := strings.TrimSpace(string(out)); got != "2" {
+		t.Errorf("started count = %q, want 2", got)
+	}
+	calls, _ := os.ReadFile(log)
+	want := "update --restart unless-stopped app worker\nstart app worker\n"
+	if string(calls) != want {
+		t.Errorf("docker calls:\n%s\nwant:\n%s", calls, want)
 	}
 }
