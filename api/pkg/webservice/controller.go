@@ -1064,6 +1064,10 @@ func deployScript(cloneURL, sha, defaultBranch, codeDir string, containerPort in
 		`STARTUP_USER=()`,
 		`if [ "${HELIX_ROOTLESS_CONTAINER_ENGINE:-}" = "1" ]; then`,
 		`  chown -hR retro:retro "$CODE" "$SPECS"`,
+		// A build run by hand as root leaves root-owned files in retro's
+		// buildx state, and every later `docker compose build` as retro then
+		// fails with "permission denied" (we-find.ai, 2026-11-27 onwards).
+		`  if [ -d /home/retro/.docker ]; then chown -hR retro:retro /home/retro/.docker; fi`,
 		`  STARTUP_USER=(gosu retro env HOME=/home/retro USER=retro LOGNAME=retro XDG_RUNTIME_DIR=/run/user/1000)`,
 		`fi`,
 		// Stop the previous app only after the replacement checkout is ready.
