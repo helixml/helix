@@ -22,6 +22,8 @@ describe('Helix Org Bot API argument order', () => {
     // Restart is the non-destructive runtime restart; the deprecated
     // fresh-session /restart endpoint has no UI caller.
     expect(count(/v1OrgsBotsRuntimeRestartCreate\(botId, orgID\)/g)).toBe(1)
+    expect(count(/if \(restart\.mode === 'runtime' && restart\.session_id\)/g)).toBe(1)
+    expect(count(/queueRestartCheckIn\(api\.getApiClient\(\), restart\.session_id\)/g)).toBe(1)
     expect(count(/v1OrgsBotsRestartCreate\(/g)).toBe(0)
     expect(count(/v1OrgsBotsResetDetail\(botID!, orgID\)/g)).toBe(1)
     expect(count(/v1OrgsBotsResetCreate\(botId, orgID, \{ scope, confirm: botId \}\)/g)).toBe(1)

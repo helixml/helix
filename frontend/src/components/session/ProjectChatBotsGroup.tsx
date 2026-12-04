@@ -115,7 +115,6 @@ const ProjectChatBotsGroup: FC<ProjectChatBotsGroupProps> = ({
         snackbar.success(`${bot.name} stopped`)
       } else {
         await restartBot.mutateAsync(bot.id)
-        snackbar.success(`Restarting ${bot.name}…`)
       }
     } catch (error: any) {
       snackbar.error(error?.response?.data?.error ?? error?.message ?? `Failed to ${action} ${bot.name}`)
