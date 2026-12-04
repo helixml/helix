@@ -2,7 +2,9 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 
 import type { TypesPromptHistoryEntry } from '../../api/api'
 import useApi from '../../hooks/useApi'
+import useSnackbar from '../../hooks/useSnackbar'
 import { listSessionPromptHistory } from '../../services/promptHistoryService'
+import { restartSessionWithCheckIn } from '../../services/restartCheckInService'
 import { selectVisibleQueuedPrompts } from '../../utils/promptQueueVisibility'
 
 // The prompt states a plain (non spec-task) session surfaces above its
@@ -18,6 +20,7 @@ export const sessionPromptQueueKey = (sessionId: string) => ['session-prompt-que
 // including prompts the org graph enqueued itself.
 export const useSessionPromptQueue = (sessionId: string, isAgentBusy: boolean) => {
   const api = useApi()
+  const snackbar = useSnackbar()
   const apiClient = api.getApiClient()
   const queryClient = useQueryClient()
 
@@ -41,7 +44,14 @@ export const useSessionPromptQueue = (sessionId: string, isAgentBusy: boolean) =
     apiClient.v1PromptHistoryDelete(entryId)
       .then(() => queryClient.invalidateQueries({ queryKey: sessionPromptQueueKey(sessionId) }))
   )
-  const restartAgent = () => apiClient.v1SessionsRestartAgentCreate(sessionId)
+  const restartAgent = async () => {
+    const result = await restartSessionWithCheckIn(apiClient, sessionId)
+    if (result.status === 'failed') {
+      snackbar.warning(
+        'Session restarted, but the progress summary could not be requested. Send a message to continue.',
+      )
+    }
+  }
 
   // The list keeps sent prompts too, and clearing a session leaves them in
   // place: any entry means the session has been given an instruction.
