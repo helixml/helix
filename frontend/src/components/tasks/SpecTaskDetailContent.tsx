@@ -1638,7 +1638,7 @@ const SpecTaskDetailContent: FC<SpecTaskDetailContentProps> = ({
       {isTaskArchived && !isTaskCompleted && (
         <Alert severity="warning" sx={{ mb: 3 }}>
           <Typography variant="body2" sx={{ fontWeight: 500 }}>
-            Task rejected
+            Task archived
           </Typography>
           <Typography
             variant="caption"
@@ -3066,7 +3066,7 @@ const SpecTaskDetailContent: FC<SpecTaskDetailContentProps> = ({
                   ) : isTaskArchived ? (
                     <TaskSessionPlaceholder
                       tone="archived"
-                      title="Task rejected"
+                      title="Task archived"
                       description="This task has been archived. The agent session has ended."
                     />
                   ) : (
@@ -3088,7 +3088,7 @@ const SpecTaskDetailContent: FC<SpecTaskDetailContentProps> = ({
                   (isTaskArchived ? (
                     <TaskSessionPlaceholder
                       tone="archived"
-                      title="Task rejected"
+                      title="Task archived"
                       description="This task has been archived. The agent session has ended."
                     />
                   ) : effectiveIsDesktopPaused ? (
@@ -3352,7 +3352,7 @@ const SpecTaskDetailContent: FC<SpecTaskDetailContentProps> = ({
                 ) : isTaskArchived ? (
                   <TaskSessionPlaceholder
                     tone="archived"
-                    title="Task rejected"
+                    title="Task archived"
                     description="This task has been archived. The agent session has ended."
                   />
                 ) : (
@@ -3387,7 +3387,7 @@ const SpecTaskDetailContent: FC<SpecTaskDetailContentProps> = ({
                 {isTaskArchived ? (
                   <TaskSessionPlaceholder
                     tone="archived"
-                    title="Task rejected"
+                    title="Task archived"
                     description="This task has been archived. The agent session has ended."
                   />
                 ) : effectiveIsDesktopPaused ? (
