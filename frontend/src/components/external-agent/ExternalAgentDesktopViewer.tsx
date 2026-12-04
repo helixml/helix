@@ -166,6 +166,38 @@ const ExternalAgentDesktopViewer: FC<ExternalAgentDesktopViewerProps> = ({
   }, [isRunning]);
   // Track if we've ever been running - once running, keep stream mounted to avoid fullscreen exit
   const [hasEverBeenRunning, setHasEverBeenRunning] = useState(false);
+  const [pausedScreenshotUrl, setPausedScreenshotUrl] = useState<string | null>(null);
+  useEffect(() => {
+    if (!isPaused || (mode === "stream" && hasEverBeenRunning)) {
+      setPausedScreenshotUrl(null);
+      return;
+    }
+
+    const controller = new AbortController();
+    let objectUrl: string | null = null;
+    setPausedScreenshotUrl(null);
+
+    // Embed authentication is attached to fetch requests; a raw img src cannot
+    // carry the bearer token and receives 401 on embedded Helix sessions.
+    fetch(`/api/v1/external-agents/${sessionId}/screenshot`, {
+      signal: controller.signal,
+    })
+      .then((response) => {
+        if (!response.ok) throw new Error(`Screenshot request failed: ${response.status}`);
+        return response.blob();
+      })
+      .then((blob) => {
+        if (controller.signal.aborted) return;
+        objectUrl = URL.createObjectURL(blob);
+        setPausedScreenshotUrl(objectUrl);
+      })
+      .catch(() => {});
+
+    return () => {
+      controller.abort();
+      if (objectUrl) URL.revokeObjectURL(objectUrl);
+    };
+  }, [hasEverBeenRunning, isPaused, mode, sessionId]);
   // Session panel state
   const [sessionPanelOpen, setSessionPanelOpen] = useState(defaultPanelOpen);
   // Track uploaded file paths to append to prompt input (uses unique key to trigger append)
@@ -415,8 +447,7 @@ const ExternalAgentDesktopViewer: FC<ExternalAgentDesktopViewerProps> = ({
 
     if (isPaused) {
       // Show the last screenshot (served from PausedScreenshotPath on the API) behind
-      // a semi-transparent overlay. onError hides the img gracefully if unavailable.
-      const screenshotUrl = `/api/v1/external-agents/${sessionId}/screenshot`;
+      // a semi-transparent overlay.
       return (
         <Box
           sx={{
@@ -430,23 +461,27 @@ const ExternalAgentDesktopViewer: FC<ExternalAgentDesktopViewerProps> = ({
             backgroundColor: lightTheme.panelColor,
           }}
         >
-          <Box
-            component="img"
-            src={screenshotUrl}
-            alt="Paused Desktop"
-            sx={{
-              width: "100%",
-              height: "100%",
-              objectFit: "contain",
-              // Triple CSS filter + opacity forces GPU compositing — simplify on mobile
-              ...(isMobileOrTablet()
-                ? { opacity: 0.4 }
-                : { filter: "grayscale(0.5) brightness(0.7) blur(1px)", opacity: 0.6 }),
-            }}
-            onError={(e: React.SyntheticEvent<HTMLImageElement>) => {
-              e.currentTarget.style.display = "none";
-            }}
-          />
+          {pausedScreenshotUrl && (
+            <Box
+              component="img"
+              src={pausedScreenshotUrl}
+              alt="Paused Desktop"
+              sx={{
+                width: "100%",
+                height: "100%",
+                objectFit: "contain",
+                // Triple CSS filter + opacity forces GPU compositing — simplify on mobile
+                ...(isMobileOrTablet()
+                  ? { opacity: 0.4 }
+                  : { filter: "grayscale(0.5) brightness(0.7) blur(1px)", opacity: 0.6 }),
+              }}
+              onError={(e: React.SyntheticEvent<HTMLImageElement>) => {
+                e.currentTarget.style.display = "none";
+                URL.revokeObjectURL(e.currentTarget.src);
+                setPausedScreenshotUrl(null);
+              }}
+            />
+          )}
           <Box
             sx={{
               position: "absolute",
@@ -560,7 +595,6 @@ const ExternalAgentDesktopViewer: FC<ExternalAgentDesktopViewerProps> = ({
 
   // Paused state before we've ever been running - show paused UI
   if (isPaused && !hasEverBeenRunning) {
-    const screenshotUrl = `/api/v1/external-agents/${sessionId}/screenshot?t=${Date.now()}`;
     return (
       <Box
         sx={{
@@ -575,21 +609,25 @@ const ExternalAgentDesktopViewer: FC<ExternalAgentDesktopViewerProps> = ({
           backgroundColor: lightTheme.panelColor,
         }}
       >
-        <Box
-          component="img"
-          src={screenshotUrl}
-          alt="Paused Desktop"
-          sx={{
-            width: "100%",
-            height: "100%",
-            objectFit: "contain",
-            filter: "grayscale(0.5) brightness(0.7) blur(1px)",
-            opacity: 0.6,
-          }}
-          onError={(e) => {
-            e.currentTarget.style.display = "none";
-          }}
-        />
+        {pausedScreenshotUrl && (
+          <Box
+            component="img"
+            src={pausedScreenshotUrl}
+            alt="Paused Desktop"
+            sx={{
+              width: "100%",
+              height: "100%",
+              objectFit: "contain",
+              filter: "grayscale(0.5) brightness(0.7) blur(1px)",
+              opacity: 0.6,
+            }}
+            onError={(e: React.SyntheticEvent<HTMLImageElement>) => {
+              e.currentTarget.style.display = "none";
+              URL.revokeObjectURL(e.currentTarget.src);
+              setPausedScreenshotUrl(null);
+            }}
+          />
+        )}
         <Box
           sx={{
             position: "absolute",
