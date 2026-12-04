@@ -1001,13 +1001,13 @@ const TaskPanel: React.FC<TaskPanelProps> = ({
       await api
         .getApiClient()
         .v1SpecTasksArchivePartialUpdate(activeTask.id, { archived: true });
-      snackbar.success("Task rejected and archived");
+      snackbar.success("Task archived");
       setArchiveConfirmOpen(false);
       // Close the tab after archiving
       onTabClose(panel.id, activeTask.id);
     } catch (err: any) {
-      console.error("Failed to reject task:", err);
-      snackbar.error(err?.response?.data?.message || "Failed to reject task");
+      console.error("Failed to archive task:", err);
+      snackbar.error(err?.response?.data?.message || "Failed to archive task");
     } finally {
       setIsActioning(false);
     }
