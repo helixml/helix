@@ -183,6 +183,8 @@ const LLMCallDrawer: FC<LLMCallDrawerProps> = ({ call, open, onClose, payloadSta
       anchor="right"
       open={open}
       onClose={onClose}
+      // Same layer as popovers/menus so it opens above the admin dialog (100002, see contexts/theme.tsx).
+      sx={{ zIndex: 100003 }}
       PaperProps={{ sx: { backgroundImage: 'none', width: 720, maxWidth: '100vw' } }}
     >
       {call && (
