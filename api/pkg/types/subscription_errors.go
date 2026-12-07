@@ -29,9 +29,19 @@ type MissingSubscriptionError struct {
 	Label string
 	Owner string
 	OrgID string
+	// CredentialOwner names the person whose subscription the task is pinned to,
+	// when that is not the session owner. Their subscription is no longer
+	// delegated to the org, so the session owner connecting one would not help.
+	CredentialOwner string
 }
 
 func (e *MissingSubscriptionError) Error() string {
+	if e.CredentialOwner != "" {
+		return fmt.Sprintf(
+			"this task runs on %s's %s subscription, which is no longer shared with this organization (org %q) — an organization owner can share theirs from AI Providers, and the task will use it",
+			e.CredentialOwner, e.Label, e.OrgID,
+		)
+	}
 	return fmt.Sprintf(
 		"agent is configured to use a %s subscription, but no active %s subscription is available to session owner %s (org %q) — connect one in Settings, or switch the agent to API-key credentials",
 		e.Label, e.Label, e.Owner, e.OrgID,

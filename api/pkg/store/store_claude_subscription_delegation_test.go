@@ -5,6 +5,7 @@ import (
 	"errors"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/helixml/helix/api/pkg/system"
 	"github.com/helixml/helix/api/pkg/types"
@@ -253,4 +254,81 @@ func (suite *PostgresStoreTestSuite) createDelegationTestSubscription(owner stri
 	suite.Require().NoError(err)
 	suite.T().Cleanup(func() { _ = suite.db.DeleteClaudeSubscription(context.Background(), sub.ID) })
 	return sub
+}
+
+// Tasks snapshot the org delegate as their credential owner. When the
+// delegation moves, tasks stranded on the previous delegate must follow it —
+// whether the move was a replace or a revoke followed by a new delegation —
+// while a person's own tasks keep their own subscription.
+func (suite *PostgresStoreTestSuite) TestDelegationAdoptsStrandedTasksAndSessions() {
+	ctx := context.Background()
+	org := suite.createDelegationTestOrg()
+	suffix := system.GenerateUUID()
+	priya, kai, luke, kaiNew := "usr_priya_"+suffix, "usr_kai_"+suffix, "usr_luke_"+suffix, "usr_kai2_"+suffix
+	project, err := suite.db.CreateProject(ctx, &types.Project{
+		ID: "project-" + suffix, Name: "delegation adoption " + suffix, UserID: kai, OrganizationID: org.ID,
+	})
+	suite.Require().NoError(err)
+	suite.T().Cleanup(func() { _ = suite.db.DeleteProject(context.Background(), project.ID) })
+
+	newTask := func(createdBy, credentialOwner string) string {
+		task := &types.SpecTask{
+			ID: "task-" + system.GenerateUUID(), ProjectID: project.ID, OrganizationID: org.ID,
+			Name: "adoption", Type: "feature", Priority: types.SpecTaskPriorityMedium, Status: types.TaskStatusBacklog,
+			CreatedBy: createdBy, CredentialOwnerID: credentialOwner, CreatedAt: time.Now(), UpdatedAt: time.Now(),
+		}
+		suite.Require().NoError(suite.db.CreateSpecTask(ctx, task))
+		return task.ID
+	}
+	newSession := func(owner, credentialOwner string) string {
+		session, err := suite.db.CreateSession(ctx, types.Session{
+			ID: system.GenerateSessionID(), Owner: owner, OrganizationID: org.ID, Created: time.Now(), Updated: time.Now(),
+			Metadata: types.SessionMetadata{CredentialOwnerID: credentialOwner},
+		})
+		suite.Require().NoError(err)
+		suite.T().Cleanup(func() { _, _ = suite.db.DeleteSession(context.Background(), session.ID) })
+		return session.ID
+	}
+	taskCredential := func(id string) string {
+		task, err := suite.db.GetSpecTask(ctx, id)
+		suite.Require().NoError(err)
+		return task.CredentialOwnerID
+	}
+	sessionCredential := func(id string) string {
+		session, err := suite.db.GetSession(ctx, id)
+		suite.Require().NoError(err)
+		return session.Metadata.CredentialOwnerID
+	}
+
+	suite.createDelegationTestSubscription(priya, org.ID)
+	taker := suite.createDelegationTestSubscription(luke)
+	kaisTask := newTask(kai, priya)       // pinned to the delegate: stranded once it moves
+	priyasTask := newTask(priya, priya)   // her own task: keeps her subscription
+	unpinnedTask := newTask(kai, "")      // follows the org delegate already
+	kaisSession := newSession(kai, priya) // mirrors kaisTask
+	priyasSession := newSession(priya, priya)
+
+	_, err = suite.db.UpdateClaudeSubscriptionDelegation(ctx, taker.ID, []string{org.ID}, true)
+	suite.Require().NoError(err)
+
+	suite.Equal(luke, taskCredential(kaisTask))
+	suite.Equal(priya, taskCredential(priyasTask))
+	suite.Equal("", taskCredential(unpinnedTask))
+	suite.Equal(luke, sessionCredential(kaisSession))
+	suite.Equal(priya, sessionCredential(priyasSession))
+
+	// Revocation alone leaves tasks failing closed on the revoked delegate…
+	revokedTask := newTask(kai, luke)
+	_, err = suite.db.UpdateClaudeSubscriptionDelegation(ctx, taker.ID, []string{}, false)
+	suite.Require().NoError(err)
+	suite.Equal(luke, taskCredential(revokedTask))
+
+	// …until someone delegates to the org again, which adopts them.
+	again := suite.createDelegationTestSubscription(kaiNew)
+	_, err = suite.db.UpdateClaudeSubscriptionDelegation(ctx, again.ID, []string{org.ID}, false)
+	suite.Require().NoError(err)
+	suite.Equal(kaiNew, taskCredential(revokedTask))
+	suite.Equal(kaiNew, taskCredential(kaisTask))
+	suite.Equal(priya, taskCredential(priyasTask))
+
 }

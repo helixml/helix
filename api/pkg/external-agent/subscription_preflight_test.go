@@ -251,3 +251,37 @@ func TestVerifySubscriptionCredentials_ErrorIdentifiesProvider(t *testing.T) {
 		assert.Contains(t, err.Error(), "usr_1")
 	}
 }
+
+// A task pinned to someone else's subscription that is no longer delegated must
+// say whose it is. Telling the session owner to connect their own (as it did on
+// meta, 2026-12-07) sends them the wrong way: theirs is never consulted.
+func TestVerifySubscriptionCredentials_PinnedCredentialOwnerNamed(t *testing.T) {
+	ctrl := gomock.NewController(t)
+	mockStore := store.NewMockStore(ctrl)
+	h := newTestExecutor(mockStore)
+	session := &types.Session{
+		ID: "ses_spec", Owner: "usr_kai", OrganizationID: "org_1",
+		Metadata: types.SessionMetadata{
+			SpecTaskID:        "spt_1",
+			CredentialOwnerID: "usr_priya",
+		},
+	}
+	mockStore.EXPECT().GetSession(gomock.Any(), "ses_spec").Return(session, nil)
+	mockStore.EXPECT().GetSpecTask(gomock.Any(), "spt_1").Return(&types.SpecTask{
+		ID: "spt_1",
+		CodeAgentConfig: &types.CodeAgentExecutionConfig{
+			Runtime: types.CodeAgentRuntimeClaudeCode, CredentialType: types.CodeAgentCredentialTypeSubscription,
+		},
+	}, nil)
+	mockStore.EXPECT().GetSessionClaudeSubscription(gomock.Any(), session).Return(nil, store.ErrNotFound)
+	mockStore.EXPECT().GetUser(gomock.Any(), &store.GetUserQuery{ID: "usr_priya"}).
+		Return(&types.User{ID: "usr_priya", FullName: "Priya Samuel"}, nil)
+
+	err := h.verifySubscriptionCredentials(context.Background(), &types.DesktopAgent{SessionID: "ses_spec"})
+
+	var missing *types.MissingSubscriptionError
+	require.True(t, errors.As(err, &missing))
+	assert.Equal(t, types.SubscriptionProviderClaude, missing.Provider)
+	assert.Contains(t, err.Error(), "Priya Samuel's Claude subscription")
+	assert.NotContains(t, err.Error(), "usr_kai")
+}
