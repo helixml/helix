@@ -135,6 +135,7 @@ func TestForkSessionHTTPRejectsAppOverrideForSpecTask(t *testing.T) {
 	// Spec task that's tracking the parent as its planning session.
 	task := &types.SpecTask{
 		ID:                "spt_test_" + randSuffix(),
+		ProjectID:         parent.ProjectID,
 		Name:              "Repoint test",
 		PlanningSessionID: parent.ID,
 		Status:            types.TaskStatusImplementation,
@@ -143,6 +144,7 @@ func TestForkSessionHTTPRejectsAppOverrideForSpecTask(t *testing.T) {
 			Model: "claude-opus-4-7",
 		},
 	}
+	mem.SeedProject(&types.Project{ID: parent.ProjectID, UserID: user.ID})
 	mem.SeedSpecTask(task)
 	parent.Metadata.SpecTaskID = task.ID
 	parent.ParentApp = ""

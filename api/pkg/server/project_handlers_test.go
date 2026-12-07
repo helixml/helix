@@ -89,7 +89,7 @@ func TestGetProjectIncludesEffectiveImplementationLimit(t *testing.T) {
 			ctrl := gomock.NewController(t)
 			projectStore := store.NewMockStore(ctrl)
 			server := &HelixAPIServer{Store: projectStore}
-			projectStore.EXPECT().GetProject(gomock.Any(), tt.project.ID).Return(tt.project, nil)
+			projectStore.EXPECT().GetProject(gomock.Any(), tt.project.ID).Return(tt.project, nil).Times(2)
 			tt.setup(projectStore)
 			projectStore.EXPECT().ListGoldenBuilds(gomock.Any(), &store.ListGoldenBuildsQuery{ProjectID: tt.project.ID}).Return(nil, nil)
 			projectStore.EXPECT().GetUser(gomock.Any(), &store.GetUserQuery{ID: tt.project.UserID}).Return(&types.User{ID: tt.project.UserID}, nil)

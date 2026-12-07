@@ -88,7 +88,6 @@ func (apiServer *HelixAPIServer) forkSession(_ http.ResponseWriter, req *http.Re
 	if err := apiServer.authorizeUserToSession(ctx, user, parent, types.ActionUpdate); err != nil {
 		return nil, system.NewHTTPError403(err.Error())
 	}
-
 	if parent.Metadata.AgentType != "zed_external" {
 		return nil, system.NewHTTPError400(
 			fmt.Sprintf("source session is not an external agent session (agent_type=%q)", parent.Metadata.AgentType))
@@ -116,6 +115,18 @@ func (apiServer *HelixAPIServer) forkSession(_ http.ResponseWriter, req *http.Re
 	if sameApp && sameRuntime {
 		return nil, system.NewHTTPError400(
 			fmt.Sprintf("source session is already using %s in this app; pick a different agent or runtime", targetRuntime))
+	}
+	if parent.Metadata.SpecTaskID != "" {
+		task, err := apiServer.Store.GetSpecTask(ctx, parent.Metadata.SpecTaskID)
+		if err != nil {
+			return nil, system.NewHTTPError500(fmt.Sprintf("failed to load task for fork: %v", err))
+		}
+		if task == nil {
+			return nil, system.NewHTTPError500("failed to load task for fork: task not found")
+		}
+		if err := apiServer.authorizeSpecTaskExecutionAs(ctx, task, parent.Owner); err != nil {
+			return nil, system.NewHTTPError403(fmt.Sprintf("task runtime owner cannot fork this session: %v", err))
+		}
 	}
 
 	// Pre-fork checkpoint: commit & push any uncommitted edits in the
@@ -590,20 +601,31 @@ func (apiServer *HelixAPIServer) provisionForkedSessionDesktop(
 		SpecTaskID: child.Metadata.SpecTaskID,
 	}
 
-	// Best-effort: if we can resolve the spec task's branch right here,
-	// populate WorkingBranch directly so the container doesn't have to
+	// If this is a task session, resolve the authoritative task and verify
+	// the runtime owner before repository lookup, token minting or desktop
+	// provisioning. The actor who requested the fork cannot lend their own
+	// project access to the child session's owner.
+	// Populate WorkingBranch directly so the container doesn't have to
 	// do the API lookup. The SpecTaskID env var still goes through as
 	// a fallback for any startup-script code path that prefers it.
 	// Uses resolveExpectedBranch so we fall back to the generated
 	// default when BranchName hasn't been materialised yet.
 	if child.Metadata.SpecTaskID != "" {
-		if specTask, err := apiServer.Store.GetSpecTask(ctx, child.Metadata.SpecTaskID); err == nil && specTask != nil {
-			if resolved := resolveExpectedBranch(specTask); resolved != "" {
-				zedAgent.WorkingBranch = resolved
-				zedAgent.BranchMode = string(types.BranchModeExisting)
-				if specTask.BaseBranch != "" {
-					zedAgent.BaseBranch = specTask.BaseBranch
-				}
+		specTask, err := apiServer.Store.GetSpecTask(ctx, child.Metadata.SpecTaskID)
+		if err != nil {
+			return fmt.Errorf("load spec task %s: %w", child.Metadata.SpecTaskID, err)
+		}
+		if specTask == nil {
+			return fmt.Errorf("load spec task %s: task not found", child.Metadata.SpecTaskID)
+		}
+		if err := apiServer.authorizeSpecTaskExecutionAs(ctx, specTask, child.Owner); err != nil {
+			return fmt.Errorf("authorize task session owner: %w", err)
+		}
+		if resolved := resolveExpectedBranch(specTask); resolved != "" {
+			zedAgent.WorkingBranch = resolved
+			zedAgent.BranchMode = string(types.BranchModeExisting)
+			if specTask.BaseBranch != "" {
+				zedAgent.BaseBranch = specTask.BaseBranch
 			}
 		}
 	}

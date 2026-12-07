@@ -9513,6 +9513,8 @@ definitions:
       auto_start_backlog_tasks:
         description: Automation settings
         type: boolean
+      can_launch_tasks:
+        type: boolean
       code_agent_config:
         allOf:
         - $ref: '#/definitions/types.CodeAgentExecutionConfig'

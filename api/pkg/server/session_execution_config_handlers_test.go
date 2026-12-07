@@ -625,8 +625,10 @@ func TestUpdateSessionExecutionConfigWritesThroughToSpecTask(t *testing.T) {
 	session.Metadata.CodeAgentRuntime = types.CodeAgentRuntimeZedAgent
 	session.Metadata.ZedAgentName = types.CodeAgentRuntimeZedAgent.ZedAgentName()
 	seedParentWithInteractions(t, mem, session, 1)
+	mem.SeedProject(&types.Project{ID: session.ProjectID, UserID: session.Owner})
 	mem.SeedSpecTask(&types.SpecTask{
 		ID:                session.Metadata.SpecTaskID,
+		ProjectID:         session.ProjectID,
 		PlanningSessionID: session.ID,
 		Status:            types.TaskStatusImplementation,
 		CodeAgentConfig: &types.CodeAgentExecutionConfig{

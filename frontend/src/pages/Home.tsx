@@ -31,7 +31,7 @@ import useIsPhone from '../hooks/useIsPhone'
 import useLightTheme from '../hooks/useLightTheme'
 import useRouter from '../hooks/useRouter'
 import useSnackbar from '../hooks/useSnackbar'
-import { useGetProjectRepositories, useListProjects } from '../services'
+import { useGetProject, useGetProjectRepositories, useListProjects } from '../services'
 import { projectHasPullRequests } from '../services/specTaskPRProposalService'
 import {
   SPEC_TASK_ATTACHMENT_MAX_BYTES,
@@ -55,6 +55,7 @@ import {
   saveSpecTaskSandboxResourcesPreference,
   saveSpecTaskSandboxRuntimePreference,
 } from '../utils/specTaskSandboxRuntime'
+import ProjectTaskLaunchAccessAlert from '../components/tasks/ProjectTaskLaunchAccessAlert'
 
 const T3_FONT_FAMILY = WELCOME_FONT_FAMILY
 
@@ -103,6 +104,7 @@ const Home: FC = () => {
   })
   const selectedProject = projects.find((project) => project.id === requestedProjectId)
   const selectedProjectId = selectedProject?.id || ''
+  const { data: selectedProjectDetail } = useGetProject(selectedProjectId, !!selectedProjectId)
 
   useEffect(() => {
     if (!projectsLoading && projects.length > 0 && !selectedProject) account.orgNavigate('projects')
@@ -484,6 +486,11 @@ const Home: FC = () => {
               </Menu>
         </>
       )}>
+          <ProjectTaskLaunchAccessAlert
+            projectId={selectedProjectId}
+            canLaunchTasks={selectedProjectDetail?.can_launch_tasks}
+            sx={{ mb: 2 }}
+          />
           {requestedProjectId && projectsLoading ? (
             <Box sx={{ height: 150, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
               <CircularProgress size={22} />

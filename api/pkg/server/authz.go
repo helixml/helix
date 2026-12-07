@@ -166,6 +166,50 @@ func (apiServer *HelixAPIServer) authorizeUserToProjectByID(ctx context.Context,
 	return apiServer.authorizeUserToProject(ctx, user, project, action)
 }
 
+// authorizeUserToProjectForTaskExecution applies ordinary project RBAC even
+// when the caller is a platform administrator. Administrators can inspect tasks,
+// but must hold the same project access as any other user before
+// launching work inside one.
+func (apiServer *HelixAPIServer) authorizeUserToProjectForTaskExecution(ctx context.Context, user *types.User, projectID string, action types.Action) error {
+	if user == nil {
+		return fmt.Errorf("user is required")
+	}
+	projectUser := *user
+	projectUser.Admin = false
+	return apiServer.authorizeUserToProjectByID(ctx, &projectUser, projectID, action)
+}
+
+func (apiServer *HelixAPIServer) authorizeSpecTaskExecutionAs(ctx context.Context, task *types.SpecTask, userID string) error {
+	user, err := apiServer.Store.GetUser(ctx, &store.GetUserQuery{ID: userID})
+	if err != nil {
+		return err
+	}
+	if user == nil {
+		return fmt.Errorf("task execution user not found")
+	}
+	if err := user.AccountAccessError(); err != nil {
+		return err
+	}
+	return apiServer.authorizeUserToProjectForTaskExecution(ctx, user, task.ProjectID, types.ActionUpdate)
+}
+
+func (apiServer *HelixAPIServer) authorizeUserToProjectForTaskRead(ctx context.Context, user *types.User, projectID string, action types.Action) error {
+	project, err := apiServer.Store.GetProject(ctx, projectID)
+	if err != nil {
+		return err
+	}
+	if err := enforceKeyProjectScope(user, project.ID); err != nil {
+		return err
+	}
+	if err := orgstore.EnforceKeyOrgScope(user, project.OrganizationID); err != nil {
+		return err
+	}
+	if user != nil && user.Admin && user.OrganizationID == "" && user.ProjectID == "" && user.SessionID == "" {
+		return nil
+	}
+	return apiServer.authorizeUserToProject(ctx, user, project, action)
+}
+
 // errProjectScopedKey is returned when a project-scoped credential is used
 // against a different project.
 var errProjectScopedKey = errors.New("credential is scoped to another project")
@@ -306,7 +350,10 @@ func (apiServer *HelixAPIServer) authorizeUserToSpecTask(ctx context.Context, us
 	if err := enforceKeyTaskScope(user, specTask.ID); err != nil {
 		return err
 	}
-	return apiServer.authorizeUserToProjectByID(ctx, user, specTask.ProjectID, action)
+	if action != types.ActionGet && action != types.ActionList {
+		return apiServer.authorizeUserToProjectForTaskExecution(ctx, user, specTask.ProjectID, action)
+	}
+	return apiServer.authorizeUserToProjectForTaskRead(ctx, user, specTask.ProjectID, action)
 }
 
 // scopeSpecTaskFiltersToKey confines a task listing to the caller's own task
@@ -597,6 +644,15 @@ func (apiServer *HelixAPIServer) authorizeUserToSession(ctx context.Context, use
 	// projects and their chats outside any project.
 	if err := enforceKeySessionScope(user, session); err != nil {
 		return err
+	}
+	taskMutation := action != types.ActionGet && action != types.ActionList
+	adminTaskRead := user != nil && user.Admin
+	if session.Metadata.SpecTaskID != "" && (taskMutation || adminTaskRead) {
+		task, err := apiServer.Store.GetSpecTask(ctx, session.Metadata.SpecTaskID)
+		if err != nil {
+			return err
+		}
+		return apiServer.authorizeUserToSpecTask(ctx, user, task, action)
 	}
 
 	// If the organization ID is not set and the user is not the project owner, then error

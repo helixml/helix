@@ -672,6 +672,7 @@ func TestSpecDrivenTaskService_ApproveSpecsUsesCustomBaseForNewBranch(t *testing
 		approvalPrompt = message
 		return nil
 	}
+	allowApproveSpecsExecution(t, service, mockStore, "session-1")
 
 	ctx := context.Background()
 	task := &types.SpecTask{
@@ -742,6 +743,7 @@ func TestSpecDrivenTaskService_ApproveSpecsDoesNotCheckoutExistingBranch(t *test
 	service.EnqueueMessageToAgent = func(_ context.Context, _ *types.SpecTask, _ string, _ string, _ types.TurnProvenance) error {
 		return nil
 	}
+	allowApproveSpecsExecution(t, service, mockStore, "session-1")
 
 	ctx := context.Background()
 	task := &types.SpecTask{
@@ -811,6 +813,7 @@ func TestSpecDrivenTaskService_ApproveSpecs_LosesAtomicTransitionRace(t *testing
 		NewDisabledKoditService(),
 	)
 	service.EnqueueMessageToAgent = sender
+	allowApproveSpecsExecution(t, service, mockStore, "ses-loser")
 	// Note: testMode=false so the message-send path would actually fire if we
 	// reached it; the test asserts it does not.
 
@@ -853,6 +856,7 @@ func TestSpecDrivenTaskService_ApproveSpecsLeavesRecoverableMarkerWhenHandoffFai
 	ctrl := gomock.NewController(t)
 	mockStore := store.NewMockStore(ctrl)
 	service := NewSpecDrivenTaskService(mockStore, nil, "agent", nil, nil, nil, nil, nil, NewDisabledKoditService())
+	allowApproveSpecsExecution(t, service, mockStore, "session-1")
 	service.TransitionToImplementation = func(context.Context, *types.SpecTask, string) error {
 		return errors.New("switch failed")
 	}
@@ -878,6 +882,7 @@ func TestSpecDrivenTaskService_ApproveSpecsRedrivesPendingHandoff(t *testing.T) 
 	ctrl := gomock.NewController(t)
 	mockStore := store.NewMockStore(ctrl)
 	service := NewSpecDrivenTaskService(mockStore, nil, "agent", nil, nil, nil, nil, nil, NewDisabledKoditService())
+	allowApproveSpecsExecution(t, service, mockStore, "session-1")
 	handoffCalls := 0
 	service.TransitionToImplementation = func(context.Context, *types.SpecTask, string) error {
 		handoffCalls++
@@ -905,6 +910,7 @@ func TestSpecDrivenTaskService_ApproveSpecsWakesStoppedDesktop(t *testing.T) {
 	ctrl := gomock.NewController(t)
 	mockStore := store.NewMockStore(ctrl)
 	service := NewSpecDrivenTaskService(mockStore, nil, "agent", nil, nil, nil, nil, nil, NewDisabledKoditService())
+	allowApproveSpecsExecution(t, service, mockStore, "session-1")
 	execErrors := []error{connman.ErrNoConnection, connman.ErrReconnectTimeout, nil}
 	execCalls := 0
 	service.ExecInDesktop = func(context.Context, string, []string) error {

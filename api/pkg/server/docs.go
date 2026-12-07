@@ -39384,6 +39384,9 @@ const docTemplate = `{
                     "description": "Automation settings",
                     "type": "boolean"
                 },
+                "can_launch_tasks": {
+                    "type": "boolean"
+                },
                 "code_agent_config": {
                     "description": "CodeAgentConfig is the project default copied into each new SpecTask.",
                     "allOf": [

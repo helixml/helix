@@ -6038,6 +6038,7 @@ export interface TypesProject {
   auto_archive_completed_tasks?: boolean;
   /** Automation settings */
   auto_start_backlog_tasks?: boolean;
+  can_launch_tasks?: boolean;
   /** CodeAgentConfig is the project default copied into each new SpecTask. */
   code_agent_config?: TypesCodeAgentExecutionConfig;
   created_at?: string;
