@@ -302,13 +302,21 @@ func (s *PostgresStore) GetSessionClaudeSubscription(ctx context.Context, sessio
 	}
 	if owner := session.Metadata.CredentialOwnerID; owner != "" {
 		sub, err := s.GetClaudeSubscriptionForOwner(ctx, owner, types.OwnerTypeUser)
-		if err != nil {
+		if err != nil && !errors.Is(err, ErrNotFound) {
 			return nil, err
 		}
-		if owner == session.Owner || subscriptionDelegatedTo(sub, session.OrganizationID) {
+		if err == nil && (owner == session.Owner || subscriptionDelegatedTo(sub, session.OrganizationID)) {
 			return sub, nil
 		}
-		return nil, ErrNotFound
+		if owner == session.Owner {
+			return nil, ErrNotFound
+		}
+		// Stranded: the pinned owner no longer pays for this org's agents. The
+		// org's current delegate agreed to when they delegated (which re-pins
+		// such tasks, see adoptStrandedClaudeCredentials); this covers tasks
+		// stranded before that. The named owner's own quota is never used, and
+		// with no delegate the task still fails closed.
+		return s.GetDelegatedClaudeSubscriptionForOrg(ctx, session.OrganizationID)
 	}
 	if session.Metadata.SpecTaskID != "" || session.Metadata.OrgWorkerID != "" {
 		sub, err := s.GetDelegatedClaudeSubscriptionForOrg(ctx, session.OrganizationID)
