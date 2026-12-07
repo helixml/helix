@@ -30,30 +30,26 @@ const (
 
 var ErrImplementationHandoffAlreadyClaimed = errors.New("implementation handoff is already being started")
 
-// Approval-handoff errors that no amount of orchestrator retries can fix:
-// the task owner must correct the task/project configuration and recreate the
-// task (implementation_failed is terminal — nothing reopens it). The
-// orchestrator fails tasks that hit these instead of re-driving them every 10s
-// tick (see handleSpecApproved and handleImplementationQueued) — a dangling
-// default repository kept one task retrying invisibly for 7 months (2026-03 →
-// 2026-10) because the wrapped store.ErrNotFound made isDeletedProjectError
-// classify it as a deleted-project skip.
+// Approval-handoff errors that require a configuration or access correction
+// before the owner creates a new task.
 var (
-	ErrApprovalNoCodeAgentConfig   = errors.New("task has no implementation code-agent configuration")
-	ErrApprovalNoDefaultRepo       = errors.New("default repository not set for project")
-	ErrApprovalDefaultRepoNotFound = errors.New("default repository not found")
-	ErrApprovalNoDefaultBranch     = errors.New("default branch not set for repository, please set it")
-	ErrApprovalNoPlanningSession   = errors.New("task has no planning session for implementation handoff")
+	ErrApprovalNoCodeAgentConfig     = errors.New("task has no implementation code-agent configuration")
+	ErrApprovalNoDefaultRepo         = errors.New("default repository not set for project")
+	ErrApprovalDefaultRepoNotFound   = errors.New("default repository not found")
+	ErrApprovalNoDefaultBranch       = errors.New("default branch not set for repository, please set it")
+	ErrApprovalNoPlanningSession     = errors.New("task has no planning session for implementation handoff")
+	ErrApprovalExecutionUnauthorized = errors.New("task execution user no longer has project access")
 )
 
-// IsPermanentApprovalConfigError reports whether an ApproveSpecs error is one
-// of the permanent misconfigurations above, so callers can stop retrying.
-func IsPermanentApprovalConfigError(err error) bool {
+// IsPermanentApprovalError reports whether retrying an ApproveSpecs error
+// cannot succeed without an external configuration or access change.
+func IsPermanentApprovalError(err error) bool {
 	return errors.Is(err, ErrApprovalNoCodeAgentConfig) ||
 		errors.Is(err, ErrApprovalNoDefaultRepo) ||
 		errors.Is(err, ErrApprovalDefaultRepoNotFound) ||
 		errors.Is(err, ErrApprovalNoDefaultBranch) ||
-		errors.Is(err, ErrApprovalNoPlanningSession)
+		errors.Is(err, ErrApprovalNoPlanningSession) ||
+		errors.Is(err, ErrApprovalExecutionUnauthorized)
 }
 
 // RequestMappingRegistrar is a function type for registering request-to-session mappings

@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -9,6 +10,7 @@ import (
 
 	"github.com/gorilla/mux"
 	"github.com/helixml/helix/api/pkg/orgstore"
+	"github.com/helixml/helix/api/pkg/services"
 	"github.com/helixml/helix/api/pkg/store"
 	"github.com/helixml/helix/api/pkg/types"
 	"github.com/stretchr/testify/require"
@@ -274,6 +276,134 @@ func TestTaskSessionMutation_RevokedOwnerCannotUseOwnerShortcut(t *testing.T) {
 	require.Error(t, err)
 }
 
+func TestTaskSessionMutation_DeletedTaskUsesPersistedProjectAccess(t *testing.T) {
+	server, mockStore := taskExecutionServer(t)
+	owner := &types.User{ID: "usr_session_owner"}
+	mockStore.EXPECT().GetSpecTask(gomock.Any(), taskExecutionTask).Return(nil, store.ErrNotFound)
+	expectTaskExecutionMembership(mockStore, owner.ID)
+	expectTaskExecutionGrant(mockStore, owner.ID, types.ActionUpdate)
+
+	err := server.authorizeUserToSession(context.Background(), owner, &types.Session{
+		ID:             "ses_deleted_task",
+		Owner:          owner.ID,
+		OrganizationID: taskExecutionOrg,
+		ProjectID:      taskExecutionProject,
+		Metadata:       types.SessionMetadata{SpecTaskID: taskExecutionTask},
+	}, types.ActionUpdate)
+	require.NoError(t, err)
+}
+
+func TestTaskSessionMutation_DeletedTaskDoesNotRestoreAdminOrOwnerShortcut(t *testing.T) {
+	for _, user := range []*types.User{
+		{ID: "usr_admin", Admin: true},
+		{ID: "usr_session_owner"},
+	} {
+		t.Run(user.ID, func(t *testing.T) {
+			server, mockStore := taskExecutionServer(t)
+			mockStore.EXPECT().GetSpecTask(gomock.Any(), taskExecutionTask).Return(nil, store.ErrNotFound)
+			mockStore.EXPECT().GetOrganizationMembership(gomock.Any(), gomock.Any()).Return(nil, store.ErrNotFound)
+
+			err := server.authorizeUserToSession(context.Background(), user, &types.Session{
+				ID:             "ses_deleted_task",
+				Owner:          "usr_session_owner",
+				OrganizationID: taskExecutionOrg,
+				ProjectID:      taskExecutionProject,
+				Metadata:       types.SessionMetadata{SpecTaskID: taskExecutionTask},
+			}, types.ActionUpdate)
+			require.Error(t, err)
+		})
+	}
+}
+
+func TestTaskSessionMutation_DeletedTaskRetainsTaskKeyConfinement(t *testing.T) {
+	server, _ := taskExecutionServer(t)
+	key := &types.User{
+		ID:           "usr_session_owner",
+		ProjectID:    taskExecutionProject,
+		SessionID:    "ses_deleted_task",
+		SpecTaskID:   "spt_other",
+		TaskConfined: true,
+	}
+
+	err := server.authorizeUserToSession(context.Background(), key, &types.Session{
+		ID:        key.SessionID,
+		ProjectID: taskExecutionProject,
+		Metadata:  types.SessionMetadata{SpecTaskID: taskExecutionTask},
+	}, types.ActionUpdate)
+	require.ErrorIs(t, err, errTaskConfinedKey)
+}
+
+func TestTaskSessionMutation_DeletedTaskRetainsCredentialScopes(t *testing.T) {
+	for _, test := range []struct {
+		name string
+		user *types.User
+		err  error
+	}{
+		{
+			name: "organization",
+			user: &types.User{ID: "usr_admin", Admin: true, OrganizationID: "org_other"},
+			err:  orgstore.ErrKeyOrgScope,
+		},
+		{
+			name: "project",
+			user: &types.User{ID: "usr_admin", Admin: true, ProjectID: "prj_other", SessionID: "ses_deleted_task"},
+			err:  errProjectScopedKey,
+		},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			server, mockStore := taskExecutionServer(t)
+			mockStore.EXPECT().GetSpecTask(gomock.Any(), taskExecutionTask).Return(nil, store.ErrNotFound)
+
+			err := server.authorizeUserToSession(context.Background(), test.user, &types.Session{
+				ID:             "ses_deleted_task",
+				OrganizationID: taskExecutionOrg,
+				ProjectID:      taskExecutionProject,
+				Metadata:       types.SessionMetadata{SpecTaskID: taskExecutionTask},
+			}, types.ActionUpdate)
+			require.ErrorIs(t, err, test.err)
+		})
+	}
+}
+
+func TestTaskSessionRead_DeletedTaskRetainsGlobalAdminVisibility(t *testing.T) {
+	server, mockStore := taskExecutionServer(t)
+	mockStore.EXPECT().GetSpecTask(gomock.Any(), taskExecutionTask).Return(nil, store.ErrNotFound)
+
+	err := server.authorizeUserToSession(context.Background(), &types.User{ID: "usr_admin", Admin: true}, &types.Session{
+		ID:             "ses_deleted_task",
+		OrganizationID: taskExecutionOrg,
+		ProjectID:      taskExecutionProject,
+		Metadata:       types.SessionMetadata{SpecTaskID: taskExecutionTask},
+	}, types.ActionGet)
+	require.NoError(t, err)
+}
+
+func TestTaskSessionMutation_DeletedTaskLookupFailureFailsClosed(t *testing.T) {
+	server, mockStore := taskExecutionServer(t)
+	lookupErr := errors.New("database unavailable")
+	mockStore.EXPECT().GetSpecTask(gomock.Any(), taskExecutionTask).Return(nil, lookupErr)
+
+	err := server.authorizeUserToSession(context.Background(), &types.User{ID: "usr_session_owner"}, &types.Session{
+		ID:        "ses_task_execution",
+		Owner:     "usr_session_owner",
+		ProjectID: taskExecutionProject,
+		Metadata:  types.SessionMetadata{SpecTaskID: taskExecutionTask},
+	}, types.ActionUpdate)
+	require.ErrorIs(t, err, lookupErr)
+}
+
+func TestTaskSessionMutation_DeletedTaskWithoutProjectFailsClosed(t *testing.T) {
+	server, mockStore := taskExecutionServer(t)
+	mockStore.EXPECT().GetSpecTask(gomock.Any(), taskExecutionTask).Return(nil, store.ErrNotFound)
+
+	err := server.authorizeUserToSession(context.Background(), &types.User{ID: "usr_session_owner"}, &types.Session{
+		ID:       "ses_task_execution",
+		Owner:    "usr_session_owner",
+		Metadata: types.SessionMetadata{SpecTaskID: taskExecutionTask},
+	}, types.ActionUpdate)
+	require.ErrorIs(t, err, store.ErrNotFound)
+}
+
 func TestResumeTaskSession_RechecksSessionOwnerAccessBeforeProvisioning(t *testing.T) {
 	server, mockStore := taskExecutionServer(t)
 	owner := &types.User{ID: "usr_session_owner"}
@@ -315,7 +445,38 @@ func TestTaskExecutionAuthorization_InactiveOwnerCannotLaunchInBackground(t *tes
 			err := server.authorizeSpecTaskExecutionAs(context.Background(), &types.SpecTask{
 				ID: taskExecutionTask, ProjectID: taskExecutionProject,
 			}, user.ID)
-			require.Error(t, err)
+			require.ErrorIs(t, err, services.ErrApprovalExecutionUnauthorized)
 		})
 	}
+}
+
+func TestTaskExecutionAuthorization_ProjectDenialIsPermanent(t *testing.T) {
+	server, mockStore := taskExecutionServer(t)
+	user := &types.User{ID: "usr_revoked"}
+	mockStore.EXPECT().GetUser(gomock.Any(), &store.GetUserQuery{ID: user.ID}).Return(user, nil)
+	expectTaskExecutionMembership(mockStore, user.ID)
+	mockStore.EXPECT().ListTeams(gomock.Any(), gomock.Any()).Return(nil, nil)
+	mockStore.EXPECT().ListAccessGrants(gomock.Any(), gomock.Any()).Return(nil, nil)
+
+	err := server.authorizeSpecTaskExecutionAs(context.Background(), &types.SpecTask{
+		ID: taskExecutionTask, ProjectID: taskExecutionProject,
+	}, user.ID)
+
+	require.ErrorIs(t, err, services.ErrApprovalExecutionUnauthorized)
+}
+
+func TestTaskExecutionAuthorization_StoreFailureRemainsTransient(t *testing.T) {
+	server, mockStore := taskExecutionServer(t)
+	user := &types.User{ID: "usr_writer"}
+	storeFailure := errors.New("database unavailable")
+	mockStore.EXPECT().GetUser(gomock.Any(), &store.GetUserQuery{ID: user.ID}).Return(user, nil)
+	expectTaskExecutionMembership(mockStore, user.ID)
+	mockStore.EXPECT().ListTeams(gomock.Any(), gomock.Any()).Return(nil, storeFailure)
+
+	err := server.authorizeSpecTaskExecutionAs(context.Background(), &types.SpecTask{
+		ID: taskExecutionTask, ProjectID: taskExecutionProject,
+	}, user.ID)
+
+	require.ErrorIs(t, err, storeFailure)
+	require.NotErrorIs(t, err, services.ErrApprovalExecutionUnauthorized)
 }

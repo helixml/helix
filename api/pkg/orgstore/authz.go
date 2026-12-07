@@ -34,6 +34,10 @@ var ErrKeyOrgScope = errors.New("credentials are scoped to another organization"
 // for an owner-only action.
 var ErrNotOrgOwner = errors.New("user is not an owner of this organization")
 
+// ErrAccessDenied is returned when the caller's grants do not allow the
+// requested resource action.
+var ErrAccessDenied = errors.New("user is not authorized to perform this action")
+
 // EnforceKeyOrgScope confines an org-scoped credential to its own
 // organization; orgID "" names a resource outside every organization, which
 // such a credential never reaches. Organization API keys carry the org they
@@ -114,7 +118,7 @@ func (a *Authorizer) AuthorizeUserToResource(ctx context.Context, user *types.Us
 	if evaluate(resourceType, action, authzConfigs) {
 		return nil
 	}
-	return fmt.Errorf("user is not authorized to perform this action")
+	return ErrAccessDenied
 }
 
 func (a *Authorizer) getAuthzConfigs(ctx context.Context, user *types.User, orgID, resourceID string) ([]types.Config, error) {
