@@ -1341,6 +1341,7 @@ func (apiServer *HelixAPIServer) proxyStreamWebSocket(res http.ResponseWriter, r
 	if !apiServer.allowBrowserWebsocketOrigin(res, req) {
 		return
 	}
+	readOnly := apiServer.desktopStreamReadOnly(req, sessionID)
 
 	// Get RevDial connection to desktop container (registered as "desktop-{session_id}")
 	runnerID := fmt.Sprintf("desktop-%s", sessionID)
@@ -1452,7 +1453,7 @@ func (apiServer *HelixAPIServer) proxyStreamWebSocket(res http.ResponseWriter, r
 	// client's request is never forwarded verbatim, so the browser cannot set or
 	// clear this.
 	readOnlyHeader := ""
-	if desktopStreamIsReadOnly(req) {
+	if readOnly {
 		readOnlyHeader = desktopReadOnlyHeader + ": 1\r\n"
 		log.Info().Str("session_id", sessionID).Msg("desktop stream is read-only for this caller")
 	}
@@ -1513,7 +1514,7 @@ func (apiServer *HelixAPIServer) proxyStreamWebSocket(res http.ResponseWriter, r
 	// Create upgrade function for WebSocket
 	wsKey := req.Header.Get("Sec-WebSocket-Key")
 	streamUpgradeHeaders := []string{}
-	if desktopStreamIsReadOnly(req) {
+	if readOnly {
 		streamUpgradeHeaders = append(streamUpgradeHeaders, desktopReadOnlyHeader, "1")
 	}
 	upgradeFunc := proxy.CreateWebSocketUpgradeFunc("/ws/stream", wsKey, streamUpgradeHeaders...)
@@ -1541,7 +1542,7 @@ func (apiServer *HelixAPIServer) proxyStreamWebSocket(res http.ResponseWriter, r
 	// desktop idle checker, which otherwise only sees chat interactions and
 	// would stop a desktop someone is working in directly. Read-only viewers
 	// can't drive the desktop, so their input doesn't count.
-	if !desktopStreamIsReadOnly(req) {
+	if !readOnly {
 		proxyConfig.Activity = proxy.NewInputActivity(desktopInputActivityInterval, func() {
 			if err := apiServer.Store.TouchSession(context.Background(), sessionID); err != nil {
 				log.Debug().Err(err).Str("session_id", sessionID).Msg("failed to record desktop input activity")

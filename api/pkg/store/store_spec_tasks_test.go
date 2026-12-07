@@ -145,6 +145,7 @@ func (suite *PostgresStoreTestSuite) TestPostgresStore_GetSpecTask_NotFound() {
 	_, err := suite.db.GetSpecTask(suite.ctx, "non-existent-task")
 	suite.Error(err)
 	suite.Contains(err.Error(), "spec task not found")
+	suite.ErrorIs(err, ErrNotFound)
 }
 
 func (suite *PostgresStoreTestSuite) TestPostgresStore_GetSpecTask_EmptyID() {

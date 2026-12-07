@@ -82,6 +82,9 @@ func newSandboxAuthzServerWithProject(t *testing.T, projectV *types.Project) (*H
 	st.EXPECT().ListTeams(gomock.Any(), gomock.Any()).Return(nil, nil).AnyTimes()
 	st.EXPECT().ListAccessGrants(gomock.Any(), gomock.Any()).Return(nil, nil).AnyTimes()
 	st.EXPECT().GetProject(gomock.Any(), sbxProjectV).Return(projectV, nil).AnyTimes()
+	st.EXPECT().GetSpecTask(gomock.Any(), "spt_v").Return(&types.SpecTask{
+		ID: "spt_v", ProjectID: sbxProjectV, OrganizationID: sbxOrgA,
+	}, nil).AnyTimes()
 	srv := &HelixAPIServer{Store: st, sandboxController: sandbox.New(st, connman.New(), nil, "", "")}
 	return srv, st
 }
@@ -411,6 +414,30 @@ func TestOrgSandboxes_SessionOwnerReachesDesktopWithoutProjectAccess(t *testing.
 	session.Owner = sbxMember
 	st.EXPECT().GetSandbox(gomock.Any(), sbxDeskID).Return(row, nil).AnyTimes()
 	st.EXPECT().GetSession(gomock.Any(), sbxDeskSessID).Return(session, nil).AnyTimes()
+
+	exec := sandboxRoutes()[3]
+	rec := httptest.NewRecorder()
+	exec.handler(srv)(rec, sandboxRouteRequest(exec, sbxDeskID, &types.User{ID: sbxMember}))
+	assert.Equal(t, http.StatusNotFound, rec.Code, rec.Body.String())
+}
+
+func TestOrgSandboxes_GlobalAdminNeedsProjectWriteToExecTaskDesktop(t *testing.T) {
+	srv, st := newSandboxAuthzServer(t)
+	st.EXPECT().GetSandbox(gomock.Any(), sbxDeskID).Return(sbxDesktopRow(), nil)
+	st.EXPECT().GetSession(gomock.Any(), sbxDeskSessID).Return(sbxTaskSession(), nil)
+
+	exec := sandboxRoutes()[3]
+	rec := httptest.NewRecorder()
+	exec.handler(srv)(rec, sandboxRouteRequest(exec, sbxDeskID, &types.User{ID: "usr_admin", Admin: true}))
+	assert.Equal(t, http.StatusNotFound, rec.Code, rec.Body.String())
+}
+
+func TestOrgSandboxes_ProjectWriterCanExecTaskDesktop(t *testing.T) {
+	project := sbxProjectVRow()
+	project.UserID = sbxMember
+	srv, st := newSandboxAuthzServerWithProject(t, project)
+	st.EXPECT().GetSandbox(gomock.Any(), sbxDeskID).Return(sbxDesktopRow(), nil)
+	st.EXPECT().GetSession(gomock.Any(), sbxDeskSessID).Return(sbxTaskSession(), nil)
 
 	exec := sandboxRoutes()[3]
 	rec := httptest.NewRecorder()

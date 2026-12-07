@@ -253,7 +253,7 @@ func TestAuthorizeUserToSession_SessionKeyConfinedToItsSession(t *testing.T) {
 func TestApproveImplementation_AgentKeyCannotApprove(t *testing.T) {
 	srv, st := newScopedKeyTestServer(t)
 	st.EXPECT().GetSpecTask(gomock.Any(), "spt_a").Return(&types.SpecTask{ID: "spt_a", ProjectID: "prj_a", Status: types.TaskStatusImplementationReview}, nil)
-	st.EXPECT().GetProject(gomock.Any(), "prj_a").Return(&types.Project{ID: "prj_a", OrganizationID: "org_a", UserID: "usr_owner"}, nil)
+	st.EXPECT().GetProject(gomock.Any(), "prj_a").Return(&types.Project{ID: "prj_a", OrganizationID: "org_a", UserID: "usr_owner"}, nil).Times(2)
 	st.EXPECT().GetOrganizationMembership(gomock.Any(), gomock.Any()).Return(&types.OrganizationMembership{OrganizationID: "org_a", UserID: "usr_owner", Role: types.OrganizationRoleOwner}, nil).AnyTimes()
 
 	rec := httptest.NewRecorder()

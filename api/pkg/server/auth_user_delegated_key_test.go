@@ -5,10 +5,12 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 	"go.uber.org/mock/gomock"
 
+	authpkg "github.com/helixml/helix/api/pkg/auth"
 	"github.com/helixml/helix/api/pkg/config"
 	"github.com/helixml/helix/api/pkg/store"
 	"github.com/helixml/helix/api/pkg/types"
@@ -23,9 +25,15 @@ func authUserWithKey(t *testing.T, keyType types.APIKeyType) types.UserResponse 
 // store returns for the key's session; otherwise the session is not found.
 func authUserWithAPIKey(t *testing.T, key *types.ApiKey, session ...*types.Session) types.UserResponse {
 	t.Helper()
+	return authUserWithAPIKeyOwner(t, key, &types.User{
+		ID: "usr_owner", Email: "owner@example.com", FullName: "Owner Person", Admin: true,
+	}, nil, session...)
+}
+
+func authUserWithAPIKeyOwner(t *testing.T, key *types.ApiKey, owner *types.User, adminUserIDs []string, session ...*types.Session) types.UserResponse {
+	t.Helper()
 	ctrl := gomock.NewController(t)
 	mockStore := store.NewMockStore(ctrl)
-	owner := &types.User{ID: "usr_owner", Email: "owner@example.com", FullName: "Owner Person", Admin: true}
 	key.Key, key.Owner, key.OwnerType = "hl-key", owner.ID, types.OwnerTypeUser
 	mockStore.EXPECT().GetAPIKey(gomock.Any(), gomock.Any()).Return(key, nil)
 	mockStore.EXPECT().GetUser(gomock.Any(), gomock.Any()).DoAndReturn(
@@ -40,7 +48,7 @@ func authUserWithAPIKey(t *testing.T, key *types.ApiKey, session ...*types.Sessi
 	server := &HelixAPIServer{
 		Cfg:            &config.ServerConfig{},
 		Store:          mockStore,
-		authMiddleware: newAuthMiddleware(nil, nil, mockStore, authMiddlewareConfig{}, nil, nil),
+		authMiddleware: newAuthMiddleware(nil, nil, mockStore, authMiddlewareConfig{adminUserIDs: adminUserIDs}, nil, nil),
 	}
 	req := httptest.NewRequest(http.MethodGet, "/api/v1/auth/user", nil)
 	req.Header.Set("Authorization", "Bearer hl-key")
@@ -69,6 +77,49 @@ func TestAuthUser_DelegatedKeysGetOnlyTheOwnerID(t *testing.T) {
 func TestAuthUser_PersonalKeyGetsFullProfile(t *testing.T) {
 	resp := authUserWithKey(t, types.APIkeytypeAPI)
 	require.Equal(t, "owner@example.com", resp.Email)
+	require.True(t, resp.Admin)
+}
+
+func TestAuthUser_PersonalKeyReportsConfiguredAdmin(t *testing.T) {
+	owner := &types.User{ID: "usr_configured_admin", Email: "admin@example.com"}
+	response := authUserWithAPIKeyOwner(t, &types.ApiKey{Type: types.APIkeytypeAPI}, owner, []string{owner.ID})
+	require.True(t, response.Admin)
+}
+
+func TestAuthUser_ScopedKeysDoNotReportGlobalAdmin(t *testing.T) {
+	for _, key := range []*types.ApiKey{
+		{Type: types.APIkeytypeAPI, OrganizationID: "org_1"},
+		{Type: types.APIkeytypeAPI, ProjectID: "prj_1"},
+		{Type: types.APIkeytypeAPI, SessionID: "ses_1"},
+	} {
+		require.False(t, authUserWithAPIKey(t, key).Admin)
+	}
+}
+
+func TestAuthUser_BFFSessionReportsConfiguredAdmin(t *testing.T) {
+	ctrl := gomock.NewController(t)
+	mockStore := store.NewMockStore(ctrl)
+	user := &types.User{ID: "usr_configured_admin", Email: "admin@example.com"}
+	mockStore.EXPECT().GetUserSession(gomock.Any(), "session-1").Return(&types.UserSession{
+		ID:         "session-1",
+		UserID:     user.ID,
+		ExpiresAt:  time.Now().Add(time.Hour),
+		LastUsedAt: time.Now(),
+	}, nil)
+	mockStore.EXPECT().GetUser(gomock.Any(), &store.GetUserQuery{ID: user.ID}).Return(user, nil)
+	sessionManager := authpkg.NewSessionManager(mockStore, nil, nil)
+	authMiddleware := newAuthMiddleware(nil, nil, mockStore, authMiddlewareConfig{adminUserIDs: []string{user.ID}}, nil, sessionManager)
+	server := &HelixAPIServer{Store: mockStore, sessionManager: sessionManager, authMiddleware: authMiddleware}
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/auth/user", nil)
+	req.AddCookie(&http.Cookie{Name: authpkg.SessionCookieName, Value: "session-1"})
+	rr := httptest.NewRecorder()
+
+	server.user(rr, req)
+
+	require.Equal(t, http.StatusOK, rr.Code, rr.Body.String())
+	var response types.UserResponse
+	require.NoError(t, json.Unmarshal(rr.Body.Bytes(), &response))
+	require.True(t, response.Admin)
 }
 
 // A desktop key outside a project (a sandbox's, or a session's with no

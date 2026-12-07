@@ -453,19 +453,10 @@ func (apiServer *HelixAPIServer) authorizeUserToPromptQueue(ctx context.Context,
 		if err != nil {
 			return promptQueueScope{}, system.NewHTTPError404("spec task not found")
 		}
-		if err := enforceKeyTaskScope(user, specTask.ID); err != nil {
-			return promptQueueScope{}, system.NewHTTPError404("spec task not found")
+		if err := apiServer.authorizeUserToSpecTask(ctx, user, specTask, action); err != nil {
+			return promptQueueScope{}, specTaskAuthzHTTPError(err)
 		}
-		project, err := apiServer.Store.GetProject(ctx, specTask.ProjectID)
-		if err != nil {
-			return promptQueueScope{}, system.NewHTTPError404("project not found")
-		}
-		// Same rule as a session of the project, so a caller gets the same answer
-		// whether the queue is named by its task or by its session.
-		if err := apiServer.authorizeUserToProject(ctx, user, project, projectSessionAction(project, action)); err != nil {
-			return promptQueueScope{}, system.NewHTTPError403(err.Error())
-		}
-		return promptQueueScope{sessionID: specTask.PlanningSessionID, projectID: project.ID}, nil
+		return promptQueueScope{sessionID: specTask.PlanningSessionID, projectID: specTask.ProjectID}, nil
 	}
 
 	session, err := apiServer.Store.GetSession(ctx, sessionID)

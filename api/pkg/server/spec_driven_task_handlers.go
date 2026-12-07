@@ -155,7 +155,7 @@ func (s *HelixAPIServer) createTaskFromPromptWithMaxRequestBytes(w http.Response
 	defer cancel()
 
 	// Authorize user to create task in the project
-	if err := s.authorizeUserToProjectByID(ctx, user, req.ProjectID, types.ActionCreate); err != nil {
+	if err := s.authorizeUserToProjectForTaskExecution(ctx, user, req.ProjectID, types.ActionCreate); err != nil {
 		http.Error(w, err.Error(), http.StatusForbidden)
 		return
 	}
@@ -470,7 +470,7 @@ func (s *HelixAPIServer) listTasks(w http.ResponseWriter, r *http.Request) {
 		projectIDs       []string
 	)
 	if projectID != "" {
-		if err := s.authorizeUserToProjectByID(ctx, user, projectID, types.ActionList); err != nil {
+		if err := s.authorizeUserToProjectForTaskRead(ctx, user, projectID, types.ActionList); err != nil {
 			http.Error(w, err.Error(), http.StatusForbidden)
 			return
 		}

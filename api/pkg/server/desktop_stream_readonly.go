@@ -38,10 +38,9 @@ const desktopReadOnlyHeader = "X-Helix-Readonly"
 
 // desktopStreamIsReadOnly reports whether this caller may only watch.
 //
-// Fails closed for the credential type that is handed to a browser: an embed key
-// is the only credential we deliberately put on an untrusted page, so it is the
-// one that must never carry input. Every other caller reaches the desktop
-// through a credential that already implies ownership of the session.
+// Fails closed for the credential type that is handed to a browser. Resource
+// authorization is added by desktopStreamReadOnly because read access may be
+// broader than permission to send input.
 func desktopStreamIsReadOnly(r *http.Request) bool {
 	user := getRequestUser(r)
 	if user == nil {
@@ -53,4 +52,20 @@ func desktopStreamIsReadOnly(r *http.Request) bool {
 	// driving its own agent), so it keeps input; it is still bound to one
 	// session by embedKeyAllows.
 	return user.APIKeyType == types.APIkeytypeEmbed && !user.EmbedInteractive
+}
+
+func (apiServer *HelixAPIServer) desktopStreamReadOnly(r *http.Request, id string) bool {
+	if desktopStreamIsReadOnly(r) {
+		return true
+	}
+	user := getRequestUser(r)
+	if session, err := apiServer.Store.GetSession(r.Context(), id); err == nil {
+		return apiServer.authorizeUserToSession(r.Context(), user, session, types.ActionUpdate) != nil
+	}
+	if apiServer.sandboxController != nil {
+		if sb, err := apiServer.sandboxController.Get(r.Context(), id); err == nil {
+			return apiServer.authorizeUserToSandbox(r.Context(), user, sb, types.ActionUpdate) != nil
+		}
+	}
+	return true
 }

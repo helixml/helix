@@ -1,6 +1,7 @@
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { TypesAccessGrant, TypesCreateAccessGrantRequest } from '../api/api'
 import useApi from '../hooks/useApi'
+import { projectQueryKey } from './projectService'
 
 // Query key factory
 export const projectAccessGrantKeys = {
@@ -33,9 +34,11 @@ export const useCreateProjectAccessGrant = (projectId: string) => {
       const response = await api.getApiClient().v1ProjectsAccessGrantsCreate(projectId, request)
       return response.data
     },
-    onSuccess: () => {
-      // Invalidate and refetch access grants list
-      queryClient.invalidateQueries({ queryKey: projectAccessGrantKeys.list(projectId) })
+    onSuccess: async () => {
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: projectAccessGrantKeys.list(projectId) }),
+        queryClient.invalidateQueries({ queryKey: projectQueryKey(projectId) }),
+      ])
     },
   })
 }

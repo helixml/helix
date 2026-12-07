@@ -237,6 +237,8 @@ func (s *HelixAPIServer) getProject(_ http.ResponseWriter, r *http.Request) (*ty
 	if err != nil {
 		return nil, system.NewHTTPError403(err.Error())
 	}
+	canLaunchTasks := s.authorizeUserToProjectForTaskExecution(r.Context(), user, project.ID, types.ActionUpdate) == nil
+	project.CanLaunchTasks = &canLaunchTasks
 	project.ImplementationLimit, err = services.ProjectImplementationWIPLimit(r.Context(), s.Store, project)
 	if err != nil {
 		return nil, system.NewHTTPError500(fmt.Sprintf("resolve implementation WIP limit: %s", err))
@@ -678,7 +680,11 @@ func (s *HelixAPIServer) updateProject(_ http.ResponseWriter, r *http.Request) (
 	if err != nil {
 		return nil, system.NewHTTPError403(err.Error())
 	}
-
+	if req.AutoStartBacklogTasks != nil && *req.AutoStartBacklogTasks != project.AutoStartBacklogTasks {
+		if err := s.authorizeUserToProjectForTaskExecution(r.Context(), user, project.ID, types.ActionUpdate); err != nil {
+			return nil, system.NewHTTPError403(err.Error())
+		}
+	}
 	for _, selection := range []struct {
 		field string
 		appID *string
@@ -2961,10 +2967,35 @@ func (s *HelixAPIServer) applyProject(_ http.ResponseWriter, r *http.Request) (*
 	}
 
 	wasCreated := project == nil
-	if !wasCreated {
+	if wasCreated {
+		project = &types.Project{
+			ID:             system.GenerateProjectID(),
+			Name:           req.Name,
+			UserID:         user.ID,
+			OrganizationID: orgID,
+			Status:         "active",
+		}
+		if len(req.Spec.Tasks) > 0 {
+			projectUser := *user
+			projectUser.Admin = false
+			if err := s.authorizeUserToProject(r.Context(), &projectUser, project, types.ActionCreate); err != nil {
+				return nil, system.NewHTTPError403(err.Error())
+			}
+		}
+	} else {
 		// A name match in the org is not permission to change that project.
 		if err := s.authorizeUserToProject(r.Context(), user, project, types.ActionUpdate); err != nil {
 			return nil, system.NewHTTPError403(err.Error())
+		}
+		if len(req.Spec.Tasks) > 0 {
+			if err := s.authorizeUserToProjectForTaskExecution(r.Context(), user, project.ID, types.ActionCreate); err != nil {
+				return nil, system.NewHTTPError403(err.Error())
+			}
+		}
+		if req.Spec.AutoStartBacklogTasks && !project.AutoStartBacklogTasks {
+			if err := s.authorizeUserToProjectForTaskExecution(r.Context(), user, project.ID, types.ActionUpdate); err != nil {
+				return nil, system.NewHTTPError403(err.Error())
+			}
 		}
 	}
 
@@ -2987,16 +3018,6 @@ func (s *HelixAPIServer) applyProject(_ http.ResponseWriter, r *http.Request) (*
 		if err := s.gitProviderURLPolicy().ValidateURL(r.Context(), repoSpec.URL); err != nil {
 			log.Warn().Err(err).Str("field", "repository url").Msg("rejected outbound URL")
 			return nil, system.NewHTTPError400(fmt.Sprintf("repository %s is not an allowed destination", repoSpec.URL))
-		}
-	}
-
-	if wasCreated {
-		project = &types.Project{
-			ID:             system.GenerateProjectID(),
-			Name:           req.Name,
-			UserID:         user.ID,
-			OrganizationID: orgID,
-			Status:         "active",
 		}
 	}
 

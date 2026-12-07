@@ -399,8 +399,8 @@ func TestDeletePromptHistoryEntry_LaneCannotDeleteAnotherLanesPrompt(t *testing.
 	})
 }
 
-// In a project open to org members (helix-org Bot projects) a member who can
-// read may send; the queue gives the same answer named by task or by session.
+// OrgMembersAccess lets members use ordinary project chats. A task queue can
+// execute code, so it still requires project write access.
 func TestPromptQueueScope_OrgMembersAccessMatchesSessionPath(t *testing.T) {
 	member := &types.User{ID: "usr_reader", Type: types.OwnerTypeUser, TokenType: types.TokenTypeSession}
 	task := drTask(drTaskB, drProjectA)
@@ -421,7 +421,7 @@ func TestPromptQueueScope_OrgMembersAccessMatchesSessionPath(t *testing.T) {
 					sessionID = session.ID
 					mockStore.EXPECT().GetSession(gomock.Any(), session.ID).Return(session, nil)
 				}
-				if open {
+				if open && path == "session" {
 					mockStore.EXPECT().GetProject(gomock.Any(), project.ID).Return(project, nil)
 					mockStore.EXPECT().GetOrganizationMembership(gomock.Any(), gomock.Any()).Return(membership, nil).MinTimes(1)
 				} else {
@@ -432,7 +432,7 @@ func TestPromptQueueScope_OrgMembersAccessMatchesSessionPath(t *testing.T) {
 
 				_, httpErr := srv.authorizeUserToPromptQueue(context.Background(), member, specTaskID, sessionID, types.ActionUpdate)
 
-				if open {
+				if open && path == "session" {
 					require.Nil(t, httpErr)
 				} else {
 					require.NotNil(t, httpErr)

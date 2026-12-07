@@ -1087,11 +1087,8 @@ func (o *SpecTaskOrchestrator) handleImplementationQueued(ctx context.Context, t
 		Msg("Retrying pending implementation handoff")
 	err := o.specTaskService.ApproveSpecs(ctx, task)
 	if err != nil {
-		// The claim already moved this task to implementation_queued, so a
-		// permanent misconfiguration discovered on retry (e.g. the default
-		// repository was deleted between the claim and now) can never succeed
-		// here either. Fail the task instead of re-driving it every tick.
-		if IsPermanentApprovalConfigError(err) {
+		// A permanent handoff error requires an external configuration or access change.
+		if IsPermanentApprovalError(err) {
 			return o.failApprovalHandoff(ctx, task, err)
 		}
 		return err
@@ -1200,16 +1197,8 @@ func (o *SpecTaskOrchestrator) handleSpecApproved(ctx context.Context, task *typ
 	// Task is approved, move to implementation
 	err := o.specTaskService.ApproveSpecs(ctx, task)
 	if err != nil {
-		// Permanent misconfiguration (no code-agent config, dangling default
-		// repository, missing default branch, no planning session) can never be
-		// fixed by retrying every tick. Before this, such tasks retried forever —
-		// invisibly, because the deleted-repo case wraps store.ErrNotFound and
-		// isDeletedProjectError swallowed it as a deleted-project skip (one
-		// prod task retried every 10s for seven months). Fail the task with the
-		// reason so it leaves the active set and the owner gets the failure
-		// event; implementation_failed is terminal, so the task is recreated
-		// after the project configuration is fixed.
-		if IsPermanentApprovalConfigError(err) {
+		// Record permanent failures so the task leaves the active set with a visible reason.
+		if IsPermanentApprovalError(err) {
 			return o.failApprovalHandoff(ctx, task, err)
 		}
 		return fmt.Errorf("failed to approve specs: %w", err)

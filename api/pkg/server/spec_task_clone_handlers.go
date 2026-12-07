@@ -71,7 +71,7 @@ func (s *HelixAPIServer) cloneSpecTask(w http.ResponseWriter, r *http.Request) {
 	// Authorize every target up front so a request with any target the
 	// caller may not write to creates nothing at all.
 	for _, projectID := range req.TargetProjectIDs {
-		if err := s.authorizeUserToProjectByID(ctx, user, projectID, types.ActionCreate); err != nil {
+		if err := s.authorizeUserToProjectForTaskExecution(ctx, user, projectID, types.ActionCreate); err != nil {
 			http.Error(w, fmt.Sprintf("not authorized to create tasks in project %s", projectID), http.StatusForbidden)
 			return
 		}

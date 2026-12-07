@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"errors"
 	"testing"
 	"time"
 
@@ -65,6 +66,13 @@ func (s *StartDevContainerForSessionSuite) TestSpecTaskShape() {
 		OrganizationID: "org_from_spectask",
 	}
 	s.store.EXPECT().GetSpecTask(gomock.Any(), "spt_abc").Return(specTask, nil)
+	s.store.EXPECT().GetUser(gomock.Any(), &store.GetUserQuery{ID: session.Owner}).Return(&types.User{ID: session.Owner}, nil)
+	s.store.EXPECT().GetProject(gomock.Any(), specTask.ProjectID).Return(&types.Project{
+		ID: specTask.ProjectID, OrganizationID: specTask.OrganizationID, UserID: session.Owner,
+	}, nil)
+	s.store.EXPECT().GetOrganizationMembership(gomock.Any(), gomock.Any()).Return(&types.OrganizationMembership{
+		OrganizationID: specTask.OrganizationID, UserID: session.Owner, Role: types.OrganizationRoleMember,
+	}, nil)
 	s.store.EXPECT().ListGitRepositories(gomock.Any(), gomock.Any()).Return(nil, nil)
 	s.store.EXPECT().GetSession(gomock.Any(), "ses_spec").Return(session, nil)
 	s.store.EXPECT().UpdateSession(gomock.Any(), gomock.Any()).Return(&types.Session{}, nil)
@@ -85,6 +93,49 @@ func (s *StartDevContainerForSessionSuite) TestSpecTaskShape() {
 	s.Equal("spt_abc", captured.SpecTaskID)
 	s.Equal("prj_from_spectask", captured.ProjectID)
 	s.Equal("org_from_spectask", captured.OrganizationID)
+}
+
+func (s *StartDevContainerForSessionSuite) TestSpecTaskLookupFailureStopsBeforeDesktopStart() {
+	session := &types.Session{
+		ID:    "ses_missing_task",
+		Owner: "user-1",
+		Metadata: types.SessionMetadata{
+			AgentType:  "zed_external",
+			SpecTaskID: "spt_missing",
+			ProjectID:  "prj_stale_metadata",
+		},
+	}
+	s.store.EXPECT().GetSpecTask(gomock.Any(), session.Metadata.SpecTaskID).Return(nil, errors.New("task lookup failed"))
+	s.store.EXPECT().ListGitRepositories(gomock.Any(), gomock.Any()).Return(nil, nil).AnyTimes()
+
+	err := s.server.startDevContainerForSession(context.Background(), session)
+	s.ErrorContains(err, "task lookup failed")
+}
+
+func (s *StartDevContainerForSessionSuite) TestRevokedTaskOwnerCannotAutoStartDesktop() {
+	session := &types.Session{
+		ID:    "ses_revoked_owner",
+		Owner: "user-revoked",
+		Metadata: types.SessionMetadata{
+			AgentType:  "zed_external",
+			SpecTaskID: "spt_revoked",
+		},
+	}
+	task := &types.SpecTask{ID: session.Metadata.SpecTaskID, ProjectID: "prj_task", OrganizationID: "org_task"}
+	s.store.EXPECT().GetSpecTask(gomock.Any(), task.ID).Return(task, nil)
+	s.store.EXPECT().GetUser(gomock.Any(), &store.GetUserQuery{ID: session.Owner}).Return(&types.User{ID: session.Owner}, nil)
+	s.store.EXPECT().GetProject(gomock.Any(), task.ProjectID).Return(&types.Project{
+		ID: task.ProjectID, OrganizationID: task.OrganizationID, UserID: "project-owner",
+	}, nil)
+	s.store.EXPECT().GetOrganizationMembership(gomock.Any(), gomock.Any()).Return(&types.OrganizationMembership{
+		OrganizationID: task.OrganizationID, UserID: session.Owner, Role: types.OrganizationRoleMember,
+	}, nil)
+	s.store.EXPECT().ListTeams(gomock.Any(), gomock.Any()).Return(nil, nil)
+	s.store.EXPECT().ListAccessGrants(gomock.Any(), gomock.Any()).Return(nil, nil)
+	s.store.EXPECT().ListGitRepositories(gomock.Any(), gomock.Any()).Return(nil, nil).AnyTimes()
+
+	err := s.server.startDevContainerForSession(context.Background(), session)
+	s.ErrorContains(err, "not authorized")
 }
 
 // TestExploratoryShape: session has Metadata.ProjectID, no spec task — the

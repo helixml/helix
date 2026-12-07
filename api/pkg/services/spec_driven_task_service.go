@@ -30,30 +30,26 @@ const (
 
 var ErrImplementationHandoffAlreadyClaimed = errors.New("implementation handoff is already being started")
 
-// Approval-handoff errors that no amount of orchestrator retries can fix:
-// the task owner must correct the task/project configuration and recreate the
-// task (implementation_failed is terminal — nothing reopens it). The
-// orchestrator fails tasks that hit these instead of re-driving them every 10s
-// tick (see handleSpecApproved and handleImplementationQueued) — a dangling
-// default repository kept one task retrying invisibly for 7 months (2026-03 →
-// 2026-10) because the wrapped store.ErrNotFound made isDeletedProjectError
-// classify it as a deleted-project skip.
+// Approval-handoff errors that require a configuration or access correction
+// before the owner creates a new task.
 var (
-	ErrApprovalNoCodeAgentConfig   = errors.New("task has no implementation code-agent configuration")
-	ErrApprovalNoDefaultRepo       = errors.New("default repository not set for project")
-	ErrApprovalDefaultRepoNotFound = errors.New("default repository not found")
-	ErrApprovalNoDefaultBranch     = errors.New("default branch not set for repository, please set it")
-	ErrApprovalNoPlanningSession   = errors.New("task has no planning session for implementation handoff")
+	ErrApprovalNoCodeAgentConfig     = errors.New("task has no implementation code-agent configuration")
+	ErrApprovalNoDefaultRepo         = errors.New("default repository not set for project")
+	ErrApprovalDefaultRepoNotFound   = errors.New("default repository not found")
+	ErrApprovalNoDefaultBranch       = errors.New("default branch not set for repository, please set it")
+	ErrApprovalNoPlanningSession     = errors.New("task has no planning session for implementation handoff")
+	ErrApprovalExecutionUnauthorized = errors.New("task execution user no longer has project access")
 )
 
-// IsPermanentApprovalConfigError reports whether an ApproveSpecs error is one
-// of the permanent misconfigurations above, so callers can stop retrying.
-func IsPermanentApprovalConfigError(err error) bool {
+// IsPermanentApprovalError reports whether retrying an ApproveSpecs error
+// cannot succeed without an external configuration or access change.
+func IsPermanentApprovalError(err error) bool {
 	return errors.Is(err, ErrApprovalNoCodeAgentConfig) ||
 		errors.Is(err, ErrApprovalNoDefaultRepo) ||
 		errors.Is(err, ErrApprovalDefaultRepoNotFound) ||
 		errors.Is(err, ErrApprovalNoDefaultBranch) ||
-		errors.Is(err, ErrApprovalNoPlanningSession)
+		errors.Is(err, ErrApprovalNoPlanningSession) ||
+		errors.Is(err, ErrApprovalExecutionUnauthorized)
 }
 
 // RequestMappingRegistrar is a function type for registering request-to-session mappings
@@ -72,6 +68,8 @@ type AttachmentBlobReader func(ctx context.Context, absolutePath string) ([]byte
 // SpecTaskPhaseTransitioner moves the existing task session to a new ACP
 // thread using the implementation configuration and delivers the first prompt.
 type SpecTaskPhaseTransitioner func(ctx context.Context, task *types.SpecTask, prompt string) error
+
+type SpecTaskExecutionAuthorizer func(ctx context.Context, task *types.SpecTask, userID string) error
 
 // SpecDrivenTaskService manages the spec-driven development workflow:
 // Specification: Helix agent generates specs from simple descriptions
@@ -97,6 +95,7 @@ type SpecDrivenTaskService struct {
 	WakeDesktop                DesktopWakeFunc           // Callback to start a stopped desktop after a failed exec
 	ReadAttachmentBlob         AttachmentBlobReader      // Callback to load attachment bytes from filestore
 	TransitionToImplementation SpecTaskPhaseTransitioner // Callback owned by the API server's live agent-switching machinery
+	AuthorizeTaskExecution     SpecTaskExecutionAuthorizer
 	wg                         sync.WaitGroup
 }
 
@@ -487,6 +486,10 @@ func (s *SpecDrivenTaskService) StartSpecGeneration(ctx context.Context, task *t
 	}()
 
 	log.Debug().Str("task_id", task.ID).Msg("StartSpecGeneration entered")
+	if err := s.authorizeTaskExecution(ctx, task, task.CreatedBy); err != nil {
+		s.markTaskFailed(ctx, task, fmt.Sprintf("task launch authorization failed: %v", err))
+		return
+	}
 
 	// Get project first - needed for agent inheritance and guidelines
 	var project *types.Project
@@ -853,6 +856,10 @@ func (s *SpecDrivenTaskService) StartJustDoItMode(ctx context.Context, task *typ
 			log.Error().Interface("panic", r).Str("task_id", task.ID).Msg("PANIC in StartJustDoItMode")
 		}
 	}()
+	if err := s.authorizeTaskExecution(ctx, task, task.CreatedBy); err != nil {
+		s.markTaskFailed(ctx, task, fmt.Sprintf("task launch authorization failed: %v", err))
+		return
+	}
 
 	// Get project first - needed for agent inheritance and guidelines
 	var project *types.Project
@@ -1366,6 +1373,20 @@ func (s *SpecDrivenTaskService) ApproveSpecs(ctx context.Context, task *types.Sp
 			ApprovedBy: task.SpecApprovedBy,
 			ApprovedAt: approvedAt,
 		}
+	}
+
+	executionUserID := task.CreatedBy
+	if task.PlanningSessionID != "" {
+		planningSession, sessionErr := s.store.GetSession(ctx, task.PlanningSessionID)
+		if sessionErr != nil {
+			return fmt.Errorf("failed to get planning session: %w", sessionErr)
+		}
+		executionUserID = planningSession.Owner
+	} else if task.SpecApproval.Approved && !s.testMode {
+		return ErrApprovalNoPlanningSession
+	}
+	if err := s.authorizeTaskExecution(ctx, task, executionUserID); err != nil {
+		return fmt.Errorf("task implementation authorization failed: %w", err)
 	}
 
 	var project *types.Project
@@ -2215,6 +2236,9 @@ func (s *SpecDrivenTaskService) RevokeSessionAPIKeys(ctx context.Context, sessio
 // ResumeSession restarts a desktop container for an existing session
 // Used by the reconciler to restart sessions after Wolf crash or sandbox restart
 func (s *SpecDrivenTaskService) ResumeSession(ctx context.Context, task *types.SpecTask, session *types.Session) error {
+	if err := s.authorizeTaskExecution(ctx, task, session.Owner); err != nil {
+		return fmt.Errorf("task resume authorization failed: %w", err)
+	}
 	log.Info().
 		Str("task_id", task.ID).
 		Str("session_id", session.ID).
@@ -2306,6 +2330,16 @@ func (s *SpecDrivenTaskService) ResumeSession(ctx context.Context, task *types.S
 		Msg("Successfully resumed session with new container")
 
 	return nil
+}
+
+func (s *SpecDrivenTaskService) authorizeTaskExecution(ctx context.Context, task *types.SpecTask, userID string) error {
+	if s.AuthorizeTaskExecution == nil {
+		if s.testMode {
+			return nil
+		}
+		return errors.New("task execution authorizer is not configured")
+	}
+	return s.AuthorizeTaskExecution(ctx, task, userID)
 }
 
 // prepopulateClonedSpecs writes the cloned specs from DB to the helix-specs branch

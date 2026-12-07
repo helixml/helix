@@ -106,11 +106,15 @@ func TestAuthorizeUserToSession_TaskConfinedKey(t *testing.T) {
 		requireTaskConfinedError(t, srv.authorizeUserToSession(ctx, finderKeyUser(), taskSession(verifierSessionID, verifierTaskID), types.ActionUpdate))
 	})
 	t.Run("own task's session is allowed", func(t *testing.T) {
-		srv, _ := newScopedKeyTestServer(t)
+		srv, st := newScopedKeyTestServer(t)
+		st.EXPECT().GetSpecTask(gomock.Any(), finderTaskID).Return(&types.SpecTask{ID: finderTaskID, ProjectID: confinedProjectID}, nil)
+		st.EXPECT().GetProject(gomock.Any(), confinedProjectID).Return(confinedProject(), nil)
 		require.NoError(t, srv.authorizeUserToSession(ctx, finderKeyUser(), taskSession(finderSecondSessionID, finderTaskID), types.ActionUpdate))
 	})
 	t.Run("unconfined key keeps today's project-wide reach", func(t *testing.T) {
-		srv, _ := newScopedKeyTestServer(t)
+		srv, st := newScopedKeyTestServer(t)
+		st.EXPECT().GetSpecTask(gomock.Any(), verifierTaskID).Return(&types.SpecTask{ID: verifierTaskID, ProjectID: confinedProjectID}, nil)
+		st.EXPECT().GetProject(gomock.Any(), confinedProjectID).Return(confinedProject(), nil)
 		require.NoError(t, srv.authorizeUserToSession(ctx, unconfinedFinderKeyUser(), taskSession(verifierSessionID, verifierTaskID), types.ActionUpdate))
 	})
 }
