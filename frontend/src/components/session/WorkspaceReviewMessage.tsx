@@ -12,7 +12,7 @@ import Markdown from "./Markdown";
 import {
   parseWorkspaceReviewMessage,
   type WorkspaceReviewMessageComment,
-} from "./workspaceReviewMessage";
+} from "./workspaceReviewMessageParser";
 
 interface WorkspaceReviewMessageProps {
   text: string;

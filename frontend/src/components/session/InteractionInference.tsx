@@ -234,7 +234,7 @@ import InteractionDebugCopyButton from "./InteractionDebugCopyButton";
 import MessageReceivedTimestamp from "./MessageReceivedTimestamp";
 import ToolStepsWidget from "./ToolStepsWidget";
 import WorkspaceReviewMessage from "./WorkspaceReviewMessage";
-import { parseWorkspaceReviewMessage } from "./workspaceReviewMessage";
+import { parseWorkspaceReviewMessage } from "./workspaceReviewMessageParser";
 
 import { ThumbsUp, ThumbsDown, Download, FileText, Paperclip } from "lucide-react";
 

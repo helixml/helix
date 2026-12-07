@@ -14,7 +14,7 @@ import CollapsibleSystemPrefix, {
 } from "./CollapsibleSystemPrefix";
 import ChangedFilesCard from "./ChangedFilesCard";
 import { parseMessageWithAttachments } from "../common/chatAttachments";
-import { workspaceReviewMessageCopyText } from "./workspaceReviewMessage";
+import { workspaceReviewMessageCopyText } from "./workspaceReviewMessageParser";
 
 import useAccount from "../../hooks/useAccount";
 
