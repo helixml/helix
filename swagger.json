@@ -31447,6 +31447,10 @@
                         "type": "string"
                     }
                 },
+                "replace_existing": {
+                    "description": "ReplaceExisting takes over an organization that already uses another\nmember's subscription. The caller must own every organization granted,\nso only an org owner can replace someone else's delegation.",
+                    "type": "boolean"
+                },
                 "switch_to_subscription": {
                     "type": "boolean"
                 }
@@ -31931,24 +31935,24 @@
         "transport.Kind": {
             "type": "string",
             "enum": [
-                "github",
-                "helix_events",
-                "local",
-                "gitlab",
-                "webhook",
                 "cron",
+                "github",
                 "slack",
-                "email"
+                "webhook",
+                "local",
+                "helix_events",
+                "email",
+                "gitlab"
             ],
             "x-enum-varnames": [
-                "KindGitHub",
-                "KindHelixEvents",
-                "KindLocal",
-                "KindGitLab",
-                "KindWebhook",
                 "KindCron",
+                "KindGitHub",
                 "KindSlack",
-                "KindEmail"
+                "KindWebhook",
+                "KindLocal",
+                "KindHelixEvents",
+                "KindEmail",
+                "KindGitLab"
             ]
         },
         "transport.ResolvedActivation": {
@@ -38559,6 +38563,9 @@
                 },
                 "subscription_enabled": {
                     "type": "boolean"
+                },
+                "subscription_owner_id": {
+                    "type": "string"
                 },
                 "subscription_owner_name": {
                     "type": "string"

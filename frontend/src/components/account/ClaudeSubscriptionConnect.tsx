@@ -79,6 +79,9 @@ interface ClaudeSubscriptionConnectProps {
   onConnected?: () => void
   orgId?: string
   enableForOrgId?: string
+  // Whose subscription enableForOrgId currently uses, if anyone's. Sharing yours
+  // with an org that uses someone else's asks before replacing it.
+  orgSubscriptionOwner?: { id?: string; name?: string }
   // Set when the account variant renders inside a harness row that already
   // names and frames the harness — drops the duplicate panel and heading.
   embedded?: boolean
@@ -263,6 +266,7 @@ const ClaudeSubscriptionConnect: FC<ClaudeSubscriptionConnectProps> = ({
   onConnected,
   orgId,
   enableForOrgId,
+  orgSubscriptionOwner,
   embedded = false,
 }) => {
   const api = useApi()
@@ -310,6 +314,16 @@ const ClaudeSubscriptionConnect: FC<ClaudeSubscriptionConnectProps> = ({
     orgIDs: string[]
     organizationID: string
     organizationName: string
+    replaceExisting?: boolean
+  } | null>(null)
+  // Sharing with an org that already uses another member's subscription.
+  const [delegationReplace, setDelegationReplace] = useState<{
+    id: string
+    orgIDs: string[]
+    organizationID: string
+    ownerName?: string
+    // The server's conflict message, when we only learn of the conflict from it.
+    message?: string
   } | null>(null)
   const disconnectMutation = useMutation({
     mutationFn: async (id: string) => (await api.getApiClient().v1ClaudeSubscriptionsDelete(id)).data,
@@ -325,15 +339,17 @@ const ClaudeSubscriptionConnect: FC<ClaudeSubscriptionConnectProps> = ({
   // service account) authenticate as this subscription's owner. Owner-only, and
   // opt-in per org — without it nobody else's automation can spend your quota.
   const delegationMutation = useMutation({
-    mutationFn: async ({ id, orgIDs, switchToSubscription }: {
+    mutationFn: async ({ id, orgIDs, switchToSubscription, replaceExisting }: {
       id: string
       orgIDs: string[]
       organizationID: string
       switchToSubscription?: boolean
+      replaceExisting?: boolean
     }) => {
       return (await api.getApiClient().v1ClaudeSubscriptionsDelegationUpdate(id, {
         delegated_org_ids: orgIDs,
         switch_to_subscription: switchToSubscription,
+        replace_existing: replaceExisting,
       })).data
     },
     onSuccess: (_, variables) => {
@@ -342,6 +358,7 @@ const ClaudeSubscriptionConnect: FC<ClaudeSubscriptionConnectProps> = ({
         queryClient.invalidateQueries({ queryKey: codeAgentHarnessesQueryKey(orgID) })
       }
       setDelegationConflict(null)
+      setDelegationReplace(null)
     },
     onError: (error: any, variables) => {
       if (error?.response?.status === 409
@@ -352,6 +369,19 @@ const ClaudeSubscriptionConnect: FC<ClaudeSubscriptionConnectProps> = ({
           orgIDs: variables.orgIDs,
           organizationID: variables.organizationID,
           organizationName: orgLabel(variables.organizationID),
+          replaceExisting: variables.replaceExisting,
+        })
+        setDelegationReplace(null)
+        return
+      }
+      // The only other 409 here: the org already uses another member's
+      // subscription. An org owner may replace it.
+      if (error?.response?.status === 409 && !variables.replaceExisting) {
+        setDelegationReplace({
+          id: variables.id,
+          orgIDs: variables.orgIDs,
+          organizationID: variables.organizationID,
+          message: error?.response?.data?.message,
         })
         return
       }
@@ -359,10 +389,22 @@ const ClaudeSubscriptionConnect: FC<ClaudeSubscriptionConnectProps> = ({
     },
   })
 
+  const usedByAnotherMember = !!orgSubscriptionOwner?.id && orgSubscriptionOwner.id !== currentUserID
+
   const delegateCreatedSubscription = async (sub: { id?: string; delegated_org_ids?: string[] }) => {
     if (!enableForOrgId) return true
     try {
       if (!sub.id) throw new Error('The connected subscription did not return an ID')
+      if (usedByAnotherMember) {
+        // Connected; replacing the other member's delegation needs a confirm.
+        setDelegationReplace({
+          id: sub.id,
+          orgIDs: Array.from(new Set([...(sub.delegated_org_ids || []), enableForOrgId])),
+          organizationID: enableForOrgId,
+          ownerName: orgSubscriptionOwner?.name,
+        })
+        return true
+      }
       await api.getApiClient().v1ClaudeSubscriptionsDelegationUpdate(sub.id, {
         delegated_org_ids: Array.from(new Set([...(sub.delegated_org_ids || []), enableForOrgId])),
       })
@@ -384,6 +426,55 @@ const ClaudeSubscriptionConnect: FC<ClaudeSubscriptionConnectProps> = ({
       : current.filter((id) => id !== orgID)
     delegationMutation.mutate({ id: sub.id, orgIDs: next, organizationID: orgID })
   }
+
+  const shareWithOrg = (sub: ClaudeSubscriptionData, orgID: string) => {
+    const orgIDs = Array.from(new Set([...(sub.delegated_org_ids || []), orgID]))
+    if (usedByAnotherMember) {
+      setDelegationReplace({
+        id: sub.id, orgIDs, organizationID: orgID, ownerName: orgSubscriptionOwner?.name,
+      })
+      return
+    }
+    delegationMutation.mutate({ id: sub.id, orgIDs, organizationID: orgID })
+  }
+
+  const delegationReplaceDialog = (
+    <Dialog open={!!delegationReplace} onClose={() => setDelegationReplace(null)}>
+      <DialogTitle>
+        {delegationReplace?.ownerName
+          ? `Replace ${delegationReplace.ownerName}'s Claude subscription?`
+          : `Replace the Claude subscription ${orgLabel(delegationReplace?.organizationID || '')} uses?`}
+      </DialogTitle>
+      <DialogContent>
+        <DialogContentText>
+          {delegationReplace?.ownerName
+            ? `${orgLabel(delegationReplace.organizationID)} agents currently run on ${delegationReplace.ownerName}'s Claude subscription.`
+            : delegationReplace?.message}
+          {' '}They will use yours instead. The other subscription stays connected to its owner's account.
+        </DialogContentText>
+      </DialogContent>
+      <DialogActions sx={{ px: 3, py: 2 }}>
+        <Button onClick={() => setDelegationReplace(null)} sx={{ textTransform: 'none' }}>Cancel</Button>
+        <Button
+          variant="contained"
+          color="secondary"
+          disabled={delegationMutation.isPending || !delegationReplace}
+          onClick={() => {
+            if (!delegationReplace) return
+            delegationMutation.mutate({
+              id: delegationReplace.id,
+              orgIDs: delegationReplace.orgIDs,
+              organizationID: delegationReplace.organizationID,
+              replaceExisting: true,
+            })
+          }}
+          sx={{ textTransform: 'none' }}
+        >
+          {delegationMutation.isPending ? 'Replacing...' : 'Replace with mine'}
+        </Button>
+      </DialogActions>
+    </Dialog>
+  )
 
   const delegationConflictDialog = (
     <Dialog open={!!delegationConflict} onClose={() => setDelegationConflict(null)}>
@@ -407,6 +498,7 @@ const ClaudeSubscriptionConnect: FC<ClaudeSubscriptionConnectProps> = ({
               orgIDs: delegationConflict.orgIDs,
               organizationID: delegationConflict.organizationID,
               switchToSubscription: true,
+              replaceExisting: delegationConflict.replaceExisting,
             })
           }}
           sx={{ textTransform: 'none' }}
@@ -1176,6 +1268,7 @@ const ClaudeSubscriptionConnect: FC<ClaudeSubscriptionConnectProps> = ({
         {tokenDialog}
         {disconnectDialog}
         {delegationConflictDialog}
+        {delegationReplaceDialog}
       </>
     )
   }
@@ -1198,6 +1291,18 @@ const ClaudeSubscriptionConnect: FC<ClaudeSubscriptionConnectProps> = ({
               Re-authenticate
             </Button>
           ) : (
+            <>
+            {targetSub && enableForOrgId && !orgId && !(targetSub.delegated_org_ids || []).includes(enableForOrgId) && (
+              <Button
+                size="small"
+                variant="outlined"
+                disabled={delegationMutation.isPending}
+                onClick={() => shareWithOrg(targetSub, enableForOrgId)}
+                sx={connectButtonSx}
+              >
+                {usedByAnotherMember ? 'Use mine instead' : `Share with ${orgLabel(enableForOrgId)}`}
+              </Button>
+            )}
             <Button
               size="small"
               variant="outlined"
@@ -1212,6 +1317,7 @@ const ClaudeSubscriptionConnect: FC<ClaudeSubscriptionConnectProps> = ({
             >
               Disconnect
             </Button>
+            </>
           )
         ) : (
           <Button
@@ -1225,6 +1331,8 @@ const ClaudeSubscriptionConnect: FC<ClaudeSubscriptionConnectProps> = ({
         )}
         {disconnectDialog}
         {tokenDialog}
+        {delegationReplaceDialog}
+        {delegationConflictDialog}
       </>
     )
   }

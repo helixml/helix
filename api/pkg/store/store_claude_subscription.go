@@ -9,6 +9,7 @@ import (
 
 	"github.com/helixml/helix/api/pkg/system"
 	"github.com/helixml/helix/api/pkg/types"
+	"github.com/lib/pq"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
@@ -90,7 +91,12 @@ func (s *PostgresStore) UpdateClaudeSubscription(ctx context.Context, sub *types
 	return s.GetClaudeSubscription(ctx, sub.ID)
 }
 
-func (s *PostgresStore) UpdateClaudeSubscriptionDelegation(ctx context.Context, id string, orgIDs []string) (*types.ClaudeSubscription, error) {
+// UpdateClaudeSubscriptionDelegation sets the organizations a subscription is
+// delegated to. An organization can use only one delegated subscription: when
+// another subscription already holds one of orgIDs, this fails with
+// ClaudeSubscriptionDelegationConflictError, unless replaceExisting is set, in
+// which case the organization is removed from the other subscription first.
+func (s *PostgresStore) UpdateClaudeSubscriptionDelegation(ctx context.Context, id string, orgIDs []string, replaceExisting bool) (*types.ClaudeSubscription, error) {
 	var updated *types.ClaudeSubscription
 	err := s.gdb.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		var sub types.ClaudeSubscription
@@ -110,14 +116,29 @@ func (s *PostgresStore) UpdateClaudeSubscriptionDelegation(ctx context.Context, 
 			}
 		}
 		for _, orgID := range orgIDs {
-			var other types.ClaudeSubscription
-			err := tx.Where("id <> ? AND owner_type = ? AND ? = ANY(delegated_org_ids)", id, types.OwnerTypeUser, orgID).
-				Order("created ASC, id ASC").First(&other).Error
-			if err == nil {
-				return &ClaudeSubscriptionDelegationConflictError{OrganizationID: orgID, OwnerID: other.OwnerID}
-			}
-			if !errors.Is(err, gorm.ErrRecordNotFound) {
+			var others []types.ClaudeSubscription
+			if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
+				Where("id <> ? AND owner_type = ? AND ? = ANY(delegated_org_ids)", id, types.OwnerTypeUser, orgID).
+				Order("created ASC, id ASC").Find(&others).Error; err != nil {
 				return err
+			}
+			if len(others) == 0 {
+				continue
+			}
+			if !replaceExisting {
+				return &ClaudeSubscriptionDelegationConflictError{OrganizationID: orgID, OwnerID: others[0].OwnerID}
+			}
+			for _, other := range others {
+				remaining := make(pq.StringArray, 0, len(other.DelegatedOrgIDs))
+				for _, delegated := range other.DelegatedOrgIDs {
+					if delegated != orgID {
+						remaining = append(remaining, delegated)
+					}
+				}
+				if err := tx.Model(&types.ClaudeSubscription{}).Where("id = ?", other.ID).
+					Updates(map[string]interface{}{"delegated_org_ids": remaining, "updated": time.Now()}).Error; err != nil {
+					return err
+				}
 			}
 		}
 		sub.DelegatedOrgIDs = orgIDs

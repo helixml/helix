@@ -136,6 +136,7 @@ func (apiServer *HelixAPIServer) buildOrgCodeAgentHarnessStatuses(ctx context.Co
 		case types.CodeAgentRuntimeClaudeCode:
 			status.ViewerHasSubscription = claudeSub != nil && claudeSub.Status == "active"
 			if claudeSub != nil && subscriptionDelegatedToOrg(claudeSub, orgID) {
+				status.SubscriptionOwnerID = claudeSub.OwnerID
 				status.SubscriptionOwnerName = claudeSub.OwnerID
 				if owner, err := apiServer.Store.GetUser(ctx, &store.GetUserQuery{ID: claudeSub.OwnerID}); err == nil {
 					if name := userDisplayName(owner); name != "" {

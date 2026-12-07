@@ -88,17 +88,52 @@ describe('ClaudeSubscriptionConnect delegation', () => {
     }))
   })
 
-  it('shows another-owner conflicts without offering an API mode switch', async () => {
-    delegationUpdate.mockRejectedValue({
-      response: { status: 409, data: { message: "Hello already uses Beatrice's Claude subscription. Ask Beatrice to remove that delegation before adding yours." } },
-    })
+  it('offers to replace another member\'s delegation', async () => {
+    delegationUpdate
+      .mockRejectedValueOnce({
+        response: { status: 409, data: { message: "Hello already uses Beatrice's Claude subscription. Replace it with yours, or ask Beatrice to remove that delegation." } },
+      })
+      .mockResolvedValueOnce({ data: {} })
     renderAccount()
 
     fireEvent.click(await screen.findByRole('checkbox', { name: 'Hello' }))
+    const dialog = await screen.findByRole('dialog')
+    expect(within(dialog).getByText(/already uses Beatrice's Claude subscription/)).toBeInTheDocument()
+    expect(within(dialog).queryByText(/API providers/)).not.toBeInTheDocument()
 
-    await waitFor(() => expect(snackbarError).toHaveBeenCalledWith(
-      "Hello already uses Beatrice's Claude subscription. Ask Beatrice to remove that delegation before adding yours.",
-    ))
-    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Replace with mine' }))
+    await waitFor(() => expect(delegationUpdate).toHaveBeenLastCalledWith('sub_1', {
+      delegated_org_ids: ['org_1'],
+      switch_to_subscription: undefined,
+      replace_existing: true,
+    }))
+    expect(snackbarError).not.toHaveBeenCalled()
+  })
+
+  it('offers "Use mine instead" on an org that uses another member\'s subscription', async () => {
+    delegationUpdate.mockResolvedValue({ data: {} })
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+    })
+    render(
+      <QueryClientProvider client={queryClient}>
+        <ClaudeSubscriptionConnect
+          variant="button"
+          enableForOrgId="org_1"
+          orgSubscriptionOwner={{ id: 'usr_priya', name: 'Priya' }}
+        />
+      </QueryClientProvider>,
+    )
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Use mine instead' }))
+    const dialog = await screen.findByRole('dialog')
+    expect(within(dialog).getByText("Replace Priya's Claude subscription?")).toBeInTheDocument()
+
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Replace with mine' }))
+    await waitFor(() => expect(delegationUpdate).toHaveBeenCalledWith('sub_1', {
+      delegated_org_ids: ['org_1'],
+      switch_to_subscription: undefined,
+      replace_existing: true,
+    }))
   })
 })

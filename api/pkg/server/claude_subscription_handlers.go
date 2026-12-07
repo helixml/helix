@@ -554,6 +554,10 @@ func (apiServer *HelixAPIServer) getClaudeSubscription(_ http.ResponseWriter, re
 type UpdateClaudeSubscriptionDelegationRequest struct {
 	DelegatedOrgIDs      []string `json:"delegated_org_ids"`
 	SwitchToSubscription bool     `json:"switch_to_subscription,omitempty"`
+	// ReplaceExisting takes over an organization that already uses another
+	// member's subscription. The caller must own every organization granted,
+	// so only an org owner can replace someone else's delegation.
+	ReplaceExisting bool `json:"replace_existing,omitempty"`
 }
 
 // @Summary Set which orgs may use a Claude subscription for delegated agent runs
@@ -630,7 +634,7 @@ func (apiServer *HelixAPIServer) updateClaudeSubscriptionDelegation(_ http.Respo
 		}
 		harnesses[orgID] = harness
 	}
-	updated, err := apiServer.Store.UpdateClaudeSubscriptionDelegation(req.Context(), sub.ID, granted)
+	updated, err := apiServer.Store.UpdateClaudeSubscriptionDelegation(req.Context(), sub.ID, granted, body.ReplaceExisting)
 	if err != nil {
 		var conflict *store.ClaudeSubscriptionDelegationConflictError
 		if errors.As(err, &conflict) {
@@ -648,7 +652,7 @@ func (apiServer *HelixAPIServer) updateClaudeSubscriptionDelegation(_ http.Respo
 			}
 			ownerName := userDisplayName(owner)
 			return nil, system.NewHTTPError409(fmt.Sprintf(
-				"%s already uses %s's Claude subscription. Ask %s to remove that delegation before adding yours.",
+				"%s already uses %s's Claude subscription. Replace it with yours, or ask %s to remove that delegation.",
 				orgName, ownerName, ownerName,
 			))
 		}
@@ -664,6 +668,7 @@ func (apiServer *HelixAPIServer) updateClaudeSubscriptionDelegation(_ http.Respo
 		Str("subscription_id", sub.ID).
 		Str("owner_id", sub.OwnerID).
 		Strs("delegated_org_ids", granted).
+		Bool("replace_existing", body.ReplaceExisting).
 		Msg("Updated Claude subscription delegation")
 
 	return updated, nil
