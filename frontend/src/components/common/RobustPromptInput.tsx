@@ -41,6 +41,8 @@ import {
   MessageCircle,
   SlidersHorizontal,
 } from 'lucide-react'
+import { restartSessionWithCheckIn } from '../../services/restartCheckInService'
+import useSnackbar from '../../hooks/useSnackbar'
 import {
   DndContext,
   closestCenter,
@@ -753,6 +755,7 @@ const RobustPromptInput: FC<RobustPromptInputProps> = ({
   onRemoveReviewComment,
   onReviewCommentsSent,
 }) => {
+  const snackbar = useSnackbar()
   const textareaRef = useRef<HTMLTextAreaElement>(null)
   const sandboxEditorRef = useRef<HTMLDivElement>(null)
   const pendingComposerCursorRef = useRef<number | null>(null)
@@ -1175,21 +1178,29 @@ const RobustPromptInput: FC<RobustPromptInputProps> = ({
   // Restart Zed thread after a Claude Agent crash. Calls the backend endpoint
   // which clears the dead acp_thread_id and resets crashed prompts back to
   // pending — the queue then re-dispatches them, Zed creates a fresh thread,
-  // and a new Claude Agent ACP wrapper is spawned. The local queue UI catches
+  // and a new Claude Agent ACP wrapper is spawned. A progress check-in is then
+  // added behind any recovered work. The local queue UI catches
   // up via the existing prompt-history poll (~1-2s) so we just disable the
   // button while the request is in flight; we don't optimistically mutate
   // local state because the backend is the source of truth for prompt status.
   const handleRestartAgent = useCallback(() => {
     if (!apiClient || !sessionId || isRestartingAgent) return
     setIsRestartingAgent(true)
-    apiClient.v1SessionsRestartAgentCreate(sessionId)
+    restartSessionWithCheckIn(apiClient, sessionId)
+      .then((result) => {
+        if (result.status === 'failed') {
+          snackbar.warning(
+            'Session restarted, but the progress summary could not be requested. Send a message to continue.',
+          )
+        }
+      })
       .catch((err: unknown) => {
         console.error('Failed to restart agent thread:', err)
       })
       .finally(() => {
         setIsRestartingAgent(false)
       })
-  }, [apiClient, sessionId, isRestartingAgent])
+  }, [apiClient, sessionId, isRestartingAgent, snackbar])
 
   // Start editing a queued message.
   // To genuinely pause sending, we remove the entry from the backend queue

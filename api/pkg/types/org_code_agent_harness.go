@@ -57,6 +57,7 @@ type OrgCodeAgentHarnessStatus struct {
 	ProviderRefs               []string         `json:"provider_refs"`
 	SupportsSubscription       bool             `json:"supports_subscription"`
 	ViewerHasSubscription      bool             `json:"viewer_has_subscription"`
+	SubscriptionOwnerID        string           `json:"subscription_owner_id,omitempty"`
 	SubscriptionOwnerName      string           `json:"subscription_owner_name,omitempty"`
 	SubscriptionCredentialType string           `json:"subscription_credential_type,omitempty"`
 }

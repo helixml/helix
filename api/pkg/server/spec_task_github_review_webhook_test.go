@@ -274,7 +274,7 @@ func (s *SpecTaskGitHubReviewWebhookSuite) TestEndToEndEnqueuesNormalizedFeedbac
 		}, nil
 	}
 
-	// The enqueue: a pending interrupt row keyed on the task's planning session.
+	// The enqueue: a pending steer row keyed on the task's planning session.
 	var captured *types.PromptHistoryEntry
 	s.store.EXPECT().GetSession(gomock.Any(), "ses_spt_1").
 		Return(&types.Session{ID: "ses_spt_1", Owner: "user-1"}, nil).AnyTimes()
@@ -307,7 +307,8 @@ func (s *SpecTaskGitHubReviewWebhookSuite) TestEndToEndEnqueuesNormalizedFeedbac
 	s.Require().NotNil(captured)
 	s.Equal("ses_spt_1", captured.SessionID)
 	s.Equal("spt_1", captured.SpecTaskID)
-	s.True(captured.Interrupt, "review feedback interrupts like CI results")
+	s.True(captured.Steer, "review feedback steers like CI results")
+	s.False(captured.Interrupt, "review feedback must not cancel the running turn")
 	s.Equal("pending", captured.Status)
 	for _, want := range []string{
 		"PR #42 on owner/repo",

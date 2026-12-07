@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"time"
 
@@ -10,6 +11,7 @@ import (
 	"github.com/helixml/helix/api/pkg/store"
 	"github.com/helixml/helix/api/pkg/system"
 	"github.com/helixml/helix/api/pkg/types"
+	"gorm.io/gorm"
 )
 
 func (s *HelixAPIServer) latestProviderCallForInteraction(ctx context.Context, interactionID string) (*types.LLMCall, error) {
@@ -96,6 +98,37 @@ func isExplicitProviderFailure(errorMsg string) bool {
 	return strings.Contains(errorMsg, `"errorName"`) && strings.Contains(errorMsg, `"APIError"`) &&
 		(strings.Contains(errorMsg, "dial tcp") || strings.Contains(errorMsg, "i/o timeout") ||
 			strings.Contains(errorMsg, "context deadline exceeded") || strings.Contains(errorMsg, "connection reset"))
+}
+
+func isContextLengthFailure(failure *types.LLMCall) bool {
+	if failure == nil {
+		return false
+	}
+	errMsg := strings.ToLower(strings.TrimSpace(failure.Error))
+	return strings.HasPrefix(errMsg, "error, status code: 400,") &&
+		(strings.Contains(errMsg, "context_length_exceeded") ||
+			(strings.Contains(errMsg, "context length") &&
+				(strings.Contains(errMsg, "longer than") || strings.Contains(errMsg, "maximum"))))
+}
+
+func (s *HelixAPIServer) clearMatchingProviderRecovery(ctx context.Context, session *types.Session, interaction *types.Interaction, failure *types.LLMCall) (bool, error) {
+	if session == nil || interaction == nil || failure == nil || session.Metadata.Recovery == nil {
+		return false, nil
+	}
+	state := session.Metadata.Recovery
+	if state.PromptID != interaction.PromptID || state.InteractionID != interaction.ID ||
+		state.Provider != failure.Provider || state.Model != failure.Model {
+		return false, nil
+	}
+	return s.clearProviderRecovery(ctx, session, state)
+}
+
+func (s *HelixAPIServer) clearProviderRecovery(ctx context.Context, session *types.Session, state *types.ProviderRecovery) (bool, error) {
+	cleared, err := s.Store.ClearSessionProviderRecovery(ctx, session.ID, state.PromptID, state.InteractionID)
+	if cleared {
+		session.Metadata.Recovery = nil
+	}
+	return cleared, err
 }
 
 func providerFailureMatchesSnapshot(failure *types.LLMCall, snapshot *types.InteractionCodeAgentConfigSnapshot) bool {
@@ -211,10 +244,32 @@ func (s *HelixAPIServer) recoverProviderFailedWorkers(ctx context.Context, endpo
 
 func (s *HelixAPIServer) recoverProviderFailedSession(ctx context.Context, session *types.Session, models []types.OpenAIModel, observedAt, now time.Time) (bool, error) {
 	state := session.Metadata.Recovery
-	if state == nil || session.Metadata.OrgWorkerID == "" || !session.Metadata.AutoRestartOnCrash ||
-		state.Attempts >= maxProviderRecoveryAttempts || state.NextCheckAt.After(now) || !observedAt.After(state.FailedAt) ||
+	if state == nil || session.Metadata.OrgWorkerID == "" || !session.Metadata.AutoRestartOnCrash {
+		return false, nil
+	}
+	if state.InteractionID == "" || state.Attempts >= maxProviderRecoveryAttempts {
+		_, err := s.clearProviderRecovery(ctx, session, state)
+		return false, err
+	}
+	if state.NextCheckAt.After(now) || !observedAt.After(state.FailedAt) ||
 		!providerModelAvailable(state.Model, state.Provider, models) {
 		return false, nil
+	}
+	interaction, err := s.Store.GetInteraction(ctx, state.InteractionID)
+	if errors.Is(err, store.ErrNotFound) || errors.Is(err, gorm.ErrRecordNotFound) {
+		_, clearErr := s.clearProviderRecovery(ctx, session, state)
+		return false, clearErr
+	}
+	if err != nil {
+		return false, err
+	}
+	failure, err := s.providerFailureForInteraction(ctx, interaction)
+	if err != nil {
+		return false, err
+	}
+	if isContextLengthFailure(failure) {
+		_, clearErr := s.clearMatchingProviderRecovery(ctx, session, interaction, failure)
+		return false, clearErr
 	}
 	return s.Store.RecoverProviderPrompt(ctx, session.ID, state.PromptID, now, now.Add(providerRecoveryDelay(state.Attempts+1)), maxProviderRecoveryAttempts)
 }

@@ -57,6 +57,14 @@ const anthropicCall: TypesLLMCall = {
 };
 
 describe("LLMCallDrawer", () => {
+  it("stacks above dialogs so it is visible when opened from the admin panel", () => {
+    render(<LLMCallDrawer call={openAICall} open onClose={() => {}} />);
+
+    const drawer = document.querySelector(".MuiDrawer-root") as HTMLElement;
+    // Dialogs sit at 100002 (contexts/theme.tsx).
+    expect(Number(getComputedStyle(drawer).zIndex)).toBeGreaterThan(100002);
+  });
+
   it("renders metadata, token stats, and request summary for an OpenAI-shaped call", () => {
     render(<LLMCallDrawer call={openAICall} open onClose={() => {}} />);
 

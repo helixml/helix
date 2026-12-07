@@ -2793,7 +2793,6 @@ const HelixOrgChart: FC = () => {
   const onRestartBot = useCallback(async (botId: string) => {
     try {
       await restartBot.mutateAsync(botId)
-      snackbar.success(`Restarting ${botId}…`)
     } catch (err: any) {
       snackbar.error(err?.response?.data?.error ?? err?.message ?? 'restart failed')
     }

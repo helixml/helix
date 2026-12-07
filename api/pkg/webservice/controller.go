@@ -26,6 +26,7 @@ import (
 	"errors"
 	"fmt"
 	"runtime/debug"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -97,6 +98,10 @@ type Controller struct {
 	deployStateLocks         sync.Map      // map[project_id]*sync.Mutex
 	hostReadyForReplacement  func(context.Context, *types.Sandbox) (bool, string)
 	deleteSandboxForRecovery func(context.Context, string) error
+	// Seams for recovery's in-place checks, which otherwise go over RevDial.
+	probe                  func(context.Context, *types.ProjectWebServiceState, time.Duration) bool
+	startCrashedContainers func(context.Context, *types.Sandbox) (int, error)
+	restartWait            time.Duration // how long a restarted app gets to answer
 
 	// getProjectSecrets, when set, supplies prod-scoped project secrets to
 	// inject into the web service container env. Optional — nil means no
@@ -125,6 +130,9 @@ func New(s store.Store, sc *sandbox.Controller) *Controller {
 	}
 	c.hostReadyForReplacement = sc.HostReadyForReplacement
 	c.deleteSandboxForRecovery = sc.DeleteForRecovery
+	c.probe = c.Probe
+	c.startCrashedContainers = c.startCrashedContainersInSandbox
+	c.restartWait = 90 * time.Second
 	return c
 }
 
@@ -362,6 +370,83 @@ func (c *Controller) applyRestartPolicy(ctx context.Context, sb *types.Sandbox) 
 	}
 }
 
+// restartCrashedApp starts the sandbox's crashed compose containers and
+// reports whether the web service then answers within restartWait.
+func (c *Controller) restartCrashedApp(ctx context.Context, projectID string, sb *types.Sandbox, state *types.ProjectWebServiceState) bool {
+	started, err := c.startCrashedContainers(ctx, sb)
+	if err != nil {
+		log.Warn().Err(err).Str("project_id", projectID).Msg("health-monitor: could not start crashed containers")
+		return false
+	}
+	if started == 0 {
+		return false
+	}
+	log.Info().Str("project_id", projectID).Int("containers", started).
+		Msg("health-monitor: started crashed containers, waiting for the web service to answer")
+	deadline := time.Now().Add(c.restartWait)
+	for {
+		if c.probe(ctx, state, 8*time.Second) {
+			log.Info().Str("project_id", projectID).
+				Msg("health-monitor: web service recovered by restarting its containers")
+			return true
+		}
+		if time.Now().After(deadline) {
+			return false
+		}
+		select {
+		case <-ctx.Done():
+			return false
+		case <-time.After(c.readinessPoll):
+		}
+	}
+}
+
+// startCrashedContainersInSandbox starts the compose containers in the
+// sandbox that exited with a non-zero code (a dockerd restart leaves 255),
+// sets restart=unless-stopped on them so it doesn't happen again, and returns
+// how many it started. Containers that exited 0 are left alone: they are
+// one-shot jobs such as migrations.
+func (c *Controller) startCrashedContainersInSandbox(ctx context.Context, sb *types.Sandbox) (int, error) {
+	hydraClient, err := c.sandboxes.HydraClient(sb)
+	if err != nil {
+		return 0, err
+	}
+	cctx, cancel := context.WithTimeout(ctx, 60*time.Second)
+	defer cancel()
+	resp, err := hydraClient.RunSandboxCommand(cctx, sb.ID, &hydra.ExecRequest{
+		SandboxID:      sb.ID,
+		Cmd:            "/bin/sh",
+		Args:           []string{"-c", startCrashedContainersScript},
+		Cwd:            "/",
+		TimeoutSeconds: 55,
+	})
+	if err != nil {
+		return 0, err
+	}
+	if resp == nil {
+		return 0, errors.New("no response from sandbox")
+	}
+	if resp.ExitCode != nil && *resp.ExitCode != 0 {
+		return 0, fmt.Errorf("exited %d: %s", *resp.ExitCode, strings.TrimSpace(resp.Stderr))
+	}
+	n, err := strconv.Atoi(strings.TrimSpace(resp.Stdout))
+	if err != nil {
+		return 0, fmt.Errorf("unexpected output %q", resp.Stdout)
+	}
+	return n, nil
+}
+
+const startCrashedContainersScript = `set -e
+ids=""
+for id in $(docker ps -aq --filter status=exited --filter label=com.docker.compose.project); do
+  if [ "$(docker inspect -f '{{.State.ExitCode}}' "$id")" != 0 ]; then ids="$ids $id"; fi
+done
+if [ -n "$ids" ]; then
+  docker update --restart unless-stopped $ids >/dev/null
+  docker start $ids >/dev/null
+fi
+echo $ids | wc -w`
+
 // sandboxDockerAlive returns true if the sandbox's inner dockerd answers a
 // quick `docker info`. Used by recovery to decide restart-in-place vs recreate.
 func (c *Controller) sandboxDockerAlive(ctx context.Context, sb *types.Sandbox) bool {
@@ -534,9 +619,17 @@ func (c *Controller) RecoverWebService(ctx context.Context, projectID string) (*
 	// than needlessly recreating a working sandbox — which knocked a hosted
 	// service offline for ~2min on every deploy.
 	if sbErr == nil && sb != nil && sb.Status == types.SandboxStatusRunning {
-		if c.Probe(ctx, state, 8*time.Second) {
+		if c.probe(ctx, state, 8*time.Second) {
 			log.Info().Str("project_id", projectID).
 				Msg("health-monitor: web service healthy on re-probe — skipping recovery (transient blip, e.g. RevDial reconnect)")
+			return nil, nil
+		}
+		// A runner upgrade restarts the sandbox's dockerd. Containers with a
+		// restart policy come back; any without one (e.g. rebuilt by hand
+		// outside a deploy) stay exited. Starting them is enough — a full
+		// redeploy re-fetches and rebuilds, and can fail for unrelated reasons
+		// (we-find.ai stayed down for an hour on 2026-12-03 that way).
+		if c.restartCrashedApp(ctx, projectID, sb, state) {
 			return nil, nil
 		}
 	}
@@ -920,7 +1013,7 @@ func deployScript(cloneURL, sha, defaultBranch, codeDir string, containerPort in
 	if sha != "" {
 		ref = sha
 	}
-	checkout := "git -c safe.directory=" + shellEscape(code) + " -C " + shellEscape(code) + " checkout --detach " + shellEscape(ref)
+	checkout := "git -c safe.directory=" + shellEscape(code) + " -C " + shellEscape(code) + " checkout --force --detach " + shellEscape(ref)
 	return strings.Join([]string{
 		"set -e",
 		"mkdir -p /data /workspace",
@@ -940,6 +1033,17 @@ func deployScript(cloneURL, sha, defaultBranch, codeDir string, containerPort in
 		`  git -c safe.directory="$CODE" -C "$CODE" remote set-url origin "$CLONE_URL"`,
 		`fi`,
 		`git -c safe.directory="$CODE" -C "$CODE" fetch --all`,
+		// The deploy owns this checkout, but someone may have hand-edited it
+		// (e.g. a hotfix rebuilt in place). A plain checkout then refuses to
+		// switch, and every deploy and recovery fails until someone notices —
+		// we-find.ai was down for an hour on 2026-12-03 that way. Keep the
+		// edits as a patch under /data and log them, then force the checkout.
+		`if ! git -c safe.directory="$CODE" -C "$CODE" diff --quiet HEAD 2>/dev/null; then`,
+		`  PATCH="/data/.helix-webservice-discarded-$(date -u +%Y%m%dT%H%M%SZ).patch"`,
+		`  git -c safe.directory="$CODE" -C "$CODE" diff HEAD >"$PATCH" || true`,
+		`  echo "WARNING: discarding local changes to the deployed checkout (saved to $PATCH):" >&2`,
+		`  git -c safe.directory="$CODE" -C "$CODE" diff --stat HEAD >&2 || true`,
+		`fi`,
 		checkout,
 		`echo "` + deployedSHAMarker + `$(git -c safe.directory="$CODE" -C "$CODE" rev-parse HEAD)"`,
 		// The startup script is sourced exclusively from the project's
@@ -960,6 +1064,10 @@ func deployScript(cloneURL, sha, defaultBranch, codeDir string, containerPort in
 		`STARTUP_USER=()`,
 		`if [ "${HELIX_ROOTLESS_CONTAINER_ENGINE:-}" = "1" ]; then`,
 		`  chown -hR retro:retro "$CODE" "$SPECS"`,
+		// A build run by hand as root leaves root-owned files in retro's
+		// buildx state, and every later `docker compose build` as retro then
+		// fails with "permission denied" (we-find.ai, 2026-11-27 onwards).
+		`  if [ -d /home/retro/.docker ]; then chown -hR retro:retro /home/retro/.docker; fi`,
 		`  STARTUP_USER=(gosu retro env HOME=/home/retro USER=retro LOGNAME=retro XDG_RUNTIME_DIR=/run/user/1000)`,
 		`fi`,
 		// Stop the previous app only after the replacement checkout is ready.

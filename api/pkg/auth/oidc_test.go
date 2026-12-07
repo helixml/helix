@@ -347,6 +347,10 @@ func (s *OIDCSuite) TestValidateUserToken_WaitlistedNewUser_CallsOnNewUser() {
 	s.mockStore.EXPECT().CreateUser(gomock.Any(), gomock.Any()).DoAndReturn(
 		func(ctx context.Context, u *types.User) (*types.User, error) {
 			s.True(u.Waitlisted)
+			// The row must carry the owner type: API keys are owned by
+			// (owner, owner_type), and the browser session loads the user
+			// from this row.
+			s.Equal(types.OwnerTypeUser, u.Type)
 			return u, nil
 		})
 	// No pending invitations — waitlist stays true.

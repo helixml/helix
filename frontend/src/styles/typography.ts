@@ -62,6 +62,21 @@ export const TYPOGRAPHY = {
   codeChromeFontSize: '0.6875rem',
 
   /**
+   * Markdown headings inside chat messages, relative to the chat prose size.
+   * Chat is conversation, not a document: headings mark structure through
+   * weight and a small step in size, never browser-default 2em display type.
+   */
+  chatHeading: {
+    h1FontSize: '1.25em',
+    h2FontSize: '1.125em',
+    h3FontSize: '1em',
+    /** h4–h6 */
+    minorFontSize: '1em',
+    fontWeight: 600,
+    lineHeight: 1.4,
+  },
+
+  /**
    * Chat sidebar hierarchy. These stay rem-based so interface scaling changes
    * the navigation as one coherent surface rather than leaving fixed-pixel
    * labels behind.

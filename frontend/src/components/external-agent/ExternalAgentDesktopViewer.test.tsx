@@ -1,5 +1,5 @@
-import { describe, expect, it, vi } from 'vitest'
-import { fireEvent, render, screen } from '@testing-library/react'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import type { ReactElement } from 'react'
 
@@ -58,6 +58,42 @@ describe('ExternalAgentDesktopViewer sandbox mode', () => {
         {ui}
       </QueryClientProvider>,
     )
+
+  beforeEach(() => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue({
+      ok: false,
+      status: 404,
+    }))
+    Object.defineProperty(URL, 'createObjectURL', {
+      configurable: true,
+      value: vi.fn(),
+    })
+    Object.defineProperty(URL, 'revokeObjectURL', {
+      configurable: true,
+      value: vi.fn(),
+    })
+  })
+
+  it.each(['stream', 'screenshot'] as const)('loads and releases a paused screenshot in %s mode', async (mode) => {
+    const blob = new Blob(['paused'])
+    vi.mocked(fetch).mockResolvedValue({
+      ok: true,
+      blob: vi.fn().mockResolvedValue(blob),
+    } as unknown as Response)
+    vi.mocked(URL.createObjectURL).mockReturnValue('blob:paused-desktop')
+
+    const { unmount } = renderViewer(
+      <ExternalAgentDesktopViewer sessionId="ses_1" mode={mode} initialSandboxState="absent" />,
+    )
+
+    await waitFor(() => expect(screen.getByAltText('Paused Desktop')).toHaveAttribute('src', 'blob:paused-desktop'))
+    expect(fetch).toHaveBeenCalledWith('/api/v1/external-agents/ses_1/screenshot', {
+      signal: expect.any(AbortSignal),
+    })
+
+    unmount()
+    expect(URL.revokeObjectURL).toHaveBeenCalledWith('blob:paused-desktop')
+  })
 
   it('does not show session resume controls for stopped sandbox desktops', () => {
     renderViewer(

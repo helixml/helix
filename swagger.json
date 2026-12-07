@@ -9554,6 +9554,49 @@
                 }
             }
         },
+        "/api/v1/oauth/flow/browser-ticket/{provider_id}": {
+            "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Starts the OAuth flow for the caller and returns a single-flow link, valid for two minutes, that binds the browser opening it to the flow and redirects to the provider. For apps that embed Helix and hold the person's own API key.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "oauth"
+                ],
+                "summary": "Start an OAuth connection that a popup can finish without a Helix session",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Provider ID",
+                        "name": "provider_id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "Comma-separated scopes",
+                        "name": "scopes",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    }
+                }
+            }
+        },
         "/api/v1/oauth/providers": {
             "get": {
                 "security": [
@@ -31103,6 +31146,10 @@
                 },
                 "notify_user_id": {
                     "type": "string"
+                },
+                "steer": {
+                    "description": "Steer delivers the message into the agent's running turn without\ncancelling it when the agent supports steering; otherwise it waits for\nthe turn like a queued message. Mutually exclusive with Interrupt.",
+                    "type": "boolean"
                 }
             }
         },
@@ -31399,6 +31446,10 @@
                     "items": {
                         "type": "string"
                     }
+                },
+                "replace_existing": {
+                    "description": "ReplaceExisting takes over an organization that already uses another\nmember's subscription. The caller must own every organization granted,\nso only an org owner can replace someone else's delegation.",
+                    "type": "boolean"
                 },
                 "switch_to_subscription": {
                     "type": "boolean"
@@ -31884,24 +31935,24 @@
         "transport.Kind": {
             "type": "string",
             "enum": [
+                "cron",
                 "github",
                 "slack",
-                "local",
-                "cron",
-                "email",
-                "gitlab",
                 "webhook",
-                "helix_events"
+                "local",
+                "helix_events",
+                "email",
+                "gitlab"
             ],
             "x-enum-varnames": [
+                "KindCron",
                 "KindGitHub",
                 "KindSlack",
-                "KindLocal",
-                "KindCron",
-                "KindEmail",
-                "KindGitLab",
                 "KindWebhook",
-                "KindHelixEvents"
+                "KindLocal",
+                "KindHelixEvents",
+                "KindEmail",
+                "KindGitLab"
             ]
         },
         "transport.ResolvedActivation": {
@@ -34312,11 +34363,11 @@
                     }
                 },
                 "max_output_tokens": {
-                    "description": "MaxOutputTokens is the model's max completion tokens\nLooked up from model_info.json, 0 if not found",
+                    "description": "MaxOutputTokens is the model's max completion tokens\nLooked up from the model catalogue, 0 if not found",
                     "type": "integer"
                 },
                 "max_tokens": {
-                    "description": "MaxTokens is the model's context window size (max input tokens)\nLooked up from model_info.json, 0 if not found",
+                    "description": "MaxTokens is the model's context window size (max input tokens)\nLooked up from the model catalogue, 0 if not found",
                     "type": "integer"
                 },
                 "model": {
@@ -34502,7 +34553,24 @@
                 "id_token": {
                     "type": "string"
                 },
+                "login_owner_id": {
+                    "type": "string"
+                },
+                "oauth_provenance": {
+                    "$ref": "#/definitions/types.CodexOAuthProvenance"
+                },
                 "refresh_token": {
+                    "type": "string"
+                }
+            }
+        },
+        "types.CodexOAuthProvenance": {
+            "type": "object",
+            "properties": {
+                "client_id": {
+                    "type": "string"
+                },
+                "issuer": {
                     "type": "string"
                 }
             }
@@ -38495,6 +38563,9 @@
                 },
                 "subscription_enabled": {
                     "type": "boolean"
+                },
+                "subscription_owner_id": {
+                    "type": "string"
                 },
                 "subscription_owner_name": {
                     "type": "string"

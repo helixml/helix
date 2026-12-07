@@ -200,7 +200,10 @@ func TestGetModelInfoAppliesOverlay(t *testing.T) {
 		require.Error(t, err, "a model with no catalogue entry must not become priceable")
 	})
 
-	t.Run("catalogue model keeps its own efforts", func(t *testing.T) {
+	t.Run("catalogue fills missing effort options from a curated profile", func(t *testing.T) {
+		catalog, err := parseModelsDev([]byte(`{"deepseek":{"models":{"deepseek-v4-flash":{"name":"DeepSeek V4 Flash","cost":{"input":1,"output":2}}}}}`))
+		require.NoError(t, err)
+		provider.catalog.Store(catalog)
 		info, err := provider.GetModelInfo(context.Background(), &ModelInfoRequest{
 			Provider: "deepseek",
 			Model:    "deepseek-v4-flash",

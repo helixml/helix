@@ -1,4 +1,4 @@
-import { describe, expect, it, vi, beforeEach } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { fireEvent, render, screen } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 
@@ -77,6 +77,11 @@ describe('spec task desktop after a failed start', () => {
   beforeEach(() => {
     resumeExternalAgent.mockReset()
     resumeExternalAgent.mockResolvedValue({})
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: false, status: 404 }))
+  })
+
+  afterEach(() => {
+    vi.unstubAllGlobals()
   })
 
   it.each(['implementation', 'spec_generation'])(

@@ -869,7 +869,7 @@ func (d *SettingsDaemon) injectAvailableModels() {
 	}
 
 	// Create available_models entry with our custom model
-	// Use token limits from model_info.json if available, otherwise use sensible defaults
+	// Use token limits from the model catalogue if available, otherwise use sensible defaults
 	maxTokens := d.codeAgentConfig.MaxTokens
 	if maxTokens == 0 {
 		maxTokens = 200000 // Default context window for custom models if not found in model_info (200K matches most current frontier models)
@@ -1179,10 +1179,15 @@ type codexAuthCredentials struct {
 	AuthMode     string  `json:"auth_mode"`
 	OpenAIAPIKey *string `json:"OPENAI_API_KEY"`
 	Tokens       struct {
-		IDToken      string `json:"id_token"`
-		AccessToken  string `json:"access_token"`
-		RefreshToken string `json:"refresh_token"`
-		AccountID    string `json:"account_id"`
+		IDToken         string `json:"id_token"`
+		AccessToken     string `json:"access_token"`
+		RefreshToken    string `json:"refresh_token"`
+		AccountID       string `json:"account_id"`
+		OAuthProvenance *struct {
+			Issuer   string `json:"issuer"`
+			ClientID string `json:"client_id"`
+		} `json:"oauth_provenance,omitempty"`
+		LoginOwnerID string `json:"login_owner_id,omitempty"`
 	} `json:"tokens"`
 	LastRefresh time.Time `json:"last_refresh"`
 }

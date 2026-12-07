@@ -1,4 +1,4 @@
-import { workspaceReviewMessagePreview } from './workspaceReviewMessage'
+import { workspaceReviewMessagePreview } from './workspaceReviewMessageParser'
 
 export const CHAT_TURN_NAVIGATOR_MIN_ITEMS = 1
 export const CHAT_TURN_NAVIGATOR_ITEM_SPACING = 8

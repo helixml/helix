@@ -30,10 +30,17 @@ type CodexSubscription struct {
 
 // CodexAuthTokens is the token set persisted by Codex CLI in auth.json.
 type CodexAuthTokens struct {
-	IDToken      string `json:"id_token"`
-	AccessToken  string `json:"access_token"`
-	RefreshToken string `json:"refresh_token"`
-	AccountID    string `json:"account_id"`
+	IDToken         string                `json:"id_token"`
+	AccessToken     string                `json:"access_token"`
+	RefreshToken    string                `json:"refresh_token"`
+	AccountID       string                `json:"account_id"`
+	OAuthProvenance *CodexOAuthProvenance `json:"oauth_provenance,omitempty"`
+	LoginOwnerID    string                `json:"login_owner_id,omitempty"`
+}
+
+type CodexOAuthProvenance struct {
+	Issuer   string `json:"issuer"`
+	ClientID string `json:"client_id"`
 }
 
 // CodexAuthCredentials is Codex CLI's file-based credential cache.

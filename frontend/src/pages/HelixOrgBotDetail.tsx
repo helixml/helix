@@ -303,7 +303,6 @@ const HelixOrgBotDetail: FC = () => {
     if (!botId || restartAgent.isPending) return
     try {
       const res = await restartAgent.mutateAsync(botId)
-      snackbar.success('Restarting org bot — its files, logins, conversation and queued work are kept')
       if (res?.mode === 'first_start') await pollForSession(chatSessionId, false)
       void refetchBot()
     } catch (err: any) {

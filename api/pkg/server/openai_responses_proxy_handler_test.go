@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/helixml/helix/api/pkg/config"
 	"github.com/helixml/helix/api/pkg/model"
@@ -25,6 +26,133 @@ type captureResponsesLogStore struct {
 func (s *captureResponsesLogStore) CreateLLMCall(_ context.Context, call *types.LLMCall) (*types.LLMCall, error) {
 	s.call = call
 	return call, nil
+}
+
+func TestOpenAIResponsesProxyRecordsStructuredErrors(t *testing.T) {
+	tests := []struct {
+		name          string
+		statusCode    int
+		contentType   string
+		body          string
+		expectedError string
+		contextLength bool
+	}{
+		{
+			name:          "HTTP 400 context code and message",
+			statusCode:    http.StatusBadRequest,
+			contentType:   "application/json",
+			body:          `{"error":{"code":"context_length_exceeded","message":"maximum context length exceeded"}}`,
+			expectedError: "error, status code: 400, code: context_length_exceeded, message: maximum context length exceeded",
+			contextLength: true,
+		},
+		{
+			name:          "HTTP 400 generic context wording",
+			statusCode:    http.StatusBadRequest,
+			contentType:   "application/json",
+			body:          `{"error":{"message":"context length is longer than the maximum"}}`,
+			expectedError: "error, status code: 400, message: context length is longer than the maximum",
+			contextLength: true,
+		},
+		{
+			name:          "HTTP 400 context code without message",
+			statusCode:    http.StatusBadRequest,
+			contentType:   "application/json",
+			body:          `{"error":{"code":"context_length_exceeded"}}`,
+			expectedError: "error, status code: 400, code: context_length_exceeded, message: ",
+			contextLength: true,
+		},
+		{
+			name:          "HTTP 500 does not become a context failure",
+			statusCode:    http.StatusInternalServerError,
+			contentType:   "application/json",
+			body:          `{"error":{"code":"context_length_exceeded","message":"context length is longer than the maximum"}}`,
+			expectedError: "error, status code: 500, code: context_length_exceeded, message: context length is longer than the maximum",
+			contextLength: false,
+		},
+		{
+			name:          "SSE 200 context code without message",
+			statusCode:    http.StatusOK,
+			contentType:   "text/event-stream",
+			body:          "data: {\"type\":\"response.failed\",\"response\":{\"error\":{\"code\":\"context_length_exceeded\"}}}\n\n",
+			expectedError: "error, status code: 400, code: context_length_exceeded, message: ",
+			contextLength: true,
+		},
+		{
+			name:          "SSE 200 rate limit error remains statusless",
+			statusCode:    http.StatusOK,
+			contentType:   "text/event-stream",
+			body:          "data: {\"type\":\"response.failed\",\"response\":{\"error\":{\"code\":\"rate_limit_exceeded\",\"message\":\"rate limited\"}}}\n\n",
+			expectedError: "rate limited",
+			contextLength: false,
+		},
+		{
+			name:          "SSE 200 error event with context code",
+			statusCode:    http.StatusOK,
+			contentType:   "text/event-stream",
+			body:          "data: {\"type\":\"error\",\"error\":{\"code\":\"context_length_exceeded\",\"message\":\"input too long\"}}\n",
+			expectedError: "error, status code: 400, code: context_length_exceeded, message: input too long",
+			contextLength: true,
+		},
+		{
+			name:        "later SSE error clears earlier context code",
+			statusCode:  http.StatusOK,
+			contentType: "text/event-stream",
+			body: "data: {\"type\":\"error\",\"error\":{\"code\":\"context_length_exceeded\",\"message\":\"input too long\"}}\n\n" +
+				"data: {\"type\":\"response.failed\",\"response\":{\"error\":{\"code\":\"server_error\",\"message\":\"upstream unavailable\"}}}\n\n",
+			expectedError: "upstream unavailable",
+			contextLength: false,
+		},
+		{
+			name:          "numeric error code preserves message",
+			statusCode:    http.StatusBadRequest,
+			contentType:   "application/json",
+			body:          `{"error":{"code":1234,"message":"invalid request"}}`,
+			expectedError: "error, status code: 400, message: invalid request",
+			contextLength: false,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			response := &http.Response{
+				StatusCode: tt.statusCode,
+				Header:     http.Header{"Content-Type": []string{tt.contentType}},
+				Body:       io.NopCloser(strings.NewReader(tt.body)),
+			}
+			recorder := httptest.NewRecorder()
+
+			result, err := proxyOpenAIResponsesBody(recorder, response, time.Now())
+
+			require.NoError(t, err)
+			require.Equal(t, tt.statusCode, result.StatusCode)
+			require.Equal(t, tt.body, recorder.Body.String())
+
+			capture := &captureResponsesLogStore{}
+			server := &HelixAPIServer{openAIResponsesLogStores: []openailogger.LogStore{capture}}
+			server.recordOpenAIResponsesCall(
+				t.Context(),
+				&types.User{ID: "user_test"},
+				&codeAgentProviderSelection{
+					Attribution: &proxyUsageAttribution{},
+					Runtime:     types.CodeAgentRuntimeCodexCLI,
+					Model:       "gpt-5.6-sol",
+				},
+				&types.ProviderEndpoint{Name: "openai"},
+				[]byte(`{"model":"gpt-5.6-sol"}`),
+				tt.contentType == "text/event-stream",
+				time.Now(),
+				result,
+			)
+
+			require.NotNil(t, capture.call)
+			require.Equal(t, tt.expectedError, capture.call.Error)
+			require.Equal(t, tt.contextLength, isContextLengthFailure(capture.call))
+		})
+	}
+}
+
+func TestOpenAIResponsesLoggedErrorPreservesTransportError(t *testing.T) {
+	require.Equal(t, "connection reset", openAIResponsesLoggedError(openAIResponsesProxyResult{Error: "connection reset"}))
 }
 
 func TestOpenAIResponsesProxyUsesTaskProviderAndReplacesHelixKey(t *testing.T) {

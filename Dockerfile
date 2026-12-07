@@ -51,6 +51,7 @@ WORKDIR /app/api
 # Cache Go modules and build artifacts for offline builds
 RUN --mount=type=cache,target=/go/pkg/mod \
     --mount=type=cache,target=/root/.cache/go-build \
+    go run ./tools/model-catalog pkg/model/models_dev.json.gz && \
     CGO_ENABLED=1 go build -tags ORT -ldflags "-s -w" -o /helix
 # - Entrypoint is the air command, under tini so orphans are reaped
 ENTRYPOINT ["/usr/bin/tini", "--", "air", "--build.bin", "/helix", "--build.cmd", "CGO_ENABLED=1 go build -tags ORT -ldflags \"-s -w\" -o /helix", "--build.stop_on_error", "true", "--"]
@@ -73,6 +74,7 @@ ARG APP_VERSION="v0.0.0+unknown"
 # Cache Go modules and build artifacts for offline builds
 RUN --mount=type=cache,target=/go/pkg/mod \
     --mount=type=cache,target=/root/.cache/go-build \
+    go run ./tools/model-catalog pkg/model/models_dev.json.gz && \
     CGO_ENABLED=1 go build -tags ORT -buildvcs=true -ldflags "-s -w -X main.version=$APP_VERSION -X github.com/helixml/helix/api/pkg/data.Version=$APP_VERSION" -o /helix
 
 ### Frontend Base ###

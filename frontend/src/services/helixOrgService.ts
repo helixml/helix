@@ -2,6 +2,8 @@ import axios from 'axios'
 import { useQuery, useQueries, useMutation, useQueryClient } from '@tanstack/react-query'
 import useApi from '../hooks/useApi'
 import useRouter from '../hooks/useRouter'
+import useSnackbar from '../hooks/useSnackbar'
+import { queueRestartCheckIn } from './restartCheckInService'
 import {
   ApiAssetDTO,
   ApiAssetHealthDTO,
@@ -447,13 +449,27 @@ export function useStopBotAgent(orgIDOverride?: string) {
 // useResetBot.
 export function useRestartBotAgent(orgIDOverride?: string) {
   const api = useApi()
+  const snackbar = useSnackbar()
   const qc = useQueryClient()
   const { orgID: baseOrgID } = useHelixOrgBase()
   const orgID = orgIDOverride ?? baseOrgID
   return useMutation({
     mutationFn: async (botId: string) => {
       const res = await api.getApiClient().v1OrgsBotsRuntimeRestartCreate(botId, orgID)
-      return res.data as BotRestartDTO
+      const restart = res.data as BotRestartDTO
+      if (restart.mode === 'runtime' && restart.session_id) {
+        const checkIn = await queueRestartCheckIn(api.getApiClient(), restart.session_id)
+        if (checkIn.status === 'failed') {
+          snackbar.warning(
+            'Bot restarted, but the progress summary could not be requested. Send a message to continue.',
+          )
+        } else {
+          snackbar.success('Bot restarted. Progress summary requested.')
+        }
+      } else if (restart.mode === 'first_start') {
+        snackbar.success('Bot started.')
+      }
+      return restart
     },
     onSuccess: (_data, botId) => {
       qc.invalidateQueries({ queryKey: QUERY_KEYS.bots(orgID) })

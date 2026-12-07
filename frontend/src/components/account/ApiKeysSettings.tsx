@@ -16,6 +16,7 @@ import { Copy, Eye, EyeOff, RefreshCcw } from 'lucide-react'
 import MarkdownCodeBlock from '../session/MarkdownCodeBlock'
 import SettingsPanel from './SettingsPanel'
 import useSnackbar from '../../hooks/useSnackbar'
+import { extractErrorMessage } from '../../hooks/useErrorCallback'
 import { copyTextToClipboard } from '../../utils/clipboard'
 import {
   useGetUserAPIKeys,
@@ -61,7 +62,7 @@ const ApiKeysSettings: FC = () => {
       setKeyToRegenerate('')
     } catch (error) {
       console.error('Failed to regenerate API key:', error)
-      snackbar.error('Failed to regenerate API key')
+      snackbar.error(`Failed to regenerate API key: ${extractErrorMessage(error)}`)
     }
   }, [regenerateApiKey, keyToRegenerate, snackbar])
 

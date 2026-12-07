@@ -271,3 +271,19 @@ func TestFindForkSeed(t *testing.T) {
 	assert.Nil(t, findForkSeed(nil))
 	assert.Nil(t, findForkSeed([]*types.Interaction{{Trigger: ""}}))
 }
+
+func TestSerializeTranscript_KeepsInterruptedAndErroredTurnsMarked(t *testing.T) {
+	interactions := []*types.Interaction{
+		{State: types.InteractionStateInterrupted, PromptMessage: "write the planning docs", ResponseMessage: "partial planning work"},
+		{State: types.InteractionStateError, PromptMessage: "retry please"},
+		{State: types.InteractionStateWaiting, PromptMessage: "queued message"},
+	}
+
+	got, stats := serializeTranscriptWithMode(interactions, maxTranscriptBytes, truncateOldestFirst)
+
+	assert.Contains(t, got, "**User:** write the planning docs")
+	assert.Contains(t, got, "**Assistant:** partial planning work\n\n[This turn was interrupted before it finished.]")
+	assert.Contains(t, got, "**User:** retry please\n\n**Assistant:** [This turn ended with an error.]")
+	assert.NotContains(t, got, "queued message")
+	assert.Equal(t, 1, stats.skippedInFlight)
+}

@@ -74,7 +74,6 @@ vi.mock('../services/userService', () => ({
 }))
 
 vi.mock('../services/specTaskAttachmentsService', () => ({
-  SPEC_TASK_ATTACHMENT_ACCEPTED_MIME: {},
   SPEC_TASK_ATTACHMENT_MAX_BYTES: 1,
   SPEC_TASK_ATTACHMENT_MAX_PER_TASK: 1,
   useUploadSpecTaskAttachments: () => ({ mutateAsync: vi.fn() }),

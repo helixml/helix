@@ -96,6 +96,7 @@ import {
 } from "../../services/projectService";
 import { useMoveToBacklog } from "../../services/specTaskWorkflowService";
 import { getUserById } from "../../services/userService";
+import { restartSessionWithCheckIn } from "../../services/restartCheckInService";
 import CloneTaskDialog from "../specTask/CloneTaskDialog";
 import SpecTaskShareDialog from "./SpecTaskShareDialog";
 import AssigneeSelector from "./AssigneeSelector";
@@ -1117,14 +1118,24 @@ const SpecTaskDetailContent: FC<SpecTaskDetailContentProps> = ({
 
     try {
       snackbar.info("Restarting agent session...");
-      // Single backend call: the restart-agent endpoint tears down the
-      // desktop container and recreates it (preserving thread context and
-      // resetting crashed prompts). No frontend stop/sleep/resume dance.
-      await api.getApiClient().v1SessionsRestartAgentCreate(activeSessionId);
+      // The restart-agent endpoint recreates the desktop while preserving the
+      // thread, then the normal prompt queue delivers the progress check-in.
+      const result = await restartSessionWithCheckIn(
+        api.getApiClient(),
+        activeSessionId,
+      );
       queryClient.invalidateQueries({
         queryKey: GET_SESSION_QUERY_KEY(activeSessionId),
       });
-      snackbar.success("Session restarted successfully");
+      if (result.status === "failed") {
+        snackbar.warning(
+          "Session restarted, but the progress summary could not be requested. Send a message to continue.",
+        );
+      } else {
+        snackbar.success(
+          "Session restarted. Progress summary requested.",
+        );
+      }
     } catch (err: any) {
       console.error("Failed to restart session:", err);
       // Drop the optimistic "restarting" value so the UI falls back to the real
@@ -1627,7 +1638,7 @@ const SpecTaskDetailContent: FC<SpecTaskDetailContentProps> = ({
       {isTaskArchived && !isTaskCompleted && (
         <Alert severity="warning" sx={{ mb: 3 }}>
           <Typography variant="body2" sx={{ fontWeight: 500 }}>
-            Task rejected
+            Task archived
           </Typography>
           <Typography
             variant="caption"
@@ -3055,7 +3066,7 @@ const SpecTaskDetailContent: FC<SpecTaskDetailContentProps> = ({
                   ) : isTaskArchived ? (
                     <TaskSessionPlaceholder
                       tone="archived"
-                      title="Task rejected"
+                      title="Task archived"
                       description="This task has been archived. The agent session has ended."
                     />
                   ) : (
@@ -3077,7 +3088,7 @@ const SpecTaskDetailContent: FC<SpecTaskDetailContentProps> = ({
                   (isTaskArchived ? (
                     <TaskSessionPlaceholder
                       tone="archived"
-                      title="Task rejected"
+                      title="Task archived"
                       description="This task has been archived. The agent session has ended."
                     />
                   ) : effectiveIsDesktopPaused ? (
@@ -3341,7 +3352,7 @@ const SpecTaskDetailContent: FC<SpecTaskDetailContentProps> = ({
                 ) : isTaskArchived ? (
                   <TaskSessionPlaceholder
                     tone="archived"
-                    title="Task rejected"
+                    title="Task archived"
                     description="This task has been archived. The agent session has ended."
                   />
                 ) : (
@@ -3376,7 +3387,7 @@ const SpecTaskDetailContent: FC<SpecTaskDetailContentProps> = ({
                 {isTaskArchived ? (
                   <TaskSessionPlaceholder
                     tone="archived"
-                    title="Task rejected"
+                    title="Task archived"
                     description="This task has been archived. The agent session has ended."
                   />
                 ) : effectiveIsDesktopPaused ? (
@@ -3499,7 +3510,10 @@ const SpecTaskDetailContent: FC<SpecTaskDetailContentProps> = ({
         <DialogContent>
           <DialogContentText>
             This will stop the current agent container and start a fresh one.
-            Any unsaved files in the sandbox may be lost.
+            Any unsaved files in the sandbox may be lost. A progress summary
+            request will be queued; existing recovery work may run first. When
+            the agent handles the summary request, it will wait for you to
+            reply "Continue" before doing more work.
           </DialogContentText>
         </DialogContent>
         <DialogActions>

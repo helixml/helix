@@ -209,7 +209,6 @@ const HelixOrgChatPanel: FC = () => {
     if (!selectedBotId) return
     try {
       const res = await restartAgent.mutateAsync(selectedBotId)
-      snackbar.success('Restarting agent…')
       if (res?.mode === 'first_start') await pollForSession(chatSessionId, false)
       void refetchBot()
     } catch (err: any) {

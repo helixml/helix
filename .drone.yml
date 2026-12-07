@@ -921,6 +921,7 @@ steps:
       GITHUB_TOKEN:
         from_secret: github_token
     commands:
+      - go run ./api/tools/model-catalog api/pkg/model/models_dev.json.gz
       - |
         if [ -n "$DRONE_TAG" ]; then
           VERSION_FLAG="-X github.com/helixml/helix/api/pkg/data.Version=$DRONE_TAG"

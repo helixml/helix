@@ -988,20 +988,6 @@ const (
 	SpecTaskInlineAttachmentIngestionTimeout = 10 * time.Minute
 )
 
-// SpecTaskAttachmentAllowedMimeTypes is the allowlist of MIME types accepted for upload.
-// Kept narrow on purpose: images the agent can visually read, plus common text formats.
-var SpecTaskAttachmentAllowedMimeTypes = map[string]bool{
-	"image/png":       true,
-	"image/jpeg":      true,
-	"image/gif":       true,
-	"image/webp":      true,
-	"image/svg+xml":   true,
-	"application/pdf": true,
-	"text/plain":      true,
-	"text/markdown":   true,
-	"text/csv":        true,
-}
-
 // SpecTaskExternalAgent represents the external agent (desktop container) for a SpecTask
 // Single agent per SpecTask that spans multiple Helix sessions via Zed threads
 type SpecTaskExternalAgent struct {

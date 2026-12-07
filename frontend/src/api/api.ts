@@ -2219,6 +2219,12 @@ export interface ServerSessionMessageRequest {
   content?: string;
   interrupt?: boolean;
   notify_user_id?: string;
+  /**
+   * Steer delivers the message into the agent's running turn without
+   * cancelling it when the agent supports steering; otherwise it waits for
+   * the turn like a queued message. Mutually exclusive with Interrupt.
+   */
+  steer?: boolean;
 }
 
 export interface ServerSessionMessageResponse {
@@ -2360,6 +2366,12 @@ export interface ServerTaskSpecsResponse {
 /** Disconnect a Claude subscription */
 export interface ServerUpdateClaudeSubscriptionDelegationRequest {
   delegated_org_ids?: string[];
+  /**
+   * ReplaceExisting takes over an organization that already uses another
+   * member's subscription. The caller must own every organization granted,
+   * so only an org owner can replace someone else's delegation.
+   */
+  replace_existing?: boolean;
   switch_to_subscription?: boolean;
 }
 
@@ -2589,14 +2601,14 @@ export enum TransportFieldType {
 }
 
 export enum TransportKind {
+  KindCron = "cron",
   KindGitHub = "github",
   KindSlack = "slack",
+  KindWebhook = "webhook",
   KindLocal = "local",
-  KindCron = "cron",
+  KindHelixEvents = "helix_events",
   KindEmail = "email",
   KindGitLab = "gitlab",
-  KindWebhook = "webhook",
-  KindHelixEvents = "helix_events",
 }
 
 export interface TransportResolvedActivation {
@@ -3734,12 +3746,12 @@ export interface TypesCodeAgentConfig {
   input_modalities?: TypesModality[];
   /**
    * MaxOutputTokens is the model's max completion tokens
-   * Looked up from model_info.json, 0 if not found
+   * Looked up from the model catalogue, 0 if not found
    */
   max_output_tokens?: number;
   /**
    * MaxTokens is the model's context window size (max input tokens)
-   * Looked up from model_info.json, 0 if not found
+   * Looked up from the model catalogue, 0 if not found
    */
   max_tokens?: number;
   /** Model is the model identifier (e.g., "claude-sonnet-4-5-latest", "gpt-4o") */
@@ -3844,7 +3856,14 @@ export interface TypesCodexAuthTokens {
   access_token?: string;
   account_id?: string;
   id_token?: string;
+  login_owner_id?: string;
+  oauth_provenance?: TypesCodexOAuthProvenance;
   refresh_token?: string;
+}
+
+export interface TypesCodexOAuthProvenance {
+  client_id?: string;
+  issuer?: string;
 }
 
 export interface TypesCodexSubscription {
@@ -5689,6 +5708,7 @@ export interface TypesOrgCodeAgentHarnessStatus {
   runtime?: TypesCodeAgentRuntime;
   subscription_credential_type?: string;
   subscription_enabled?: boolean;
+  subscription_owner_id?: string;
   subscription_owner_name?: string;
   supports_subscription?: boolean;
   viewer_has_subscription?: boolean;
@@ -15314,6 +15334,32 @@ export class Api<SecurityDataType extends unknown> extends HttpClient<SecurityDa
       this.request<TypesListOAuthRepositoriesResponse, any>({
         path: `/api/v1/oauth/connections/${id}/repositories`,
         method: "GET",
+        secure: true,
+        format: "json",
+        ...params,
+      }),
+
+    /**
+     * @description Starts the OAuth flow for the caller and returns a single-flow link, valid for two minutes, that binds the browser opening it to the flow and redirects to the provider. For apps that embed Helix and hold the person's own API key.
+     *
+     * @tags oauth
+     * @name V1OauthFlowBrowserTicketCreate
+     * @summary Start an OAuth connection that a popup can finish without a Helix session
+     * @request POST:/api/v1/oauth/flow/browser-ticket/{provider_id}
+     * @secure
+     */
+    v1OauthFlowBrowserTicketCreate: (
+      providerId: string,
+      query?: {
+        /** Comma-separated scopes */
+        scopes?: string;
+      },
+      params: RequestParams = {},
+    ) =>
+      this.request<Record<string, string>, any>({
+        path: `/api/v1/oauth/flow/browser-ticket/${providerId}`,
+        method: "POST",
+        query: query,
         secure: true,
         format: "json",
         ...params,
