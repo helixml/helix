@@ -2366,6 +2366,12 @@ export interface ServerTaskSpecsResponse {
 /** Disconnect a Claude subscription */
 export interface ServerUpdateClaudeSubscriptionDelegationRequest {
   delegated_org_ids?: string[];
+  /**
+   * ReplaceExisting takes over an organization that already uses another
+   * member's subscription. The caller must own every organization granted,
+   * so only an org owner can replace someone else's delegation.
+   */
+  replace_existing?: boolean;
   switch_to_subscription?: boolean;
 }
 
@@ -2595,14 +2601,14 @@ export enum TransportFieldType {
 }
 
 export enum TransportKind {
-  KindGitHub = "github",
-  KindHelixEvents = "helix_events",
-  KindLocal = "local",
-  KindGitLab = "gitlab",
-  KindWebhook = "webhook",
   KindCron = "cron",
+  KindGitHub = "github",
   KindSlack = "slack",
+  KindWebhook = "webhook",
+  KindLocal = "local",
+  KindHelixEvents = "helix_events",
   KindEmail = "email",
+  KindGitLab = "gitlab",
 }
 
 export interface TransportResolvedActivation {
@@ -5702,6 +5708,7 @@ export interface TypesOrgCodeAgentHarnessStatus {
   runtime?: TypesCodeAgentRuntime;
   subscription_credential_type?: string;
   subscription_enabled?: boolean;
+  subscription_owner_id?: string;
   subscription_owner_name?: string;
   supports_subscription?: boolean;
   viewer_has_subscription?: boolean;

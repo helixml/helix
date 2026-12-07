@@ -258,7 +258,16 @@ const Providers: React.FC = () => {
             onChange={handleCodeAgentChange}
             subscriptionIdentity={subscriptionIdentity}
             subscriptionAction={(runtime) => {
-              if (runtime === 'claude_code') return <ClaudeSubscriptionConnect variant="button" enableForOrgId={org?.id} />
+              if (runtime === 'claude_code') {
+                const claude = codeAgentHarnesses.find((h) => h.runtime === 'claude_code')
+                return (
+                  <ClaudeSubscriptionConnect
+                    variant="button"
+                    enableForOrgId={org?.id}
+                    orgSubscriptionOwner={{ id: claude?.subscription_owner_id, name: claude?.subscription_owner_name }}
+                  />
+                )
+              }
               if (runtime === 'codex_cli') return <CodexSubscriptionConnect enableForOrgId={org?.id} />
               return null
             }}

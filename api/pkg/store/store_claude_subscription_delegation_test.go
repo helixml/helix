@@ -88,7 +88,7 @@ func (suite *PostgresStoreTestSuite) TestUpdateClaudeSubscriptionDelegationConcu
 		go func(id string) {
 			defer wg.Done()
 			<-start
-			_, err := suite.db.UpdateClaudeSubscriptionDelegation(context.Background(), id, []string{org.ID})
+			_, err := suite.db.UpdateClaudeSubscriptionDelegation(context.Background(), id, []string{org.ID}, false)
 			results <- err
 		}(sub.ID)
 	}
@@ -207,4 +207,50 @@ func (suite *PostgresStoreTestSuite) TestDelegatedClaudeSubscriptionResolution()
 	suite.ErrorContains(err, "multiple Claude subscriptions")
 	_, err = suite.db.GetDelegatedClaudeSubscriptionForOrg(suite.ctx, "org_missing_"+suffix)
 	suite.True(errors.Is(err, ErrNotFound))
+}
+
+func (suite *PostgresStoreTestSuite) TestUpdateClaudeSubscriptionDelegationReplaceExisting() {
+	ctx := context.Background()
+	org := suite.createDelegationTestOrg()
+	other := suite.createDelegationTestOrg()
+	holder := suite.createDelegationTestSubscription("holder-"+system.GenerateUUID(), org.ID, other.ID)
+	taker := suite.createDelegationTestSubscription("taker-" + system.GenerateUUID())
+
+	_, err := suite.db.UpdateClaudeSubscriptionDelegation(ctx, taker.ID, []string{org.ID}, false)
+	var conflict *ClaudeSubscriptionDelegationConflictError
+	suite.Require().ErrorAs(err, &conflict)
+	suite.Equal(holder.OwnerID, conflict.OwnerID)
+
+	updated, err := suite.db.UpdateClaudeSubscriptionDelegation(ctx, taker.ID, []string{org.ID}, true)
+	suite.Require().NoError(err)
+	suite.Equal([]string{org.ID}, []string(updated.DelegatedOrgIDs))
+
+	// The previous holder keeps its other delegations; only this org moved.
+	previous, err := suite.db.GetClaudeSubscription(ctx, holder.ID)
+	suite.Require().NoError(err)
+	suite.Equal([]string{other.ID}, []string(previous.DelegatedOrgIDs))
+
+	delegated, err := suite.db.GetDelegatedClaudeSubscriptionForOrg(ctx, org.ID)
+	suite.Require().NoError(err)
+	suite.Equal(taker.ID, delegated.ID)
+}
+
+func (suite *PostgresStoreTestSuite) createDelegationTestOrg() *types.Organization {
+	suffix := system.GenerateUUID()
+	org, err := suite.db.CreateOrganization(suite.ctx, &types.Organization{
+		ID: system.GenerateOrganizationID(), Name: "delegation-" + suffix, Owner: "usr_owner_" + suffix,
+	})
+	suite.Require().NoError(err)
+	suite.T().Cleanup(func() { _ = suite.db.DeleteOrganization(context.Background(), org.ID) })
+	return org
+}
+
+func (suite *PostgresStoreTestSuite) createDelegationTestSubscription(owner string, orgIDs ...string) *types.ClaudeSubscription {
+	sub, err := suite.db.CreateClaudeSubscription(suite.ctx, &types.ClaudeSubscription{
+		OwnerID: owner, OwnerType: types.OwnerTypeUser, Status: "active",
+		EncryptedCredentials: "encrypted", CreatedBy: owner, DelegatedOrgIDs: orgIDs,
+	})
+	suite.Require().NoError(err)
+	suite.T().Cleanup(func() { _ = suite.db.DeleteClaudeSubscription(context.Background(), sub.ID) })
+	return sub
 }

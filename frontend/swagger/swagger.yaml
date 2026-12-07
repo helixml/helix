@@ -3651,6 +3651,12 @@ definitions:
         items:
           type: string
         type: array
+      replace_existing:
+        description: |-
+          ReplaceExisting takes over an organization that already uses another
+          member's subscription. The caller must own every organization granted,
+          so only an org owner can replace someone else's delegation.
+        type: boolean
       switch_to_subscription:
         type: boolean
     type: object
@@ -4008,24 +4014,24 @@ definitions:
     - FieldSlackChannel
   transport.Kind:
     enum:
-    - github
-    - helix_events
-    - local
-    - gitlab
-    - webhook
     - cron
+    - github
     - slack
+    - webhook
+    - local
+    - helix_events
     - email
+    - gitlab
     type: string
     x-enum-varnames:
-    - KindGitHub
-    - KindHelixEvents
-    - KindLocal
-    - KindGitLab
-    - KindWebhook
     - KindCron
+    - KindGitHub
     - KindSlack
+    - KindWebhook
+    - KindLocal
+    - KindHelixEvents
     - KindEmail
+    - KindGitLab
   transport.ResolvedActivation:
     properties:
       address:
@@ -8925,6 +8931,8 @@ definitions:
         type: string
       subscription_enabled:
         type: boolean
+      subscription_owner_id:
+        type: string
       subscription_owner_name:
         type: string
       supports_subscription:
