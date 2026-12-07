@@ -146,10 +146,41 @@ func (s *PostgresStore) UpdateClaudeSubscriptionDelegation(ctx context.Context, 
 		if err := tx.Save(&sub).Error; err != nil {
 			return err
 		}
+		for _, orgID := range orgIDs {
+			if err := adoptStrandedClaudeCredentials(tx, orgID, sub.OwnerID); err != nil {
+				return err
+			}
+		}
 		updated = &sub
 		return nil
 	})
 	return updated, err
+}
+
+// adoptStrandedClaudeCredentials re-pins an organization's spec tasks and
+// sessions to newOwnerID when the credential owner they snapshotted can no
+// longer pay for them: that owner has no subscription delegated to the org and
+// is not the task's (or session's) own owner. GetSessionClaudeSubscription fails
+// those closed, so they cannot run until someone takes them over. Delegating a
+// subscription to the org is that consent, whether it replaced the previous
+// delegate or follows a revocation. Tasks that still resolve are not touched.
+func adoptStrandedClaudeCredentials(tx *gorm.DB, orgID, newOwnerID string) error {
+	stillDelegated := `EXISTS (SELECT 1 FROM claude_subscriptions c WHERE c.owner_type = ? AND c.owner_id = %s AND ? = ANY(c.delegated_org_ids))`
+	if err := tx.Exec(`UPDATE spec_tasks SET credential_owner_id = ?
+		WHERE organization_id = ? AND credential_owner_id <> '' AND credential_owner_id <> ?
+		AND credential_owner_id <> created_by
+		AND NOT `+fmt.Sprintf(stillDelegated, "spec_tasks.credential_owner_id"),
+		newOwnerID, orgID, newOwnerID, types.OwnerTypeUser, orgID).Error; err != nil {
+		return fmt.Errorf("re-pin spec tasks: %w", err)
+	}
+	if err := tx.Exec(`UPDATE sessions SET config = jsonb_set(config, '{credential_owner_id}', to_jsonb(?::text))
+		WHERE organization_id = ? AND coalesce(config->>'credential_owner_id', '') NOT IN ('', ?)
+		AND config->>'credential_owner_id' <> owner
+		AND NOT `+fmt.Sprintf(stillDelegated, "sessions.config->>'credential_owner_id'"),
+		newOwnerID, orgID, newOwnerID, types.OwnerTypeUser, orgID).Error; err != nil {
+		return fmt.Errorf("re-pin sessions: %w", err)
+	}
+	return nil
 }
 
 // UpdateClaudeSubscriptionCredentialsIfNewer writes rotated credentials only when

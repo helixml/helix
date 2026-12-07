@@ -3,6 +3,7 @@ package external_agent
 import (
 	"context"
 
+	"github.com/helixml/helix/api/pkg/store"
 	"github.com/helixml/helix/api/pkg/types"
 )
 
@@ -68,7 +69,11 @@ func (h *HydraExecutor) verifySubscriptionCredentials(ctx context.Context, agent
 	case types.CodeAgentRuntimeClaudeCode:
 		sub, err := h.store.GetSessionClaudeSubscription(ctx, session)
 		if err != nil || sub == nil || sub.Status != "active" {
-			return missingSubscriptionError(types.SubscriptionProviderClaude, "Claude", session)
+			missing := missingSubscriptionError(types.SubscriptionProviderClaude, "Claude", session)
+			if owner := session.Metadata.CredentialOwnerID; owner != "" && owner != session.Owner {
+				missing.CredentialOwner = h.userName(ctx, owner)
+			}
+			return missing
 		}
 	case types.CodeAgentRuntimeCodexCLI:
 		sub, err := h.store.GetEffectiveCodexSubscription(ctx, session.Owner, session.OrganizationID)
@@ -79,7 +84,22 @@ func (h *HydraExecutor) verifySubscriptionCredentials(ctx context.Context, agent
 	return nil
 }
 
-func missingSubscriptionError(provider, label string, session *types.Session) error {
+// userName is the person's display name, or their ID when it cannot be read.
+func (h *HydraExecutor) userName(ctx context.Context, userID string) string {
+	user, err := h.store.GetUser(ctx, &store.GetUserQuery{ID: userID})
+	if err != nil || user == nil {
+		return userID
+	}
+	if user.FullName != "" {
+		return user.FullName
+	}
+	if user.Email != "" {
+		return user.Email
+	}
+	return userID
+}
+
+func missingSubscriptionError(provider, label string, session *types.Session) *types.MissingSubscriptionError {
 	return &types.MissingSubscriptionError{
 		Provider: provider,
 		Label:    label,

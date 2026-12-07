@@ -450,7 +450,7 @@ const ClaudeSubscriptionConnect: FC<ClaudeSubscriptionConnectProps> = ({
           {delegationReplace?.ownerName
             ? `${orgLabel(delegationReplace.organizationID)} agents currently run on ${delegationReplace.ownerName}'s Claude subscription.`
             : delegationReplace?.message}
-          {' '}They will use yours instead. The other subscription stays connected to its owner's account.
+          {' '}They will use yours instead, including tasks already running on it. The other subscription stays connected to its owner's account.
         </DialogContentText>
       </DialogContent>
       <DialogActions sx={{ px: 3, py: 2 }}>
