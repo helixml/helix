@@ -4,7 +4,7 @@ import {
   parseWorkspaceReviewMessage,
   workspaceReviewMessageCopyText,
   workspaceReviewMessagePreview,
-} from "./workspaceReviewMessage";
+} from "./workspaceReviewMessageParser";
 
 const message = [
   "Please explain this.",
