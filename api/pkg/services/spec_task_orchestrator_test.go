@@ -1515,7 +1515,7 @@ func (s *SpecTaskOrchestratorTestSuite) TestProcessTask_TransientApprovalErrorSt
 	err := s.orchestrator.processTask(ctx, task)
 	s.Require().Error(err)
 	assert.Contains(s.T(), err.Error(), "connection refused")
-	assert.False(s.T(), IsPermanentApprovalConfigError(err))
+	assert.False(s.T(), IsPermanentApprovalError(err))
 }
 
 func (s *SpecTaskOrchestratorTestSuite) TestFailApprovalHandoff_NoOpWhenAlreadyMovedOn() {
@@ -1539,20 +1539,48 @@ func (s *SpecTaskOrchestratorTestSuite) TestFailApprovalHandoff_NoOpWhenAlreadyM
 	s.Require().NoError(err)
 }
 
-func (s *SpecTaskOrchestratorTestSuite) TestIsPermanentApprovalConfigError_MatchesWrapped() {
-	assert.True(s.T(), IsPermanentApprovalConfigError(ErrApprovalNoCodeAgentConfig))
-	assert.True(s.T(), IsPermanentApprovalConfigError(ErrApprovalNoPlanningSession))
+func (s *SpecTaskOrchestratorTestSuite) TestIsPermanentApprovalError_MatchesWrapped() {
+	assert.True(s.T(), IsPermanentApprovalError(ErrApprovalNoCodeAgentConfig))
+	assert.True(s.T(), IsPermanentApprovalError(ErrApprovalNoPlanningSession))
 	// The deleted-repo case wraps the sentinel with the repo id.
-	assert.True(s.T(), IsPermanentApprovalConfigError(
+	assert.True(s.T(), IsPermanentApprovalError(
 		fmt.Errorf("%w: code-kodit-1771951977", ErrApprovalDefaultRepoNotFound),
 	))
-	assert.True(s.T(), IsPermanentApprovalConfigError(
+	assert.True(s.T(), IsPermanentApprovalError(
 		fmt.Errorf("failed to approve specs: %w", ErrApprovalNoDefaultBranch),
 	))
+	assert.True(s.T(), IsPermanentApprovalError(
+		fmt.Errorf("task implementation authorization failed: %w", ErrApprovalExecutionUnauthorized),
+	))
 
-	assert.False(s.T(), IsPermanentApprovalConfigError(store.ErrNotFound))
-	assert.False(s.T(), IsPermanentApprovalConfigError(fmt.Errorf("some transient failure")))
-	assert.False(s.T(), IsPermanentApprovalConfigError(nil))
+	assert.False(s.T(), IsPermanentApprovalError(store.ErrNotFound))
+	assert.False(s.T(), IsPermanentApprovalError(fmt.Errorf("some transient failure")))
+	assert.False(s.T(), IsPermanentApprovalError(nil))
+}
+
+func (s *SpecTaskOrchestratorTestSuite) TestHandleSpecApproved_ExecutionDenialFailsTask() {
+	ctx := context.Background()
+	task := &types.SpecTask{
+		ID:        "task-revoked-access",
+		ProjectID: "project-1",
+		Status:    types.TaskStatusSpecApproved,
+	}
+	s.orchestrator.specTaskService = &stubApprovalWorkflowService{
+		err: fmt.Errorf("task implementation authorization failed: %w", ErrApprovalExecutionUnauthorized),
+	}
+	s.store.EXPECT().TransitionSpecTaskStatus(
+		ctx,
+		task.ID,
+		[]types.SpecTaskStatus{types.TaskStatusSpecApproved, types.TaskStatusImplementationQueued},
+		types.TaskStatusImplementationFailed,
+		gomock.Any(),
+	).DoAndReturn(func(_ context.Context, _ string, _ []types.SpecTaskStatus, _ types.SpecTaskStatus, extra map[string]any) (bool, error) {
+		metadata := extra["metadata"].(map[string]interface{})
+		assert.Contains(s.T(), fmt.Sprint(metadata["error"]), "no longer has project access")
+		return true, nil
+	})
+
+	s.Require().NoError(s.orchestrator.handleSpecApproved(ctx, task))
 }
 
 func (s *SpecTaskOrchestratorTestSuite) TestProjectMissing_CachesPerSweep() {
@@ -1615,7 +1643,7 @@ func (s *SpecTaskOrchestratorTestSuite) TestProcessTasks_TrueOrphanStaysSilent()
 	s.orchestrator.processTasks(ctx)
 }
 
-func (s *SpecTaskOrchestratorTestSuite) TestHandleImplementationQueued_PermanentErrorFailsTask() {
+func (s *SpecTaskOrchestratorTestSuite) TestHandleImplementationQueued_ExecutionDenialFailsTask() {
 	ctx := context.Background()
 
 	// The claim already moved this task to implementation_queued; a permanent
@@ -1627,7 +1655,7 @@ func (s *SpecTaskOrchestratorTestSuite) TestHandleImplementationQueued_Permanent
 	}
 
 	s.orchestrator.specTaskService = &stubApprovalWorkflowService{
-		err: fmt.Errorf("%w: repo-1", ErrApprovalDefaultRepoNotFound),
+		err: fmt.Errorf("task implementation authorization failed: %w", ErrApprovalExecutionUnauthorized),
 	}
 
 	s.store.EXPECT().TransitionSpecTaskStatus(
@@ -1636,7 +1664,11 @@ func (s *SpecTaskOrchestratorTestSuite) TestHandleImplementationQueued_Permanent
 		[]types.SpecTaskStatus{types.TaskStatusSpecApproved, types.TaskStatusImplementationQueued},
 		types.TaskStatusImplementationFailed,
 		gomock.Any(),
-	).Return(true, nil)
+	).DoAndReturn(func(_ context.Context, _ string, _ []types.SpecTaskStatus, _ types.SpecTaskStatus, extra map[string]any) (bool, error) {
+		metadata := extra["metadata"].(map[string]interface{})
+		assert.Contains(s.T(), fmt.Sprint(metadata["error"]), "no longer has project access")
+		return true, nil
+	})
 
 	s.Require().NoError(s.orchestrator.handleImplementationQueued(ctx, task))
 }

@@ -117,7 +117,7 @@ func (s *PostgresStore) GetSpecTask(ctx context.Context, id string) (*types.Spec
 	err := s.gdb.WithContext(ctx).Preload("DependsOn").Where("id = ?", id).First(&task).Error
 	if err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return nil, fmt.Errorf("spec task not found: %s", id)
+			return nil, fmt.Errorf("spec task not found: %s: %w", id, ErrNotFound)
 		}
 		return nil, fmt.Errorf("failed to get spec task: %w", err)
 	}

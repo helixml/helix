@@ -55,6 +55,16 @@ previously authorized task or session from becoming a way around current
 project permissions. The runtime callback is wired by the [spec-driven task
 service](../../api/pkg/services/spec_driven_task_service.go).
 
+Sessions can outlive a deleted task. When that happens, a surviving session
+uses its persisted project ID and the ordinary project access check; the
+session owner shortcut is not restored. A missing project ID or any other lookup
+failure still fails closed. Background wake, fork and resume paths remain
+task-dependent and refuse to provision when the task no longer exists.
+
+Implementation handoffs treat a confirmed account or project access denial as
+terminal and record the failure so the task leaves the retry loop. Store and
+other transient failures remain retryable.
+
 Reference repositories remain project attachments governed by the existing
 repository and project permissions. Adding an attachment does not implicitly
 grant access across organizations or projects; the primary repository still

@@ -7,6 +7,7 @@ import (
 	"net/http"
 
 	"github.com/helixml/helix/api/pkg/orgstore"
+	"github.com/helixml/helix/api/pkg/services"
 	"github.com/helixml/helix/api/pkg/store"
 	"github.com/helixml/helix/api/pkg/system"
 	"github.com/helixml/helix/api/pkg/types"
@@ -182,15 +183,31 @@ func (apiServer *HelixAPIServer) authorizeUserToProjectForTaskExecution(ctx cont
 func (apiServer *HelixAPIServer) authorizeSpecTaskExecutionAs(ctx context.Context, task *types.SpecTask, userID string) error {
 	user, err := apiServer.Store.GetUser(ctx, &store.GetUserQuery{ID: userID})
 	if err != nil {
-		return err
+		return permanentTaskExecutionDenial(err)
 	}
 	if user == nil {
-		return fmt.Errorf("task execution user not found")
+		return fmt.Errorf("%w: task execution user not found", services.ErrApprovalExecutionUnauthorized)
 	}
 	if err := user.AccountAccessError(); err != nil {
-		return err
+		return permanentTaskExecutionDenial(err)
 	}
-	return apiServer.authorizeUserToProjectForTaskExecution(ctx, user, task.ProjectID, types.ActionUpdate)
+	return permanentTaskExecutionDenial(apiServer.authorizeUserToProjectForTaskExecution(ctx, user, task.ProjectID, types.ActionUpdate))
+}
+
+func permanentTaskExecutionDenial(err error) error {
+	if err == nil {
+		return nil
+	}
+	var accountDenied types.AccountAccessDenied
+	if errors.Is(err, store.ErrNotFound) ||
+		errors.Is(err, orgstore.ErrAccessDenied) ||
+		errors.Is(err, orgstore.ErrKeyOrgScope) ||
+		errors.Is(err, errProjectScopedKey) ||
+		errors.Is(err, errNotProjectOwner) ||
+		errors.As(err, &accountDenied) {
+		return fmt.Errorf("%w: %w", services.ErrApprovalExecutionUnauthorized, err)
+	}
+	return err
 }
 
 func (apiServer *HelixAPIServer) authorizeUserToProjectForTaskRead(ctx context.Context, user *types.User, projectID string, action types.Action) error {
@@ -648,8 +665,17 @@ func (apiServer *HelixAPIServer) authorizeUserToSession(ctx context.Context, use
 	taskMutation := action != types.ActionGet && action != types.ActionList
 	adminTaskRead := user != nil && user.Admin
 	if session.Metadata.SpecTaskID != "" && (taskMutation || adminTaskRead) {
+		if err := enforceKeyTaskScope(user, session.Metadata.SpecTaskID); err != nil {
+			return err
+		}
 		task, err := apiServer.Store.GetSpecTask(ctx, session.Metadata.SpecTaskID)
 		if err != nil {
+			if errors.Is(err, store.ErrNotFound) && session.ProjectID != "" {
+				if taskMutation {
+					return apiServer.authorizeUserToProjectForTaskExecution(ctx, user, session.ProjectID, action)
+				}
+				return apiServer.authorizeUserToProjectForTaskRead(ctx, user, session.ProjectID, action)
+			}
 			return err
 		}
 		return apiServer.authorizeUserToSpecTask(ctx, user, task, action)
