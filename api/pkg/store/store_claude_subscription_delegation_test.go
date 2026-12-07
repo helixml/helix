@@ -196,10 +196,31 @@ func (suite *PostgresStoreTestSuite) TestDelegatedClaudeSubscriptionResolution()
 	suite.Require().NoError(err)
 	suite.Equal(delegated.ID, sub.ID)
 
+	// A task stranded on someone who no longer pays for the org's agents runs
+	// on the org's current delegate, never on the named owner's quota…
 	undelegated := create("usr_undelegated_" + suffix)
-	_, err = suite.db.GetSessionClaudeSubscription(suite.ctx, &types.Session{
+	sub, err = suite.db.GetSessionClaudeSubscription(suite.ctx, &types.Session{
 		Owner: owner.OwnerID, OrganizationID: orgID,
 		Metadata: types.SessionMetadata{SpecTaskID: "spt_1", CredentialOwnerID: undelegated.OwnerID},
+	})
+	suite.Require().NoError(err)
+	suite.Equal(delegated.ID, sub.ID)
+	sub, err = suite.db.GetSessionClaudeSubscription(suite.ctx, &types.Session{
+		Owner: owner.OwnerID, OrganizationID: orgID,
+		Metadata: types.SessionMetadata{SpecTaskID: "spt_1", CredentialOwnerID: "dev-user"},
+	})
+	suite.Require().NoError(err)
+	suite.Equal(delegated.ID, sub.ID)
+	// …and fails closed when the org has no delegate.
+	_, err = suite.db.GetSessionClaudeSubscription(suite.ctx, &types.Session{
+		Owner: owner.OwnerID, OrganizationID: "org_without_delegation_" + suffix,
+		Metadata: types.SessionMetadata{SpecTaskID: "spt_1", CredentialOwnerID: undelegated.OwnerID},
+	})
+	suite.True(errors.Is(err, ErrNotFound))
+	// A person's own task never switches to someone else's subscription.
+	_, err = suite.db.GetSessionClaudeSubscription(suite.ctx, &types.Session{
+		Owner: "usr_without_subscription_" + suffix, OrganizationID: orgID,
+		Metadata: types.SessionMetadata{SpecTaskID: "spt_1", CredentialOwnerID: "usr_without_subscription_" + suffix},
 	})
 	suite.True(errors.Is(err, ErrNotFound))
 
