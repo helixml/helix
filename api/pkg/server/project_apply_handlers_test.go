@@ -298,6 +298,7 @@ func (s *ApplyProjectSuite) TestApply_SeedsNewTasksOnly() {
 	s.store.EXPECT().
 		ListProjects(gomock.Any(), gomock.Any()).
 		Return([]*types.Project{existing}, nil)
+	s.store.EXPECT().GetProject(gomock.Any(), existing.ID).Return(existing, nil)
 	s.store.EXPECT().UpdateProject(gomock.Any(), gomock.Any()).Return(nil)
 	s.store.EXPECT().
 		ListSpecTasks(gomock.Any(), &types.SpecTaskFilters{ProjectID: "proj-tasks-1"}).
@@ -337,6 +338,7 @@ func (s *ApplyProjectSuite) TestApply_TaskIdempotency_NoDuplicates() {
 	s.store.EXPECT().
 		ListProjects(gomock.Any(), gomock.Any()).
 		Return([]*types.Project{existing}, nil)
+	s.store.EXPECT().GetProject(gomock.Any(), existing.ID).Return(existing, nil)
 	s.store.EXPECT().UpdateProject(gomock.Any(), gomock.Any()).Return(nil)
 	s.store.EXPECT().
 		ListSpecTasks(gomock.Any(), gomock.Any()).

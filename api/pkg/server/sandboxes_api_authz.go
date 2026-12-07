@@ -121,6 +121,16 @@ func (s *HelixAPIServer) authorizeUserToSessionContainer(ctx context.Context, us
 	if err := enforceKeySessionScope(user, session); err != nil {
 		return err
 	}
+	if session.Metadata.SpecTaskID != "" {
+		task, err := s.Store.GetSpecTask(ctx, session.Metadata.SpecTaskID)
+		if err != nil {
+			return fmt.Errorf("get task %s: %w", session.Metadata.SpecTaskID, err)
+		}
+		if task == nil {
+			return fmt.Errorf("get task %s: %w", session.Metadata.SpecTaskID, store.ErrNotFound)
+		}
+		return s.authorizeUserToSpecTask(ctx, user, task, types.ActionUpdate)
+	}
 	if callerOwns(user, session.Owner, session.OrganizationID) || membership.Role == types.OrganizationRoleOwner {
 		return nil
 	}

@@ -18,6 +18,7 @@ import { useGetProject } from "../services";
 import useAccount from "../hooks/useAccount";
 import { cacheTaskName } from "../lib/navHistory";
 import NotFound from "./NotFound";
+import ProjectTaskLaunchAccessAlert from "../components/tasks/ProjectTaskLaunchAccessAlert";
 
 /**
  * SpecTaskDetailPage - Standalone page for viewing spec task details
@@ -156,6 +157,11 @@ const SpecTaskDetailPage: FC = () => {
         </Stack>
       )}
     >
+      <ProjectTaskLaunchAccessAlert
+        projectId={projectId}
+        canLaunchTasks={project?.can_launch_tasks}
+        sx={{ mx: 3, mt: 2, flexShrink: 0 }}
+      />
       <Box sx={{ display: "flex", flex: 1, overflow: "hidden", height: "calc(100vh - 120px)" }}>
         <Box
           sx={{

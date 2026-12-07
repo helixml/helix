@@ -57,6 +57,10 @@ vi.mock('../services', () => ({
     data: mockProjectState.projects,
     isLoading: mockProjectState.loading,
   }),
+  useGetProject: (projectId: string) => ({
+    data: mockProjectState.projects.find((project) => project.id === projectId),
+    isLoading: false,
+  }),
   useListProjectSpecTaskAgents: () => ({ data: [] }),
   useGetProjectRepositories: () => ({ data: mockProjectState.repositories }),
 }))

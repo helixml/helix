@@ -1665,14 +1665,6 @@ func (s *SpecTaskOrchestratorTestSuite) TestApproveSpecs_MissingPlanningSessionF
 	s.orchestrator.specTaskService = service
 
 	s.store.EXPECT().GetSpecTask(ctx, "task-noplanning").Return(task, nil)
-	s.store.EXPECT().GetProject(ctx, "project-1").Return(&types.Project{
-		ID:            "project-1",
-		DefaultRepoID: "repo-1",
-	}, nil)
-	s.store.EXPECT().GetGitRepository(ctx, "repo-1").Return(&types.GitRepository{
-		ID:            "repo-1",
-		DefaultBranch: "main",
-	}, nil)
 	// The only transition: the terminal failure, from spec_approved.
 	s.store.EXPECT().TransitionSpecTaskStatus(
 		ctx,

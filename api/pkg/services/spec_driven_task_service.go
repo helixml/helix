@@ -73,6 +73,8 @@ type AttachmentBlobReader func(ctx context.Context, absolutePath string) ([]byte
 // thread using the implementation configuration and delivers the first prompt.
 type SpecTaskPhaseTransitioner func(ctx context.Context, task *types.SpecTask, prompt string) error
 
+type SpecTaskExecutionAuthorizer func(ctx context.Context, task *types.SpecTask, userID string) error
+
 // SpecDrivenTaskService manages the spec-driven development workflow:
 // Specification: Helix agent generates specs from simple descriptions
 // Implementation: Zed agent implements code from approved specs
@@ -97,6 +99,7 @@ type SpecDrivenTaskService struct {
 	WakeDesktop                DesktopWakeFunc           // Callback to start a stopped desktop after a failed exec
 	ReadAttachmentBlob         AttachmentBlobReader      // Callback to load attachment bytes from filestore
 	TransitionToImplementation SpecTaskPhaseTransitioner // Callback owned by the API server's live agent-switching machinery
+	AuthorizeTaskExecution     SpecTaskExecutionAuthorizer
 	wg                         sync.WaitGroup
 }
 
@@ -487,6 +490,10 @@ func (s *SpecDrivenTaskService) StartSpecGeneration(ctx context.Context, task *t
 	}()
 
 	log.Debug().Str("task_id", task.ID).Msg("StartSpecGeneration entered")
+	if err := s.authorizeTaskExecution(ctx, task, task.CreatedBy); err != nil {
+		s.markTaskFailed(ctx, task, fmt.Sprintf("task launch authorization failed: %v", err))
+		return
+	}
 
 	// Get project first - needed for agent inheritance and guidelines
 	var project *types.Project
@@ -853,6 +860,10 @@ func (s *SpecDrivenTaskService) StartJustDoItMode(ctx context.Context, task *typ
 			log.Error().Interface("panic", r).Str("task_id", task.ID).Msg("PANIC in StartJustDoItMode")
 		}
 	}()
+	if err := s.authorizeTaskExecution(ctx, task, task.CreatedBy); err != nil {
+		s.markTaskFailed(ctx, task, fmt.Sprintf("task launch authorization failed: %v", err))
+		return
+	}
 
 	// Get project first - needed for agent inheritance and guidelines
 	var project *types.Project
@@ -1366,6 +1377,20 @@ func (s *SpecDrivenTaskService) ApproveSpecs(ctx context.Context, task *types.Sp
 			ApprovedBy: task.SpecApprovedBy,
 			ApprovedAt: approvedAt,
 		}
+	}
+
+	executionUserID := task.CreatedBy
+	if task.PlanningSessionID != "" {
+		planningSession, sessionErr := s.store.GetSession(ctx, task.PlanningSessionID)
+		if sessionErr != nil {
+			return fmt.Errorf("failed to get planning session: %w", sessionErr)
+		}
+		executionUserID = planningSession.Owner
+	} else if task.SpecApproval.Approved && !s.testMode {
+		return ErrApprovalNoPlanningSession
+	}
+	if err := s.authorizeTaskExecution(ctx, task, executionUserID); err != nil {
+		return fmt.Errorf("task implementation authorization failed: %w", err)
 	}
 
 	var project *types.Project
@@ -2215,6 +2240,9 @@ func (s *SpecDrivenTaskService) RevokeSessionAPIKeys(ctx context.Context, sessio
 // ResumeSession restarts a desktop container for an existing session
 // Used by the reconciler to restart sessions after Wolf crash or sandbox restart
 func (s *SpecDrivenTaskService) ResumeSession(ctx context.Context, task *types.SpecTask, session *types.Session) error {
+	if err := s.authorizeTaskExecution(ctx, task, session.Owner); err != nil {
+		return fmt.Errorf("task resume authorization failed: %w", err)
+	}
 	log.Info().
 		Str("task_id", task.ID).
 		Str("session_id", session.ID).
@@ -2306,6 +2334,16 @@ func (s *SpecDrivenTaskService) ResumeSession(ctx context.Context, task *types.S
 		Msg("Successfully resumed session with new container")
 
 	return nil
+}
+
+func (s *SpecDrivenTaskService) authorizeTaskExecution(ctx context.Context, task *types.SpecTask, userID string) error {
+	if s.AuthorizeTaskExecution == nil {
+		if s.testMode {
+			return nil
+		}
+		return errors.New("task execution authorizer is not configured")
+	}
+	return s.AuthorizeTaskExecution(ctx, task, userID)
 }
 
 // prepopulateClonedSpecs writes the cloned specs from DB to the helix-specs branch

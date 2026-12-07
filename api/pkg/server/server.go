@@ -755,6 +755,7 @@ func NewServer(
 	// for interrupt=false, or cancel-then-send for interrupt=true.
 	apiServer.specDrivenTaskService.EnqueueMessageToAgent = apiServer.enqueueSpecTaskAgentMessage
 	apiServer.specDrivenTaskService.TransitionToImplementation = apiServer.transitionSpecTaskToImplementation
+	apiServer.specDrivenTaskService.AuthorizeTaskExecution = apiServer.authorizeSpecTaskExecutionAs
 	// Set the exec-in-desktop callback for running commands in containers (e.g., updating git identity)
 	apiServer.specDrivenTaskService.ExecInDesktop = apiServer.execCommandInDesktop
 	apiServer.specDrivenTaskService.WakeDesktop = apiServer.requestDesktopWake
@@ -785,7 +786,7 @@ func NewServer(
 	apiServer.prProposals = services.NewPRProposalService(store, gitRepositoryService, apiServer.attentionService, cfg.WebServer.URL)
 	apiServer.prProposals.SetMessageEnqueuer(apiServer.enqueueSpecTaskAgentMessage)
 	apiServer.prProposals.SetApproverAuthorizer(func(ctx context.Context, user *types.User, projectID string) error {
-		return apiServer.authorizeUserToProjectByID(ctx, user, projectID, types.ActionUpdate)
+		return apiServer.authorizeUserToProjectForTaskExecution(ctx, user, projectID, types.ActionUpdate)
 	})
 	apiServer.gitHTTPServer.SetPRProposals(apiServer.prProposals)
 	sessionMCPBackend.SetPRProposals(apiServer.prProposals)

@@ -81,6 +81,7 @@ import {
 import ProjectMembersBar from "../components/project/ProjectMembersBar";
 import ProjectAccessDenied from "../components/project/ProjectAccessDenied";
 import { registerNewTaskShortcut } from "../components/tasks/specTaskKeyboardShortcuts";
+import ProjectTaskLaunchAccessAlert from "../components/tasks/ProjectTaskLaunchAccessAlert";
 
 const SpecTasksPage: FC = () => {
   const account = useAccount();
@@ -1109,6 +1110,12 @@ const SpecTasksPage: FC = () => {
             px: { xs: 0, md: 3 },
           }}
         >
+          <ProjectTaskLaunchAccessAlert
+            projectId={projectId || ""}
+            canLaunchTasks={project?.can_launch_tasks}
+            sx={{ mb: 2, flexShrink: 0 }}
+          />
+
           {/* No repositories warning */}
           {projectRepositories.length === 0 && (
             <Alert
