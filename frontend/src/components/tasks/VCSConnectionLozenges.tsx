@@ -9,7 +9,6 @@ import { useQuery } from "@tanstack/react-query";
 import {
   BadgeCheck,
   CircleHelp,
-  ExternalLink,
   Settings,
   TriangleAlert,
   Unlink,
@@ -38,21 +37,6 @@ const providerLabel = (provider?: string): string => {
       return "Bitbucket";
     default:
       return provider || "VCS";
-  }
-};
-
-// providerRepoURL builds a browsable URL for an "owner/repo" on the provider.
-const providerRepoURL = (provider?: string, repo?: string): string | null => {
-  if (!repo) return null;
-  switch (provider) {
-    case "github":
-      return `https://github.com/${repo}`;
-    case "gitlab":
-      return `https://gitlab.com/${repo}`;
-    case "bitbucket":
-      return `https://bitbucket.org/${repo}`;
-    default:
-      return null;
   }
 };
 
@@ -189,10 +173,6 @@ const VCSConnectionLozenges: React.FC<VCSConnectionLozengesProps> = ({
     );
   };
 
-  const activeRepoURL = active
-    ? providerRepoURL(active.provider, active.repos?.[0]?.repo)
-    : null;
-
   return (
     <Box sx={{ display: "flex", alignItems: "center", gap: 1, flexWrap: "wrap" }}>
       {connections.map((conn) => chipFor(conn))}
@@ -208,17 +188,6 @@ const VCSConnectionLozenges: React.FC<VCSConnectionLozengesProps> = ({
             ? "Connect account…"
             : "Switch / reconnect / disconnect…"}
         </MenuItem>
-        {activeRepoURL && (
-          <MenuItem
-            onClick={() => {
-              closeMenu();
-              window.open(activeRepoURL, "_blank", "noopener");
-            }}
-          >
-            <ExternalLink size={20} style={{ marginRight: 8 }} />
-            View on {providerLabel(active?.provider)}
-          </MenuItem>
-        )}
       </Menu>
     </Box>
   );
