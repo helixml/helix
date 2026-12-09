@@ -2,6 +2,7 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import useApi from "../hooks/useApi";
 import useSnackbar from "../hooks/useSnackbar";
 import { TypesSpecTask, TypesSpecTaskStatus } from "../api/api";
+import { useSettingsDialog } from "../contexts/settingsDialog";
 
 export function useApproveImplementation(specTaskId: string) {
   const api = useApi();
@@ -108,23 +109,33 @@ export function useSkipSpec(specTaskId: string) {
   const apiClient = api.getApiClient();
   const queryClient = useQueryClient();
   const snackbar = useSnackbar();
+  const { openDialog } = useSettingsDialog();
 
   return useMutation({
     mutationFn: async () => {
-      // Move directly to implementation without stopping the container.
-      // The running container can keep going; the user drives the agent from here.
-      const response = await apiClient.v1SpecTasksUpdate(specTaskId, {
-        status: TypesSpecTaskStatus.TaskStatusImplementation,
+      await apiClient.v1SpecTasksUpdate(specTaskId, {
         just_do_it_mode: true,
+      });
+
+      const response = await apiClient.v1SpecTasksApproveSpecsCreate(specTaskId, {
+        approved: true,
+        comments: "Planning skipped via UI",
       });
       return response.data;
     },
     onSuccess: () => {
-      snackbar.success("Skipped planning - task moved to implementation");
+      snackbar.success("Planning skipped");
       queryClient.invalidateQueries({ queryKey: ["spec-tasks", specTaskId] });
       queryClient.invalidateQueries({ queryKey: ["spec-tasks"] });
     },
     onError: (error: any) => {
+      if (error?.response?.data?.error === "oauth_required") {
+        openDialog("connected-services");
+        snackbar.info(
+          "Connect your repository provider in Connected Services, then click Skip Planning again.",
+        );
+        return;
+      }
       snackbar.error(
         error?.response?.data?.message || "Failed to skip planning",
       );
