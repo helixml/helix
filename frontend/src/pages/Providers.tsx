@@ -28,6 +28,7 @@ import useRouter from '../hooks/useRouter';
 import useAccount from '../hooks/useAccount';
 import ClaudeSubscriptionConnect, { useClaudeSubscriptions } from '../components/account/ClaudeSubscriptionConnect';
 import CodexSubscriptionConnect from '../components/account/CodexSubscriptionConnect';
+import AntigravitySubscriptionConnect from '../components/account/AntigravitySubscriptionConnect';
 import { useCodexSubscriptions } from '../services/codexSubscriptionsService';
 import { formatClaudeAccountDetail, formatClaudeOrganizationRef } from '../components/account/claudeSubscriptionUtils'
 import SubscriptionIdentity from '../components/account/SubscriptionIdentity'
@@ -269,6 +270,7 @@ const Providers: React.FC = () => {
                 )
               }
               if (runtime === 'codex_cli') return <CodexSubscriptionConnect enableForOrgId={org?.id} />
+              if (runtime === 'antigravity_cli') return <AntigravitySubscriptionConnect enableForOrgId={org?.id} />
               return null
             }}
           />

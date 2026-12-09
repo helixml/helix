@@ -6,6 +6,7 @@ import useTheme from '@mui/material/styles/useTheme'
 import { Bot, Sparkles } from 'lucide-react'
 
 import OpenAILogo from '../providers/logos/openai'
+import antigravityMark from '../../assets/harness/antigravity.svg?no-inline'
 import deepSeekHarnessMark from '../../assets/harness/deepseek-harness.svg?no-inline'
 import gooseMark from '../../assets/harness/goose.svg?no-inline'
 import openCodeMark from '../../assets/harness/opencode.svg?no-inline'
@@ -22,6 +23,7 @@ type HarnessMeta = {
 const harnessMeta: Record<string, HarnessMeta> = {
   claude_code: { label: 'Claude Code', color: '#d97757' },
   codex_cli: { label: 'Codex', color: '' },
+  antigravity_cli: { label: 'Antigravity', color: '#3186ff' },
   gemini_cli: { label: 'Gemini CLI', color: '#4285f4' },
   qwen_code: { label: 'Qwen Code', color: '#6d44e8' },
   goose_code: { label: 'Goose', color: '' },
@@ -105,6 +107,7 @@ const HarnessMark: FC<{ runtime: string; size: number; color: string }> = ({ run
   if (runtime === 'codex_cli') {
     return <OpenAILogo width={size} height={size} style={{ color }} aria-hidden="true" />
   }
+  if (runtime === 'antigravity_cli') return <MaskMark runtime={runtime} src={antigravityMark} size={size} color={color} />
   if (runtime === 'gemini_cli') return <Sparkles size={size} color={color} aria-hidden="true" />
   if (runtime === 'qwen_code') return <MaskMark runtime={runtime} src={qwenCodeMark} size={size} color={color} />
   if (runtime === 'goose_code') return <MaskMark runtime={runtime} src={gooseMark} size={size} color={color} />

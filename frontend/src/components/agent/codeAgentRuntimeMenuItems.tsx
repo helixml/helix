@@ -10,6 +10,7 @@ export const CODE_AGENT_RUNTIME_OPTIONS: ReadonlyArray<{ runtime: string; descri
   { runtime: 'qwen_code', description: 'Optimized for Qwen, including smaller models' },
   { runtime: 'claude_code', description: "Anthropic's coding agent" },
   { runtime: 'codex_cli', description: "OpenAI's coding agent" },
+  { runtime: 'antigravity_cli', description: "Google's coding agent" },
   { runtime: 'goose_code', description: 'Open-source ACP agent (AAIF)' },
   { runtime: 'opencode', description: 'Open-source, model-agnostic ACP agent' },
   { runtime: 'deepseek_harness', description: "DeepSeek's plugin-based ACP agent" },
