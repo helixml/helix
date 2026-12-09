@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/gorilla/mux"
@@ -182,6 +183,16 @@ func (apiServer *HelixAPIServer) getSessionAntigravityCredentials(_ http.Respons
 	var credentials types.AntigravityCredentials
 	if err := json.Unmarshal(plaintext, &credentials); err != nil {
 		return nil, system.NewHTTPError500("failed to parse credentials")
+	}
+	// A revoked token would make antigravity-acp open a browser sign-in inside
+	// the desktop and wait there for minutes; refuse it here instead, and mark
+	// the subscription so the next session fails its preflight with a clear
+	// "reconnect" message.
+	if apiServer.antigravityTokenRevoked(req.Context(), sub.ID, credentials.Token.RefreshToken) {
+		if err := apiServer.Store.SetAntigravitySubscriptionStatus(req.Context(), sub.ID, "error"); err != nil {
+			log.Error().Err(err).Str("subscription_id", sub.ID).Msg("failed to mark Antigravity subscription as needing re-authentication")
+		}
+		return nil, system.NewHTTPError409("Google no longer accepts this account's Antigravity sign-in; reconnect Google in Account settings")
 	}
 	return &credentials, nil
 }
@@ -421,13 +432,64 @@ func (apiServer *HelixAPIServer) completeAntigravityLogin(_ http.ResponseWriter,
 	return subscription, nil
 }
 
-func (apiServer *HelixAPIServer) exchangeAntigravityCode(ctx context.Context, code, verifier string) (*oauth2.Token, error) {
-	if apiServer.antigravityCodeExchange != nil {
-		return apiServer.antigravityCodeExchange(ctx, code, verifier)
-	}
+// antigravityGoogle is the part of Google's OAuth API Helix calls. Tests
+// replace it; nothing else does.
+type antigravityGoogle interface {
+	Exchange(ctx context.Context, code, verifier string) (*oauth2.Token, error)
+	// Refresh reports whether Google still honours a refresh token.
+	Refresh(ctx context.Context, refreshToken string) error
+}
+
+type googleAntigravityOAuth struct{}
+
+func (googleAntigravityOAuth) Exchange(ctx context.Context, code, verifier string) (*oauth2.Token, error) {
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 	return antigravityOAuthConfig().Exchange(ctx, code, oauth2.VerifierOption(verifier))
+}
+
+func (googleAntigravityOAuth) Refresh(ctx context.Context, refreshToken string) error {
+	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	_, err := antigravityOAuthConfig().TokenSource(ctx, &oauth2.Token{RefreshToken: refreshToken}).Token()
+	return err
+}
+
+func (apiServer *HelixAPIServer) antigravityGoogleOAuth() antigravityGoogle {
+	if apiServer.antigravityGoogle != nil {
+		return apiServer.antigravityGoogle
+	}
+	return googleAntigravityOAuth{}
+}
+
+func (apiServer *HelixAPIServer) exchangeAntigravityCode(ctx context.Context, code, verifier string) (*oauth2.Token, error) {
+	return apiServer.antigravityGoogleOAuth().Exchange(ctx, code, verifier)
+}
+
+// Desktops re-read their credentials every 30s; Google is asked about a
+// token at most this often.
+const antigravityTokenProbeInterval = 15 * time.Minute
+
+var antigravityTokenProbes sync.Map // subscription ID → time.Time of last probe
+
+// antigravityTokenRevoked asks Google whether the stored refresh token still
+// works. Only an explicit invalid_grant counts: a network failure or any
+// other error is inconclusive and never marks a subscription broken.
+func (apiServer *HelixAPIServer) antigravityTokenRevoked(ctx context.Context, subscriptionID, refreshToken string) bool {
+	if last, ok := antigravityTokenProbes.Load(subscriptionID); ok && time.Since(last.(time.Time)) < antigravityTokenProbeInterval {
+		return false
+	}
+	err := apiServer.antigravityGoogleOAuth().Refresh(ctx, refreshToken)
+	var retrieveErr *oauth2.RetrieveError
+	if errors.As(err, &retrieveErr) && retrieveErr.ErrorCode == "invalid_grant" {
+		antigravityTokenProbes.Delete(subscriptionID)
+		return true
+	}
+	if err != nil {
+		log.Warn().Err(err).Str("subscription_id", subscriptionID).Msg("could not check Antigravity token with Google")
+	}
+	antigravityTokenProbes.Store(subscriptionID, time.Now())
+	return false
 }
 
 func (apiServer *HelixAPIServer) createAntigravitySubscriptionFromCredentials(ctx context.Context, userID, orgID string, credentials types.AntigravityCredentials) (*types.AntigravitySubscription, error) {

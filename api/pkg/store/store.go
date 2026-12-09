@@ -1107,6 +1107,7 @@ type Store interface {
 	GetAntigravitySubscription(ctx context.Context, id string) (*types.AntigravitySubscription, error)
 	GetAntigravitySubscriptionForOwner(ctx context.Context, ownerID string, ownerType types.OwnerType) (*types.AntigravitySubscription, error)
 	UpdateAntigravitySubscriptionCredentialsIfNewer(ctx context.Context, id, encryptedCredentials string, capturedAt time.Time) (bool, error)
+	SetAntigravitySubscriptionStatus(ctx context.Context, id, status string) error
 	DeleteAntigravitySubscription(ctx context.Context, id string) error
 	ListAntigravitySubscriptions(ctx context.Context, ownerID string) ([]*types.AntigravitySubscription, error)
 	GetEffectiveAntigravitySubscription(ctx context.Context, userID, orgID string) (*types.AntigravitySubscription, error)

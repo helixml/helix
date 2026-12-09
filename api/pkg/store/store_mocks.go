@@ -7259,6 +7259,20 @@ func (mr *MockStoreMockRecorder) SetActiveWebServiceSandbox(ctx, projectID, sand
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "SetActiveWebServiceSandbox", reflect.TypeOf((*MockStore)(nil).SetActiveWebServiceSandbox), ctx, projectID, sandboxID)
 }
 
+// SetAntigravitySubscriptionStatus mocks base method.
+func (m *MockStore) SetAntigravitySubscriptionStatus(ctx context.Context, id, status string) error {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "SetAntigravitySubscriptionStatus", ctx, id, status)
+	ret0, _ := ret[0].(error)
+	return ret0
+}
+
+// SetAntigravitySubscriptionStatus indicates an expected call of SetAntigravitySubscriptionStatus.
+func (mr *MockStoreMockRecorder) SetAntigravitySubscriptionStatus(ctx, id, status any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "SetAntigravitySubscriptionStatus", reflect.TypeOf((*MockStore)(nil).SetAntigravitySubscriptionStatus), ctx, id, status)
+}
+
 // SetGitRepositoryDefaultBranchIfUnchanged mocks base method.
 func (m *MockStore) SetGitRepositoryDefaultBranchIfUnchanged(ctx context.Context, id, expected, branch string) (bool, error) {
 	m.ctrl.T.Helper()

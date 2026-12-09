@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -50,6 +51,23 @@ func decryptedJSON(t *testing.T, encrypted string) []byte {
 	plaintext, err := crypto.DecryptAES256GCM(encrypted, key)
 	require.NoError(t, err)
 	return plaintext
+}
+
+// fakeGoogle stands in for Google's OAuth API.
+type fakeGoogle struct {
+	exchange func(ctx context.Context, code, verifier string) (*oauth2.Token, error)
+	refresh  func(refreshToken string) error
+}
+
+func (f fakeGoogle) Exchange(ctx context.Context, code, verifier string) (*oauth2.Token, error) {
+	return f.exchange(ctx, code, verifier)
+}
+
+func (f fakeGoogle) Refresh(_ context.Context, refreshToken string) error {
+	if f.refresh == nil {
+		return nil
+	}
+	return f.refresh(refreshToken)
 }
 
 func antigravityRequest(method, target, body string, user types.User, vars map[string]string) *http.Request {
@@ -154,6 +172,7 @@ func TestSessionAntigravityCredentialsCrossTenant(t *testing.T) {
 	mockStore := store.NewMockStore(ctrl)
 	server := &HelixAPIServer{Cfg: &config.ServerConfig{}, Store: mockStore}
 
+	server.antigravityGoogle = fakeGoogle{}
 	session := &types.Session{ID: "ses_a", Owner: "usr_a", OrganizationID: "org_a", SandboxID: "host_a"}
 	mockStore.EXPECT().GetSession(gomock.Any(), "ses_a").Return(session, nil).AnyTimes()
 	mockStore.EXPECT().GetEffectiveAntigravitySubscription(gomock.Any(), "usr_a", "org_a").Return(&types.AntigravitySubscription{
@@ -187,6 +206,46 @@ func TestSessionAntigravityCredentialsCrossTenant(t *testing.T) {
 		types.User{ID: "usr_a", TokenType: types.TokenTypeAPIKey, SessionID: "ses_a"}, map[string]string{"id": "ses_a"}))
 	require.Nil(t, httpErr)
 	assert.Equal(t, validAntigravityCredentials().Token, credentials.Token)
+}
+
+// A token Google has revoked is refused before it reaches the desktop, where
+// antigravity-acp would otherwise open a browser sign-in and wait; the
+// subscription is marked so preflight blocks the next session. Any other
+// failure to reach Google is inconclusive and the token is still served.
+func TestSessionAntigravityCredentialsRefusesRevokedToken(t *testing.T) {
+	t.Setenv("HELIX_ENCRYPTION_KEY", "test-key")
+	ctrl := gomock.NewController(t)
+	mockStore := store.NewMockStore(ctrl)
+	server := &HelixAPIServer{Cfg: &config.ServerConfig{}, Store: mockStore}
+	sessionKey := types.User{ID: "usr_a", TokenType: types.TokenTypeAPIKey, SessionID: "ses_a"}
+	vars := map[string]string{"id": "ses_a"}
+
+	mockStore.EXPECT().GetSession(gomock.Any(), "ses_a").Return(&types.Session{ID: "ses_a", Owner: "usr_a"}, nil).AnyTimes()
+	serve := func(subscriptionID string) {
+		mockStore.EXPECT().GetEffectiveAntigravitySubscription(gomock.Any(), "usr_a", "").Return(&types.AntigravitySubscription{
+			ID: subscriptionID, OwnerID: "usr_a", OwnerType: types.OwnerTypeUser,
+			EncryptedCredentials: encryptedJSON(t, validAntigravityCredentials()),
+		}, nil)
+	}
+
+	server.antigravityGoogle = fakeGoogle{refresh: func(string) error {
+		return fmt.Errorf("dial tcp: i/o timeout")
+	}}
+	serve("gsub_offline")
+	credentials, httpErr := server.getSessionAntigravityCredentials(nil, antigravityRequest(http.MethodGet, "/", "", sessionKey, vars))
+	require.Nil(t, httpErr)
+	assert.Equal(t, "1//refresh-token", credentials.Token.RefreshToken)
+
+	server.antigravityGoogle = fakeGoogle{refresh: func(refreshToken string) error {
+		assert.Equal(t, "1//refresh-token", refreshToken)
+		return &oauth2.RetrieveError{ErrorCode: "invalid_grant"}
+	}}
+	serve("gsub_revoked")
+	mockStore.EXPECT().SetAntigravitySubscriptionStatus(gomock.Any(), "gsub_revoked", "error").Return(nil)
+	_, httpErr = server.getSessionAntigravityCredentials(nil, antigravityRequest(http.MethodGet, "/", "", sessionKey, vars))
+	require.NotNil(t, httpErr)
+	assert.Equal(t, http.StatusConflict, httpErr.StatusCode)
+	assert.Contains(t, httpErr.Message, "reconnect Google")
 }
 
 func TestUpdateSessionAntigravityCredentialsKeepsNewestCapture(t *testing.T) {
@@ -249,11 +308,11 @@ func TestAntigravityLoginExchangesCodeWithPKCE(t *testing.T) {
 	assert.Equal(t, "offline", query.Get("access_type"))
 	assert.NotContains(t, started.LoginID, query.Get("state"), "the login_id is sealed, not readable")
 
-	server.antigravityCodeExchange = func(_ context.Context, code, verifier string) (*oauth2.Token, error) {
+	server.antigravityGoogle = fakeGoogle{exchange: func(_ context.Context, code, verifier string) (*oauth2.Token, error) {
 		assert.Equal(t, "4/0Abc", code)
 		assert.Equal(t, query.Get("code_challenge"), oauth2.S256ChallengeFromVerifier(verifier))
 		return &oauth2.Token{AccessToken: "ya29.access", RefreshToken: "1//new-refresh"}, nil
-	}
+	}}
 	mockStore.EXPECT().ListAntigravitySubscriptions(gomock.Any(), "usr_a").Return(
 		[]*types.AntigravitySubscription{{ID: "gsub_old", OwnerID: "usr_a", OwnerType: types.OwnerTypeUser}}, nil)
 	mockStore.EXPECT().CreateAntigravitySubscription(gomock.Any(), gomock.Any()).DoAndReturn(
@@ -285,10 +344,10 @@ func TestAntigravityLoginCrossTenant(t *testing.T) {
 	ctrl := gomock.NewController(t)
 	mockStore := store.NewMockStore(ctrl)
 	server := &HelixAPIServer{Cfg: &config.ServerConfig{}, Store: mockStore}
-	server.antigravityCodeExchange = func(context.Context, string, string) (*oauth2.Token, error) {
+	server.antigravityGoogle = fakeGoogle{exchange: func(context.Context, string, string) (*oauth2.Token, error) {
 		t.Fatal("Google must not be called")
 		return nil, nil
-	}
+	}}
 	mockStore.EXPECT().CreateAntigravitySubscription(gomock.Any(), gomock.Any()).Times(0)
 	mockStore.EXPECT().ListAntigravitySubscriptions(gomock.Any(), gomock.Any()).Times(0)
 	mockStore.EXPECT().DeleteAntigravitySubscription(gomock.Any(), gomock.Any()).Times(0)

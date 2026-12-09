@@ -49,7 +49,7 @@ func (s *PostgresStore) GetAntigravitySubscriptionForOwner(ctx context.Context, 
 }
 
 // UpdateAntigravitySubscriptionCredentialsIfNewer stores credentials a
-// container captured after agy refreshed its token. Several desktops can
+// container captured after antigravity-acp rewrote its token. Several desktops can
 // share one subscription, so the conditional write keeps the newest capture.
 func (s *PostgresStore) UpdateAntigravitySubscriptionCredentialsIfNewer(ctx context.Context, id, encryptedCredentials string, capturedAt time.Time) (bool, error) {
 	result := s.gdb.WithContext(ctx).Model(&types.AntigravitySubscription{}).
@@ -61,6 +61,14 @@ func (s *PostgresStore) UpdateAntigravitySubscriptionCredentialsIfNewer(ctx cont
 			"updated":               time.Now(),
 		})
 	return result.RowsAffected == 1, result.Error
+}
+
+// SetAntigravitySubscriptionStatus records whether the stored token still
+// works ("active") or Google refused it ("error").
+func (s *PostgresStore) SetAntigravitySubscriptionStatus(ctx context.Context, id, status string) error {
+	return s.gdb.WithContext(ctx).Model(&types.AntigravitySubscription{}).
+		Where("id = ?", id).
+		Updates(map[string]interface{}{"status": status, "updated": time.Now()}).Error
 }
 
 func (s *PostgresStore) DeleteAntigravitySubscription(ctx context.Context, id string) error {
