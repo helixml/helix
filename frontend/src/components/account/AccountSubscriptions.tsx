@@ -125,7 +125,7 @@ const AccountSubscriptions: FC = () => {
       >
         <Stack spacing={1.5} alignItems="flex-start">
           <Typography variant="body2" color="text.secondary">
-            Use your Google account with Antigravity CLI inside desktop agents.
+            Use your Google account with Antigravity inside desktop agents.
           </Typography>
           <AntigravitySubscriptionConnect />
         </Stack>

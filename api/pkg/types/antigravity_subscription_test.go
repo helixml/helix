@@ -8,48 +8,41 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestIsAntigravityCredentialPath(t *testing.T) {
-	for _, path := range []string{
-		".gemini/antigravity-oauth-token",
-		".gemini/antigravity-cli/jetski-standalone-oauth-token",
-		".config/antigravity/oauth-token",
-	} {
-		require.True(t, IsAntigravityCredentialPath(path), path)
-	}
-	for _, path := range []string{
-		"",
-		"oauth-token",
-		"/home/retro/.gemini/oauth-token",
-		"../.gemini/oauth-token",
-		".gemini/../.bashrc-oauth-token",
-		".gemini/antigravity-cli/../../.ssh/oauth-token",
-		".gemini/settings.json",
-		".gemini/antigravity-cli/log/oauth-token",
-		".ssh/oauth-token",
-		".gemini/oauth token",
-	} {
-		require.False(t, IsAntigravityCredentialPath(path), path)
+func validAntigravityCredentials() AntigravityCredentials {
+	return AntigravityCredentials{
+		Token: AntigravityToken{
+			ClientID:     AntigravityOAuthClientID,
+			ClientSecret: AntigravityOAuthClientSecret,
+			RefreshToken: "1//refresh",
+			TokenURI:     AntigravityOAuthTokenURI,
+			Scopes:       AntigravityOAuthScopes,
+		},
+		CapturedAt: time.Date(2026, 12, 9, 12, 0, 0, 0, time.UTC),
 	}
 }
 
 func TestAntigravityCredentialsValidate(t *testing.T) {
-	valid := AntigravityCredentials{
-		Files:      map[string]string{".gemini/antigravity-cli/antigravity-oauth-token": "dG9rZW4="},
-		CapturedAt: time.Date(2026, 12, 9, 12, 0, 0, 0, time.UTC),
-	}
-	require.NoError(t, valid.Validate())
+	require.NoError(t, validAntigravityCredentials().Validate())
 
-	require.ErrorContains(t, AntigravityCredentials{CapturedAt: valid.CapturedAt}.Validate(), "no Antigravity token files")
+	// The token's token_uri is where antigravity-acp sends the refresh token,
+	// so a credential pointing anywhere else must never be stored.
+	otherTokenURI := validAntigravityCredentials()
+	otherTokenURI.Token.TokenURI = "https://attacker.example/token"
+	require.ErrorContains(t, otherTokenURI.Validate(), "not for Google's Antigravity OAuth client")
 
-	traversal := valid
-	traversal.Files = map[string]string{".gemini/../.bashrc": "eA=="}
-	require.ErrorContains(t, traversal.Validate(), "unexpected Antigravity credential path")
+	otherClient := validAntigravityCredentials()
+	otherClient.Token.ClientID = "someone-else.apps.googleusercontent.com"
+	require.ErrorContains(t, otherClient.Validate(), "not for Google's Antigravity OAuth client")
 
-	tooLarge := valid
-	tooLarge.Files = map[string]string{".gemini/oauth-token": strings.Repeat("A", MaxAntigravityCredentialFileBytes*2)}
+	noRefresh := validAntigravityCredentials()
+	noRefresh.Token.RefreshToken = ""
+	require.ErrorContains(t, noRefresh.Validate(), "refresh_token is required")
+
+	tooLarge := validAntigravityCredentials()
+	tooLarge.Token.RefreshToken = strings.Repeat("A", 8192)
 	require.ErrorContains(t, tooLarge.Validate(), "too large")
 
-	undated := valid
+	undated := validAntigravityCredentials()
 	undated.CapturedAt = time.Time{}
 	require.ErrorContains(t, undated.Validate(), "captured_at is required")
 }

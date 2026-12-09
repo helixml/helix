@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react'
+import React, { useRef, useState } from 'react'
 import Alert from '@mui/material/Alert'
 import Box from '@mui/material/Box'
 import Button from '@mui/material/Button'
@@ -14,13 +14,10 @@ import Typography from '@mui/material/Typography'
 import { CircleCheck, ExternalLink } from 'lucide-react'
 import { useQueryClient } from '@tanstack/react-query'
 import {
-  antigravitySubscriptionsQueryKey,
   useAntigravitySubscriptions,
-  useCancelAntigravityLogin,
+  useCompleteAntigravityLogin,
   useDeleteAntigravitySubscription,
-  usePollAntigravityLogin,
   useStartAntigravityLogin,
-  useSubmitAntigravityLoginCode,
 } from '../../services/antigravitySubscriptionsService'
 import { codeAgentHarnessesQueryKey } from '../../services/codeAgentHarnessesService'
 
@@ -30,7 +27,11 @@ interface Props {
 }
 
 const actionSx = { textTransform: 'none' } as const
-type Step = 'signin' | 'success'
+
+interface SignIn {
+  loginId: string
+  url: string
+}
 
 function errorMessage(err: unknown, fallback: string): string {
   const response = (err as { response?: { data?: unknown } })?.response?.data
@@ -42,86 +43,59 @@ function errorMessage(err: unknown, fallback: string): string {
 // here is only ever used for the signed-in Helix user's own desktops.
 export default function AntigravitySubscriptionConnect({ enableForOrgId }: Props) {
   const queryClient = useQueryClient()
-  const queryClientRef = useRef(queryClient)
-  queryClientRef.current = queryClient
   const { data: subscriptions = [] } = useAntigravitySubscriptions()
   const deleteSubscription = useDeleteAntigravitySubscription()
   const startLogin = useStartAntigravityLogin()
-  const cancelLogin = useCancelAntigravityLogin()
-  const submitCode = useSubmitAntigravityLoginCode()
+  const completeLogin = useCompleteAntigravityLogin()
   const [open, setOpen] = useState(false)
-  const [step, setStep] = useState<Step>('signin')
+  const [done, setDone] = useState(false)
   const [disconnectOpen, setDisconnectOpen] = useState(false)
+  const [signIn, setSignIn] = useState<SignIn | null>(null)
   const [code, setCode] = useState('')
-  const [codeSubmitted, setCodeSubmitted] = useState(false)
-  const [loginError, setLoginError] = useState('')
-  const [loginSessionId, setLoginSessionId] = useState('')
-  const loginSessionIdRef = useRef('')
+  const [error, setError] = useState('')
   const dialogOpenRef = useRef(false)
-  const { data: loginStatus } = usePollAntigravityLogin(loginSessionId)
   const subscription = subscriptions.find((candidate) => candidate.owner_type === 'user')
-  const loginFound = loginStatus?.found ?? false
-  const signInURL = loginStatus?.url
-  const error = loginError || loginStatus?.error
-
-  useEffect(() => {
-    if (!loginFound) return
-    queryClientRef.current.invalidateQueries({ queryKey: antigravitySubscriptionsQueryKey })
-    if (enableForOrgId) {
-      queryClientRef.current.invalidateQueries({ queryKey: codeAgentHarnessesQueryKey(enableForOrgId) })
-    }
-    loginSessionIdRef.current = ''
-    setLoginSessionId('')
-    setStep('success')
-  }, [loginFound, enableForOrgId])
 
   const begin = () => {
-    if (loginSessionIdRef.current) cancelLogin.mutate(loginSessionIdRef.current)
-    loginSessionIdRef.current = ''
-    setLoginSessionId('')
-    setLoginError('')
+    setSignIn(null)
     setCode('')
-    setCodeSubmitted(false)
-    setStep('signin')
+    setError('')
     startLogin.mutate({ organization_id: enableForOrgId }, {
       onSuccess: (result) => {
-        const sessionID = result.session_id || ''
-        if (!sessionID) return
-        if (!dialogOpenRef.current) {
-          cancelLogin.mutate(sessionID)
-          return
-        }
-        loginSessionIdRef.current = sessionID
-        setLoginSessionId(sessionID)
+        if (!dialogOpenRef.current || !result.login_id || !result.url) return
+        setSignIn({ loginId: result.login_id, url: result.url })
       },
       onError: (err) => {
-        if (!dialogOpenRef.current) return
-        setLoginError(errorMessage(err, 'Failed to start Google sign-in'))
+        if (dialogOpenRef.current) setError(errorMessage(err, 'Failed to start Google sign-in'))
       },
     })
   }
 
   const openDialog = () => {
     dialogOpenRef.current = true
+    setDone(false)
     setOpen(true)
     begin()
   }
 
   const closeDialog = () => {
     dialogOpenRef.current = false
-    if (loginSessionIdRef.current) cancelLogin.mutate(loginSessionIdRef.current)
-    loginSessionIdRef.current = ''
-    setLoginSessionId('')
     setOpen(false)
+    setSignIn(null)
   }
 
   const submit = () => {
     const trimmed = code.trim()
-    if (!trimmed || !loginSessionId) return
-    setLoginError('')
-    submitCode.mutate({ sessionId: loginSessionId, code: trimmed }, {
-      onSuccess: () => setCodeSubmitted(true),
-      onError: (err) => setLoginError(errorMessage(err, 'Failed to submit the code')),
+    if (!trimmed || !signIn || completeLogin.isPending) return
+    setError('')
+    completeLogin.mutate({ login_id: signIn.loginId, code: trimmed }, {
+      onSuccess: () => {
+        if (enableForOrgId) {
+          queryClient.invalidateQueries({ queryKey: codeAgentHarnessesQueryKey(enableForOrgId) })
+        }
+        setDone(true)
+      },
+      onError: (err) => setError(errorMessage(err, 'Failed to connect your Google account')),
     })
   }
 
@@ -172,8 +146,6 @@ export default function AntigravitySubscriptionConnect({ enableForOrgId }: Props
     )
   }
 
-  const waiting = !error && (!signInURL || codeSubmitted)
-
   return (
     <>
       <Button size="small" variant="outlined" disabled={open} onClick={openDialog} sx={actionSx}>
@@ -181,19 +153,19 @@ export default function AntigravitySubscriptionConnect({ enableForOrgId }: Props
       </Button>
       <Dialog open={open} onClose={closeDialog} maxWidth="sm" fullWidth>
         <DialogTitle sx={{ pb: 0.5 }}>
-          {step === 'success' ? 'Google Account Connected' : 'Connect Google Account'}
+          {done ? 'Google Account Connected' : 'Connect Google Account'}
         </DialogTitle>
         <DialogContent sx={{ pt: 1, display: 'flex', flexDirection: 'column', gap: 2 }}>
-          {step === 'signin' && (
+          {!done && (
             <>
               <Typography variant="body2" color="text.secondary">
                 Antigravity signs in with your Google account. Google AI Pro, Ultra and free
                 personal accounts all work.
               </Typography>
-              {signInURL && !codeSubmitted && (
+              {signIn ? (
                 <Stack spacing={2} alignItems="flex-start">
                   <Button
-                    href={signInURL}
+                    href={signIn.url}
                     target="_blank"
                     rel="noreferrer"
                     variant="contained"
@@ -213,28 +185,24 @@ export default function AntigravitySubscriptionConnect({ enableForOrgId }: Props
                     label="Authorization code"
                     value={code}
                     autoComplete="off"
+                    disabled={completeLogin.isPending}
                     onChange={(event) => setCode(event.target.value)}
                     onKeyDown={(event) => {
                       if (event.key === 'Enter') submit()
                     }}
                   />
                 </Stack>
-              )}
-              {waiting && (
+              ) : !error && (
                 <Stack direction="row" alignItems="center" spacing={1} sx={{ minHeight: 48 }}>
                   <CircularProgress size={16} />
-                  <Typography variant="body2" color="text.secondary">
-                    {codeSubmitted
-                      ? 'Finishing sign-in…'
-                      : 'Starting a temporary headless sandbox for Google sign-in…'}
-                  </Typography>
+                  <Typography variant="body2" color="text.secondary">Preparing Google sign-in…</Typography>
                 </Stack>
               )}
               {error && <Alert severity="error">{error}</Alert>}
             </>
           )}
 
-          {step === 'success' && (
+          {done && (
             <Stack spacing={1.5} alignItems="center" sx={{ py: 2, textAlign: 'center' }}>
               <Box sx={{ color: 'success.main', display: 'flex' }}>
                 <CircleCheck size={40} />
@@ -249,23 +217,23 @@ export default function AntigravitySubscriptionConnect({ enableForOrgId }: Props
           )}
         </DialogContent>
         <DialogActions sx={{ px: 3, py: 2 }}>
-          {step === 'signin' && error && (
+          {!done && error && (
             <Button onClick={begin} disabled={startLogin.isPending} sx={{ ...actionSx, mr: 'auto' }}>
-              Try again
+              Start over
             </Button>
           )}
           <Button onClick={closeDialog} sx={actionSx}>
-            {step === 'success' ? 'Done' : 'Cancel'}
+            {done ? 'Done' : 'Cancel'}
           </Button>
-          {step === 'signin' && signInURL && !codeSubmitted && !error && (
+          {!done && signIn && (
             <Button
               variant="contained"
               color="secondary"
-              disabled={!code.trim() || submitCode.isPending}
+              disabled={!code.trim() || completeLogin.isPending}
               onClick={submit}
               sx={actionSx}
             >
-              {submitCode.isPending ? 'Submitting…' : 'Submit code'}
+              {completeLogin.isPending ? 'Connecting…' : 'Submit code'}
             </Button>
           )}
         </DialogActions>

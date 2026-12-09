@@ -205,7 +205,7 @@ func TestIsSensitiveBodyRoute(t *testing.T) {
 		"/api/v1/oauth/providers",
 		"/api/v1/oauth/connections/oauth_1",
 		"/api/v1/sessions/ses_1/antigravity-credentials",
-		"/api/v1/antigravity-subscriptions/login/ses_1/code",
+		"/api/v1/antigravity-subscriptions/oauth/complete",
 		"/api/v1/git-provider-connections",
 		"/api/v1/git-provider-connections/gpc_1",
 		"/api/v1/service-connections/sc_1",

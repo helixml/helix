@@ -2,9 +2,11 @@ package server
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 	"time"
@@ -13,17 +15,41 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.uber.org/mock/gomock"
+	"golang.org/x/oauth2"
 
 	"github.com/helixml/helix/api/pkg/config"
+	"github.com/helixml/helix/api/pkg/crypto"
 	"github.com/helixml/helix/api/pkg/store"
 	"github.com/helixml/helix/api/pkg/types"
 )
 
 func validAntigravityCredentials() types.AntigravityCredentials {
 	return types.AntigravityCredentials{
-		Files:      map[string]string{".gemini/antigravity-cli/antigravity-oauth-token": "dG9rZW4="},
+		Token: types.AntigravityToken{
+			ClientID:     types.AntigravityOAuthClientID,
+			ClientSecret: types.AntigravityOAuthClientSecret,
+			RefreshToken: "1//refresh-token",
+			TokenURI:     types.AntigravityOAuthTokenURI,
+			Scopes:       types.AntigravityOAuthScopes,
+		},
 		CapturedAt: time.Date(2026, 12, 9, 12, 0, 0, 0, time.UTC),
 	}
+}
+
+func antigravityCredentialsBody(t *testing.T, credentials types.AntigravityCredentials) string {
+	t.Helper()
+	body, err := json.Marshal(credentials)
+	require.NoError(t, err)
+	return string(body)
+}
+
+func decryptedJSON(t *testing.T, encrypted string) []byte {
+	t.Helper()
+	key, err := crypto.GetEncryptionKey()
+	require.NoError(t, err)
+	plaintext, err := crypto.DecryptAES256GCM(encrypted, key)
+	require.NoError(t, err)
+	return plaintext
 }
 
 func antigravityRequest(method, target, body string, user types.User, vars map[string]string) *http.Request {
@@ -33,23 +59,40 @@ func antigravityRequest(method, target, body string, user types.User, vars map[s
 }
 
 func TestDecodeAntigravityCredentials(t *testing.T) {
-	credentials, err := decodeAntigravityCredentials(strings.NewReader(
-		`{"files":{".gemini/antigravity-cli/antigravity-oauth-token":"dG9rZW4="},"captured_at":"2026-12-09T12:00:00.123456789Z"}`,
-	))
+	credentials, err := decodeAntigravityCredentials(strings.NewReader(antigravityCredentialsBody(t, validAntigravityCredentials())))
 	require.NoError(t, err)
-	assert.Equal(t, "dG9rZW4=", credentials.Files[".gemini/antigravity-cli/antigravity-oauth-token"])
+	assert.Equal(t, "1//refresh-token", credentials.Token.RefreshToken)
 
-	_, err = decodeAntigravityCredentials(strings.NewReader(`{"files":{".ssh/oauth-token":"eA=="},"captured_at":"2026-12-09T12:00:00Z"}`))
-	require.ErrorContains(t, err, "unexpected Antigravity credential path")
+	redirected := validAntigravityCredentials()
+	redirected.Token.TokenURI = "https://attacker.example/token"
+	_, err = decodeAntigravityCredentials(strings.NewReader(antigravityCredentialsBody(t, redirected)))
+	require.ErrorContains(t, err, "not for Google's Antigravity OAuth client")
 
-	_, err = decodeAntigravityCredentials(strings.NewReader(`{"files":{},"captured_at":"2026-12-09T12:00:00Z","extra":1}`))
+	_, err = decodeAntigravityCredentials(strings.NewReader(`{"token":{},"captured_at":"2026-12-09T12:00:00Z","extra":1}`))
 	require.ErrorContains(t, err, "unknown field")
 }
 
-func TestAntigravitySignInURL(t *testing.T) {
-	output := "Script started\r\nOpen this link in a browser to log in with Google:\r\n\r\n  \x1b[1mhttps://accounts.google.com/o/oauth2/auth?client_id=abc&state=xyz\x1b[0m\r\n\r\nThen paste the authorization code"
-	assert.Equal(t, "https://accounts.google.com/o/oauth2/auth?client_id=abc&state=xyz", antigravitySignInURL(output))
-	assert.Empty(t, antigravitySignInURL("Script started\r\n"))
+func TestAntigravityAuthorizationCode(t *testing.T) {
+	code, err := antigravityAuthorizationCode("  4/0Abc-def  ", "state-1")
+	require.NoError(t, err)
+	assert.Equal(t, "4/0Abc-def", code)
+
+	code, err = antigravityAuthorizationCode("https://antigravity.google/oauth-callback?state=state-1&code=4%2F0Abc&scope=x", "state-1")
+	require.NoError(t, err)
+	assert.Equal(t, "4/0Abc", code)
+
+	for name, pasted := range map[string]string{
+		"empty":              "",
+		"two words":          "4/abc def",
+		"two lines":          "4/abc\nx",
+		"too long":           strings.Repeat("a", maxAntigravityLoginCodeLength+1),
+		"other sign-in":      "https://antigravity.google/oauth-callback?state=state-2&code=4%2F0Abc",
+		"denied":             "https://antigravity.google/oauth-callback?state=state-1&error=access_denied",
+		"no code in the URL": "https://antigravity.google/oauth-callback?state=state-1",
+	} {
+		_, err := antigravityAuthorizationCode(pasted, "state-1")
+		require.Error(t, err, name)
+	}
 }
 
 // Tenant B — another user, an org member without the owner role, or a key
@@ -119,7 +162,9 @@ func TestSessionAntigravityCredentialsCrossTenant(t *testing.T) {
 	}, nil).AnyTimes()
 	mockStore.EXPECT().UpdateAntigravitySubscriptionCredentialsIfNewer(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).Times(0)
 
-	body := `{"files":{".gemini/antigravity-oauth-token":"bmV3"},"captured_at":"2030-01-01T00:00:00Z"}`
+	newer := validAntigravityCredentials()
+	newer.CapturedAt = time.Date(2030, 1, 1, 0, 0, 0, 0, time.UTC)
+	body := antigravityCredentialsBody(t, newer)
 	for name, caller := range map[string]types.User{
 		"other tenant":                  {ID: "usr_b", TokenType: types.TokenTypeSession},
 		"other session's key":           {ID: "usr_b", TokenType: types.TokenTypeAPIKey, SessionID: "ses_b"},
@@ -141,7 +186,7 @@ func TestSessionAntigravityCredentialsCrossTenant(t *testing.T) {
 	credentials, httpErr := server.getSessionAntigravityCredentials(nil, antigravityRequest(http.MethodGet, "/", "",
 		types.User{ID: "usr_a", TokenType: types.TokenTypeAPIKey, SessionID: "ses_a"}, map[string]string{"id": "ses_a"}))
 	require.Nil(t, httpErr)
-	assert.Equal(t, validAntigravityCredentials().Files, credentials.Files)
+	assert.Equal(t, validAntigravityCredentials().Token, credentials.Token)
 }
 
 func TestUpdateSessionAntigravityCredentialsKeepsNewestCapture(t *testing.T) {
@@ -160,7 +205,10 @@ func TestUpdateSessionAntigravityCredentialsKeepsNewestCapture(t *testing.T) {
 	)
 
 	sessionKey := types.User{ID: "usr_a", TokenType: types.TokenTypeAPIKey, SessionID: "ses_a"}
-	body := `{"files":{".gemini/antigravity-oauth-token":"bmV3"},"captured_at":"2030-01-01T00:00:00Z"}`
+	newer := validAntigravityCredentials()
+	newer.Token.ProjectID = "resolved-project"
+	newer.CapturedAt = capturedAt
+	body := antigravityCredentialsBody(t, newer)
 	for _, want := range []string{"ok", "stale"} {
 		status, httpErr := server.updateSessionAntigravityCredentials(nil, antigravityRequest(http.MethodPut, "/", body, sessionKey, map[string]string{"id": "ses_a"}))
 		require.Nil(t, httpErr)
@@ -168,63 +216,122 @@ func TestUpdateSessionAntigravityCredentialsKeepsNewestCapture(t *testing.T) {
 	}
 }
 
-// Another user cannot poll, feed a code into, or cancel someone's login
-// desktop; the handlers refuse before touching the container.
-func TestAntigravityLoginSessionBelongsToItsOwner(t *testing.T) {
-	ctrl := gomock.NewController(t)
-	mockStore := store.NewMockStore(ctrl)
-	server := &HelixAPIServer{Cfg: &config.ServerConfig{}, Store: mockStore}
-
-	loginSession := &types.Session{
-		ID: "ses_login", Name: antigravityLoginSessionName, Provider: antigravityLoginSessionProvider, ModelName: "external_agent",
-		Owner: "usr_a", Metadata: types.SessionMetadata{AgentType: "zed_external", SessionRole: "exploratory"},
-	}
-	mockStore.EXPECT().GetSession(gomock.Any(), "ses_login").Return(loginSession, nil).AnyTimes()
-
-	other := types.User{ID: "usr_b", TokenType: types.TokenTypeSession}
-	vars := map[string]string{"sessionId": "ses_login"}
-	_, httpErr := server.pollAntigravityLogin(nil, antigravityRequest(http.MethodGet, "/", "", other, vars))
-	require.NotNil(t, httpErr)
-	assert.Equal(t, http.StatusNotFound, httpErr.StatusCode)
-	_, httpErr = server.submitAntigravityLoginCode(nil, antigravityRequest(http.MethodPost, "/", `{"code":"4/abc"}`, other, vars))
-	require.NotNil(t, httpErr)
-	assert.Equal(t, http.StatusNotFound, httpErr.StatusCode)
-	_, httpErr = server.cancelAntigravityLogin(nil, antigravityRequest(http.MethodDelete, "/", "", other, vars))
-	require.NotNil(t, httpErr)
-	assert.Equal(t, http.StatusNotFound, httpErr.StatusCode)
-
-	// A Codex login desktop is not an Antigravity one, even for its owner.
-	codexSession := *loginSession
-	codexSession.ID, codexSession.Name, codexSession.Provider = "ses_codex", codexLoginSessionName, codexLoginSessionProvider
-	mockStore.EXPECT().GetSession(gomock.Any(), "ses_codex").Return(&codexSession, nil)
-	_, httpErr = server.pollAntigravityLogin(nil, antigravityRequest(http.MethodGet, "/", "", types.User{ID: "usr_a"}, map[string]string{"sessionId": "ses_codex"}))
-	require.NotNil(t, httpErr)
-	assert.Equal(t, http.StatusNotFound, httpErr.StatusCode)
+func startAntigravityLoginForTest(t *testing.T, server *HelixAPIServer, user types.User, body string) (*types.StartAntigravityLoginResponse, url.Values) {
+	t.Helper()
+	started, httpErr := server.startAntigravityLogin(nil, antigravityRequest(http.MethodPost, "/", body, user, nil))
+	require.Nil(t, httpErr)
+	signIn, err := url.Parse(started.URL)
+	require.NoError(t, err)
+	return started, signIn.Query()
 }
 
-// The code becomes one line on agy's stdin; anything that could add a line
-// or exceed a sane size is refused before the container is touched.
-func TestSubmitAntigravityLoginCodeRejectsMultiLineInput(t *testing.T) {
+func completeAntigravityLoginBody(t *testing.T, loginID, code string) string {
+	t.Helper()
+	body, err := json.Marshal(types.CompleteAntigravityLoginRequest{LoginID: loginID, Code: code})
+	require.NoError(t, err)
+	return string(body)
+}
+
+// The full sign-in: Google gets a PKCE challenge, the pasted callback URL is
+// exchanged with the matching verifier, and the refresh token is stored for
+// the user who started the sign-in, replacing their previous one.
+func TestAntigravityLoginExchangesCodeWithPKCE(t *testing.T) {
+	t.Setenv("HELIX_ENCRYPTION_KEY", "test-key")
 	ctrl := gomock.NewController(t)
 	mockStore := store.NewMockStore(ctrl)
 	server := &HelixAPIServer{Cfg: &config.ServerConfig{}, Store: mockStore}
-	mockStore.EXPECT().GetSession(gomock.Any(), "ses_login").Return(&types.Session{
-		ID: "ses_login", Name: antigravityLoginSessionName, Provider: antigravityLoginSessionProvider, ModelName: "external_agent",
-		Owner: "usr_a", Metadata: types.SessionMetadata{AgentType: "zed_external", SessionRole: "exploratory"},
-	}, nil).AnyTimes()
+	owner := types.User{ID: "usr_a", TokenType: types.TokenTypeSession}
+
+	started, query := startAntigravityLoginForTest(t, server, owner, "")
+	assert.Equal(t, types.AntigravityOAuthClientID, query.Get("client_id"))
+	assert.Equal(t, types.AntigravityOAuthRedirectURI, query.Get("redirect_uri"))
+	assert.Equal(t, "S256", query.Get("code_challenge_method"))
+	assert.Equal(t, "offline", query.Get("access_type"))
+	assert.NotContains(t, started.LoginID, query.Get("state"), "the login_id is sealed, not readable")
+
+	server.antigravityCodeExchange = func(_ context.Context, code, verifier string) (*oauth2.Token, error) {
+		assert.Equal(t, "4/0Abc", code)
+		assert.Equal(t, query.Get("code_challenge"), oauth2.S256ChallengeFromVerifier(verifier))
+		return &oauth2.Token{AccessToken: "ya29.access", RefreshToken: "1//new-refresh"}, nil
+	}
+	mockStore.EXPECT().ListAntigravitySubscriptions(gomock.Any(), "usr_a").Return(
+		[]*types.AntigravitySubscription{{ID: "gsub_old", OwnerID: "usr_a", OwnerType: types.OwnerTypeUser}}, nil)
+	mockStore.EXPECT().CreateAntigravitySubscription(gomock.Any(), gomock.Any()).DoAndReturn(
+		func(_ context.Context, subscription *types.AntigravitySubscription) (*types.AntigravitySubscription, error) {
+			assert.Equal(t, "usr_a", subscription.OwnerID)
+			assert.NotContains(t, subscription.EncryptedCredentials, "1//new-refresh")
+			var stored types.AntigravityCredentials
+			require.NoError(t, json.Unmarshal(decryptedJSON(t, subscription.EncryptedCredentials), &stored))
+			assert.Equal(t, "1//new-refresh", stored.Token.RefreshToken)
+			require.NoError(t, stored.Validate())
+			subscription.ID = "gsub_new"
+			return subscription, nil
+		})
+	mockStore.EXPECT().UpsertOrgCodeAgentHarnesses(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).Times(0)
+	mockStore.EXPECT().DeleteAntigravitySubscription(gomock.Any(), "gsub_old").Return(nil)
+
+	callback := "https://antigravity.google/oauth-callback?state=" + url.QueryEscape(query.Get("state")) + "&code=4%2F0Abc"
+	subscription, httpErr := server.completeAntigravityLogin(nil, antigravityRequest(http.MethodPost, "/",
+		completeAntigravityLoginBody(t, started.LoginID, callback), owner, nil))
+	require.Nil(t, httpErr)
+	assert.Equal(t, "gsub_new", subscription.ID)
+}
+
+// A login_id is bound to the user who started it: another tenant cannot
+// complete it, a forged or expired one is refused, and an org the caller no
+// longer owns is refused. Google is never called and nothing is stored.
+func TestAntigravityLoginCrossTenant(t *testing.T) {
+	t.Setenv("HELIX_ENCRYPTION_KEY", "test-key")
+	ctrl := gomock.NewController(t)
+	mockStore := store.NewMockStore(ctrl)
+	server := &HelixAPIServer{Cfg: &config.ServerConfig{}, Store: mockStore}
+	server.antigravityCodeExchange = func(context.Context, string, string) (*oauth2.Token, error) {
+		t.Fatal("Google must not be called")
+		return nil, nil
+	}
+	mockStore.EXPECT().CreateAntigravitySubscription(gomock.Any(), gomock.Any()).Times(0)
+	mockStore.EXPECT().ListAntigravitySubscriptions(gomock.Any(), gomock.Any()).Times(0)
+	mockStore.EXPECT().DeleteAntigravitySubscription(gomock.Any(), gomock.Any()).Times(0)
 
 	owner := types.User{ID: "usr_a", TokenType: types.TokenTypeSession}
-	for _, body := range []string{
-		`{"code":""}`,
-		`{"code":"4/abc\ny"}`,
-		`{"code":"4/abc def"}`,
-		`{"code":"` + strings.Repeat("a", maxAntigravityLoginCodeLength+1) + `"}`,
-		`{"code":"4/abc","extra":true}`,
-	} {
-		_, httpErr := server.submitAntigravityLoginCode(nil, antigravityRequest(http.MethodPost, "/", body, owner, map[string]string{"sessionId": "ses_login"}))
-		require.NotNil(t, httpErr, body)
-		assert.Equal(t, http.StatusBadRequest, httpErr.StatusCode, body)
-	}
+	started, _ := startAntigravityLoginForTest(t, server, owner, "")
+
+	other := types.User{ID: "usr_b", TokenType: types.TokenTypeSession}
+	_, httpErr := server.completeAntigravityLogin(nil, antigravityRequest(http.MethodPost, "/",
+		completeAntigravityLoginBody(t, started.LoginID, "4/0Abc"), other, nil))
+	require.NotNil(t, httpErr)
+	assert.Equal(t, http.StatusBadRequest, httpErr.StatusCode)
+
+	forged, err := sealAntigravityLoginState(antigravityLoginState{UserID: "usr_a", Verifier: "v", State: "s", Expires: time.Now().Add(time.Minute)})
+	require.NoError(t, err)
+	tampered := forged[:len(forged)-4] + "AAAA"
+	_, httpErr = server.completeAntigravityLogin(nil, antigravityRequest(http.MethodPost, "/",
+		completeAntigravityLoginBody(t, tampered, "4/0Abc"), owner, nil))
+	require.NotNil(t, httpErr)
+	assert.Equal(t, http.StatusBadRequest, httpErr.StatusCode)
+
+	expired, err := sealAntigravityLoginState(antigravityLoginState{UserID: "usr_a", Verifier: "v", State: "s", Expires: time.Now().Add(-time.Minute)})
+	require.NoError(t, err)
+	_, httpErr = server.completeAntigravityLogin(nil, antigravityRequest(http.MethodPost, "/",
+		completeAntigravityLoginBody(t, expired, "4/0Abc"), owner, nil))
+	require.NotNil(t, httpErr)
+	assert.Equal(t, http.StatusBadRequest, httpErr.StatusCode)
+
+	// Started for org_a while an owner; demoted before completing.
+	mockStore.EXPECT().GetOrganization(gomock.Any(), gomock.Any()).Return(&types.Organization{ID: "org_a", Name: "org-a"}, nil).AnyTimes()
+	mockStore.EXPECT().GetOrganizationMembership(gomock.Any(), gomock.Any()).Return(
+		&types.OrganizationMembership{OrganizationID: "org_a", UserID: "usr_a", Role: types.OrganizationRoleMember}, nil).AnyTimes()
+	demoted, err := sealAntigravityLoginState(antigravityLoginState{UserID: "usr_a", OrganizationID: "org_a", Verifier: "v", State: "s", Expires: time.Now().Add(time.Minute)})
+	require.NoError(t, err)
+	_, httpErr = server.completeAntigravityLogin(nil, antigravityRequest(http.MethodPost, "/",
+		completeAntigravityLoginBody(t, demoted, "4/0Abc"), owner, nil))
+	require.NotNil(t, httpErr)
+	assert.Equal(t, http.StatusForbidden, httpErr.StatusCode)
+
+	// And a non-owner cannot start a sign-in that enables org_a's runtime.
+	_, httpErr = server.startAntigravityLogin(nil, antigravityRequest(http.MethodPost, "/", `{"organization_id":"org_a"}`, owner, nil))
+	require.NotNil(t, httpErr)
+	assert.Equal(t, http.StatusForbidden, httpErr.StatusCode)
 }
 
 func TestCreateAntigravitySubscriptionFromCredentialsEnablesOrgHarness(t *testing.T) {
@@ -233,12 +340,13 @@ func TestCreateAntigravitySubscriptionFromCredentialsEnablesOrgHarness(t *testin
 	mockStore := store.NewMockStore(ctrl)
 	server := &HelixAPIServer{Store: mockStore}
 
+	mockStore.EXPECT().ListAntigravitySubscriptions(gomock.Any(), "user_1").Return(nil, nil)
 	mockStore.EXPECT().CreateAntigravitySubscription(gomock.Any(), gomock.Any()).DoAndReturn(
 		func(_ context.Context, subscription *types.AntigravitySubscription) (*types.AntigravitySubscription, error) {
 			assert.Equal(t, types.OwnerTypeUser, subscription.OwnerType)
 			assert.Equal(t, "user_1", subscription.OwnerID)
 			assert.NotEmpty(t, subscription.EncryptedCredentials)
-			assert.NotContains(t, subscription.EncryptedCredentials, "dG9rZW4=")
+			assert.NotContains(t, subscription.EncryptedCredentials, "1//refresh-token")
 			subscription.ID = "gsub_1"
 			return subscription, nil
 		},
@@ -264,6 +372,7 @@ func TestCreateAntigravitySubscriptionFromCredentialsRollsBackOnHarnessFailure(t
 	mockStore := store.NewMockStore(ctrl)
 	server := &HelixAPIServer{Store: mockStore}
 
+	mockStore.EXPECT().ListAntigravitySubscriptions(gomock.Any(), "user_1").Return(nil, nil)
 	mockStore.EXPECT().CreateAntigravitySubscription(gomock.Any(), gomock.Any()).DoAndReturn(
 		func(_ context.Context, subscription *types.AntigravitySubscription) (*types.AntigravitySubscription, error) {
 			subscription.ID = "gsub_1"

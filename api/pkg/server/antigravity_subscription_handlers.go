@@ -7,7 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"regexp"
+	"net/url"
 	"strings"
 	"time"
 
@@ -17,24 +17,13 @@ import (
 	"github.com/helixml/helix/api/pkg/system"
 	"github.com/helixml/helix/api/pkg/types"
 	"github.com/rs/zerolog/log"
+	"golang.org/x/oauth2"
 )
 
-// A bundle is at most a handful of token files, each bounded by
-// types.MaxAntigravityCredentialFileBytes once base64-encoded.
-const maxAntigravityCredentialsBytes = 256 << 10
+const maxAntigravityCredentialsBytes = 32 << 10
 
-const (
-	antigravityLoginStdoutPath = "/tmp/agy-auth-stdout.txt"
-	antigravityLoginErrorPath  = "/tmp/agy-auth-error.txt"
-	antigravityLoginCodePath   = "/tmp/agy-auth-code"
-	antigravityLoginBundlePath = "/tmp/agy-auth-bundle.json"
-)
-
-var antigravitySignInURLPattern = regexp.MustCompile(`https://accounts\.google\.com/\S+`)
-
-// The pasted value is written as one line to agy's stdin, so it must be a
-// single printable token: Google's code, or the callback URL it landed on.
-var antigravityLoginCodePattern = regexp.MustCompile(`^[\x21-\x7e]+$`)
+// A sign-in attempt must finish within this window.
+const antigravityLoginTTL = 15 * time.Minute
 
 const maxAntigravityLoginCodeLength = 4096
 
@@ -64,7 +53,7 @@ func encryptAntigravityCredentials(credentials types.AntigravityCredentials) (st
 }
 
 // @Summary List Antigravity subscriptions
-// @Description List the caller's Google (Antigravity CLI) subscriptions and those of their organizations
+// @Description List the caller's Google (Antigravity) subscriptions and those of their organizations
 // @Tags Antigravity
 // @Produce json
 // @Success 200 {array} types.AntigravitySubscription
@@ -198,12 +187,12 @@ func (apiServer *HelixAPIServer) getSessionAntigravityCredentials(_ http.Respons
 }
 
 // @Summary Update Antigravity credentials for a session
-// @Description Persist token files agy rewrote after refreshing. Older captures are ignored.
+// @Description Persist the token file antigravity-acp rewrote (e.g. after resolving its project). Older captures are ignored.
 // @Tags Antigravity
 // @Accept json
 // @Produce json
 // @Param id path string true "Session ID"
-// @Param body body types.AntigravityCredentials true "Captured token files"
+// @Param body body types.AntigravityCredentials true "Captured token file"
 // @Success 200 {object} map[string]string
 // @Security ApiKeyAuth
 // @Router /api/v1/sessions/{id}/antigravity-credentials [put]
@@ -230,223 +219,224 @@ func (apiServer *HelixAPIServer) updateSessionAntigravityCredentials(_ http.Resp
 	return map[string]string{"status": "ok"}, nil
 }
 
-type AntigravityLoginSessionResponse struct {
-	SessionID string `json:"session_id"`
+// antigravityLoginState is sealed into the login_id handed to the browser, so
+// a sign-in needs no server-side state. AES-GCM authenticates it: the client
+// can neither read the PKCE verifier nor change whose login it is.
+type antigravityLoginState struct {
+	UserID         string    `json:"user_id"`
+	OrganizationID string    `json:"organization_id,omitempty"`
+	Verifier       string    `json:"verifier"`
+	State          string    `json:"state"`
+	Expires        time.Time `json:"expires"`
 }
 
-type AntigravityPollLoginResponse struct {
-	// Found is true once the login completed and the subscription was saved.
-	Found bool `json:"found"`
-	// URL is the Google sign-in page the user must open.
-	URL   string `json:"url,omitempty"`
-	Error string `json:"error,omitempty"`
+func antigravityOAuthConfig() *oauth2.Config {
+	return &oauth2.Config{
+		ClientID:     types.AntigravityOAuthClientID,
+		ClientSecret: types.AntigravityOAuthClientSecret,
+		RedirectURL:  types.AntigravityOAuthRedirectURI,
+		Scopes:       types.AntigravityOAuthScopes,
+		Endpoint: oauth2.Endpoint{
+			AuthURL:   "https://accounts.google.com/o/oauth2/v2/auth",
+			TokenURL:  types.AntigravityOAuthTokenURI,
+			AuthStyle: oauth2.AuthStyleInParams,
+		},
+	}
 }
 
-// @Summary Start an Antigravity login session
-// @Description Launch a temporary headless desktop that runs Antigravity CLI's Google sign-in
+func sealAntigravityLoginState(state antigravityLoginState) (string, error) {
+	plaintext, err := json.Marshal(state)
+	if err != nil {
+		return "", err
+	}
+	key, err := crypto.GetEncryptionKey()
+	if err != nil {
+		return "", fmt.Errorf("get encryption key: %w", err)
+	}
+	return crypto.EncryptAES256GCM(plaintext, key)
+}
+
+func openAntigravityLoginState(loginID string) (*antigravityLoginState, error) {
+	key, err := crypto.GetEncryptionKey()
+	if err != nil {
+		return nil, fmt.Errorf("get encryption key: %w", err)
+	}
+	plaintext, err := crypto.DecryptAES256GCM(loginID, key)
+	if err != nil {
+		return nil, err
+	}
+	var state antigravityLoginState
+	if err := json.Unmarshal(plaintext, &state); err != nil {
+		return nil, err
+	}
+	return &state, nil
+}
+
+// antigravityAuthorizationCode accepts what the user pasted: the bare code
+// Google's callback page shows, or the callback URL itself. A URL must carry
+// the state this sign-in started with.
+func antigravityAuthorizationCode(pasted, expectedState string) (string, error) {
+	pasted = strings.TrimSpace(pasted)
+	if pasted == "" || len(pasted) > maxAntigravityLoginCodeLength || strings.ContainsAny(pasted, " \t\r\n") {
+		return "", errors.New("paste the authorization code Google showed you")
+	}
+	if !strings.HasPrefix(pasted, "https://") {
+		return pasted, nil
+	}
+	callback, err := url.Parse(pasted)
+	if err != nil {
+		return "", errors.New("could not read the pasted address")
+	}
+	query := callback.Query()
+	if reason := query.Get("error"); reason != "" {
+		return "", fmt.Errorf("Google sign-in was not completed: %s", reason)
+	}
+	if query.Get("state") != expectedState {
+		return "", errors.New("this address belongs to a different sign-in attempt; start again")
+	}
+	code := query.Get("code")
+	if code == "" {
+		return "", errors.New("the pasted address has no authorization code")
+	}
+	return code, nil
+}
+
+// @Summary Start a Google sign-in for Antigravity
+// @Description Return the Google sign-in URL and an opaque login_id to pass to oauth/complete
 // @Tags Antigravity
 // @Accept json
 // @Produce json
 // @Param body body types.StartAntigravityLoginRequest false "Optional organization whose Antigravity runtime should be enabled"
-// @Success 200 {object} AntigravityLoginSessionResponse
+// @Success 200 {object} types.StartAntigravityLoginResponse
 // @Security BearerAuth
-// @Router /api/v1/antigravity-subscriptions/start-login [post]
-func (apiServer *HelixAPIServer) startAntigravityLogin(_ http.ResponseWriter, req *http.Request) (*AntigravityLoginSessionResponse, *system.HTTPError) {
+// @Router /api/v1/antigravity-subscriptions/oauth/start [post]
+func (apiServer *HelixAPIServer) startAntigravityLogin(_ http.ResponseWriter, req *http.Request) (*types.StartAntigravityLoginResponse, *system.HTTPError) {
 	user := getRequestUser(req)
 	if user == nil {
 		return nil, system.NewHTTPError401("authentication required")
 	}
 	var startReq types.StartAntigravityLoginRequest
 	if req.Body != nil {
-		decoder := json.NewDecoder(req.Body)
+		decoder := json.NewDecoder(io.LimitReader(req.Body, 8<<10))
 		decoder.DisallowUnknownFields()
 		if err := decoder.Decode(&startReq); err != nil && !errors.Is(err, io.EOF) {
 			return nil, system.NewHTTPError400("invalid request body: " + err.Error())
 		}
 	}
-	orgID := ""
-	if startReq.OrganizationID != "" {
-		org, err := apiServer.lookupOrg(req.Context(), startReq.OrganizationID)
-		if err != nil {
-			return nil, system.NewHTTPError404("organization not found")
-		}
-		if _, err := apiServer.authorizeOrgOwner(req.Context(), user, org.ID); err != nil {
-			return nil, system.NewHTTPError403("not authorized to enable organization runtime")
-		}
-		orgID = org.ID
-	}
-	if err := apiServer.cleanupSubscriptionLoginSessionsForOwner(req.Context(), user.ID, antigravityLoginSessionName, antigravityLoginSessionProvider); err != nil {
-		return nil, system.NewHTTPError500("failed to clean up previous Antigravity login session")
-	}
-	session, err := apiServer.Store.CreateSession(req.Context(), types.Session{
-		ID: system.GenerateSessionID(), Name: antigravityLoginSessionName, Created: time.Now(), Updated: time.Now(),
-		Mode: types.SessionModeInference, Type: types.SessionTypeText, Provider: antigravityLoginSessionProvider, ModelName: "external_agent",
-		Owner: user.ID, OwnerType: types.OwnerTypeUser, OrganizationID: orgID,
-		Metadata: types.SessionMetadata{AgentType: "zed_external", SessionRole: "exploratory"},
-	})
-	if err != nil {
-		return nil, system.NewHTTPError500("failed to create login session")
-	}
-	agent := newAntigravityLoginAgent(orgID, session.ID, user.ID)
-	agent.OnBeforeCreate = func(ctx context.Context, desktopAgent *types.DesktopAgent) error {
-		return apiServer.addUserAPITokenToAgent(ctx, desktopAgent, user.ID)
-	}
-	if _, err := apiServer.externalAgentExecutor.StartDesktop(req.Context(), agent); err != nil {
-		log.Error().Err(err).Str("session_id", session.ID).Msg("failed to start Antigravity login sandbox")
-		if cleanupErr := apiServer.cleanupSubscriptionLoginSession(req.Context(), session.ID); cleanupErr != nil {
-			log.Error().Err(cleanupErr).Str("session_id", session.ID).Msg("failed to clean up Antigravity login session after sandbox start failure")
-		}
-		return nil, system.NewHTTPError500("failed to start login sandbox")
-	}
-	go apiServer.startAntigravityLoginCommand(session.ID)
-	return &AntigravityLoginSessionResponse{SessionID: session.ID}, nil
-}
-
-func newAntigravityLoginAgent(orgID, sessionID, userID string) *types.DesktopAgent {
-	return &types.DesktopAgent{
-		OrganizationID: orgID,
-		SessionID:      sessionID,
-		UserID:         userID,
-		Input:          "Antigravity subscription setup",
-		ProjectPath:    "workspace",
-		DesktopType:    "headless",
-		VCPUs:          1,
-		MemoryMB:       2048,
-		Env:            []string{"HELIX_SERVER_SETUP=1"},
-	}
-}
-
-func (apiServer *HelixAPIServer) startAntigravityLoginCommand(sessionID string) {
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
-	defer cancel()
-	runnerID := "desktop-" + sessionID
-	var lastErr error
-	for ctx.Err() == nil {
-		lastErr = apiServer.execBackgroundInContainer(ctx, runnerID, []string{"helix-antigravity-auth-wrapper"})
-		if lastErr == nil {
-			return
-		}
-		if _, err := apiServer.Store.GetSession(ctx, sessionID); err != nil {
-			return
-		}
-		select {
-		case <-ctx.Done():
-		case <-time.After(2 * time.Second):
-		}
-	}
-	log.Error().Err(lastErr).Str("session_id", sessionID).Msg("timed out starting Antigravity login command")
-}
-
-func (apiServer *HelixAPIServer) loadAntigravityLoginSession(req *http.Request) (*types.User, *types.Session, *system.HTTPError) {
-	user := getRequestUser(req)
-	if user == nil {
-		return nil, nil, system.NewHTTPError401("authentication required")
-	}
-	session, err := apiServer.Store.GetSession(req.Context(), mux.Vars(req)["sessionId"])
-	if err != nil || session.Owner != user.ID || !isTemporarySubscriptionLoginSession(session, antigravityLoginSessionName, antigravityLoginSessionProvider) {
-		return nil, nil, system.NewHTTPError404("login session not found")
-	}
-	return user, session, nil
-}
-
-// @Summary Poll an Antigravity login
-// @Description Return the Google sign-in URL, or persist the credentials once sign-in completed
-// @Tags Antigravity
-// @Produce json
-// @Param sessionId path string true "Session ID"
-// @Success 200 {object} AntigravityPollLoginResponse
-// @Security BearerAuth
-// @Router /api/v1/antigravity-subscriptions/poll-login/{sessionId} [get]
-func (apiServer *HelixAPIServer) pollAntigravityLogin(_ http.ResponseWriter, req *http.Request) (*AntigravityPollLoginResponse, *system.HTTPError) {
-	user, session, httpErr := apiServer.loadAntigravityLoginSession(req)
+	orgID, httpErr := apiServer.authorizeAntigravityLoginOrg(req, user, startReq.OrganizationID)
 	if httpErr != nil {
 		return nil, httpErr
 	}
-	runnerID := "desktop-" + session.ID
-	bundle, err := apiServer.execInContainer(req.Context(), runnerID, []string{"cat", antigravityLoginBundlePath})
-	if err == nil && bundle != "" {
-		credentials, err := decodeAntigravityCredentials(strings.NewReader(bundle))
-		if err != nil {
-			return &AntigravityPollLoginResponse{Error: err.Error()}, nil
-		}
-		if _, err := apiServer.createAntigravitySubscriptionFromCredentials(req.Context(), user.ID, session.OrganizationID, credentials); err != nil {
-			log.Error().Err(err).Str("user_id", user.ID).Msg("failed to persist Antigravity credentials")
-			return nil, system.NewHTTPError500("failed to persist Antigravity credentials")
-		}
-		if err := apiServer.cleanupSubscriptionLoginSessionsForOwner(req.Context(), user.ID, antigravityLoginSessionName, antigravityLoginSessionProvider); err != nil {
-			log.Warn().Err(err).Str("user_id", user.ID).Msg("failed to clean up completed Antigravity login sessions")
-		}
-		return &AntigravityPollLoginResponse{Found: true}, nil
+	state := antigravityLoginState{
+		UserID:         user.ID,
+		OrganizationID: orgID,
+		Verifier:       oauth2.GenerateVerifier(),
+		State:          oauth2.GenerateVerifier(),
+		Expires:        time.Now().Add(antigravityLoginTTL),
 	}
-	response := &AntigravityPollLoginResponse{}
-	if output, err := apiServer.execInContainer(req.Context(), runnerID, []string{"cat", antigravityLoginStdoutPath}); err == nil {
-		response.URL = antigravitySignInURL(output)
+	loginID, err := sealAntigravityLoginState(state)
+	if err != nil {
+		return nil, system.NewHTTPError500("failed to start Google sign-in")
 	}
-	if errorOutput, err := apiServer.execInContainer(req.Context(), runnerID, []string{"cat", antigravityLoginErrorPath}); err == nil {
-		response.Error = strings.TrimSpace(errorOutput)
-	}
-	return response, nil
+	signInURL := antigravityOAuthConfig().AuthCodeURL(state.State,
+		oauth2.AccessTypeOffline,
+		oauth2.SetAuthURLParam("prompt", "consent"),
+		oauth2.S256ChallengeOption(state.Verifier),
+	)
+	return &types.StartAntigravityLoginResponse{LoginID: loginID, URL: signInURL}, nil
 }
 
-func antigravitySignInURL(output string) string {
-	clean := ansiEscapePattern.ReplaceAllString(strings.ReplaceAll(output, "\r", ""), "")
-	return antigravitySignInURLPattern.FindString(clean)
+func (apiServer *HelixAPIServer) authorizeAntigravityLoginOrg(req *http.Request, user *types.User, orgRef string) (string, *system.HTTPError) {
+	if orgRef == "" {
+		return "", nil
+	}
+	org, err := apiServer.lookupOrg(req.Context(), orgRef)
+	if err != nil {
+		return "", system.NewHTTPError404("organization not found")
+	}
+	if _, err := apiServer.authorizeOrgOwner(req.Context(), user, org.ID); err != nil {
+		return "", system.NewHTTPError403("not authorized to enable organization runtime")
+	}
+	return org.ID, nil
 }
 
-// @Summary Submit an Antigravity authorization code
-// @Description Pass the code Google showed after sign-in (or the URL the browser landed on) to the waiting Antigravity CLI
+// @Summary Complete a Google sign-in for Antigravity
+// @Description Exchange the authorization code Google showed (or the callback URL) for a refresh token and save it as the caller's Antigravity subscription
 // @Tags Antigravity
 // @Accept json
 // @Produce json
-// @Param sessionId path string true "Session ID"
-// @Param body body types.SubmitAntigravityLoginCodeRequest true "Authorization code"
-// @Success 200 {object} map[string]string
+// @Param body body types.CompleteAntigravityLoginRequest true "Login ID and authorization code"
+// @Success 200 {object} types.AntigravitySubscription
 // @Security BearerAuth
-// @Router /api/v1/antigravity-subscriptions/login/{sessionId}/code [post]
-func (apiServer *HelixAPIServer) submitAntigravityLoginCode(_ http.ResponseWriter, req *http.Request) (map[string]string, *system.HTTPError) {
-	_, session, httpErr := apiServer.loadAntigravityLoginSession(req)
-	if httpErr != nil {
-		return nil, httpErr
+// @Router /api/v1/antigravity-subscriptions/oauth/complete [post]
+func (apiServer *HelixAPIServer) completeAntigravityLogin(_ http.ResponseWriter, req *http.Request) (*types.AntigravitySubscription, *system.HTTPError) {
+	user := getRequestUser(req)
+	if user == nil {
+		return nil, system.NewHTTPError401("authentication required")
 	}
-	var codeReq types.SubmitAntigravityLoginCodeRequest
-	decoder := json.NewDecoder(io.LimitReader(req.Body, 8<<10))
+	var completeReq types.CompleteAntigravityLoginRequest
+	decoder := json.NewDecoder(io.LimitReader(req.Body, 16<<10))
 	decoder.DisallowUnknownFields()
-	if err := decoder.Decode(&codeReq); err != nil {
+	if err := decoder.Decode(&completeReq); err != nil {
 		return nil, system.NewHTTPError400("invalid request body")
 	}
-	code := strings.TrimSpace(codeReq.Code)
-	if len(code) > maxAntigravityLoginCodeLength || !antigravityLoginCodePattern.MatchString(code) {
-		return nil, system.NewHTTPError400("authorization code must be a single line without spaces")
+	state, err := openAntigravityLoginState(completeReq.LoginID)
+	if err != nil || state.UserID != user.ID {
+		return nil, system.NewHTTPError400("this sign-in is not valid; start again")
 	}
-	// The code travels as an argument, never through the shell's parser.
-	command := []string{"sh", "-c", `printf '%s\n' "$1" > "$2"`, "sh", code, antigravityLoginCodePath}
-	if _, err := apiServer.execInContainer(req.Context(), "desktop-"+session.ID, command); err != nil {
-		return nil, system.NewHTTPError500("failed to pass the code to Antigravity")
+	if time.Now().After(state.Expires) {
+		return nil, system.NewHTTPError400("this sign-in expired; start again")
 	}
-	return map[string]string{"status": "ok"}, nil
-}
-
-// @Summary Cancel an Antigravity login session
-// @Description Stop and remove the temporary desktop used for Antigravity sign-in
-// @Tags Antigravity
-// @Produce json
-// @Param sessionId path string true "Session ID"
-// @Success 200 {object} map[string]string
-// @Security BearerAuth
-// @Router /api/v1/antigravity-subscriptions/login/{sessionId} [delete]
-func (apiServer *HelixAPIServer) cancelAntigravityLogin(_ http.ResponseWriter, req *http.Request) (map[string]string, *system.HTTPError) {
-	_, session, httpErr := apiServer.loadAntigravityLoginSession(req)
-	if httpErr != nil {
+	// Org ownership may have changed since the sign-in started.
+	if _, httpErr := apiServer.authorizeAntigravityLoginOrg(req, user, state.OrganizationID); httpErr != nil {
 		return nil, httpErr
 	}
-	if err := apiServer.cleanupSubscriptionLoginSession(req.Context(), session.ID); err != nil {
-		return nil, system.NewHTTPError500("failed to cancel login session")
+	code, err := antigravityAuthorizationCode(completeReq.Code, state.State)
+	if err != nil {
+		return nil, system.NewHTTPError400(err.Error())
 	}
-	return map[string]string{"status": "ok"}, nil
+	token, err := apiServer.exchangeAntigravityCode(req.Context(), code, state.Verifier)
+	if err != nil {
+		log.Warn().Err(err).Str("user_id", user.ID).Msg("Google rejected an Antigravity authorization code")
+		return nil, system.NewHTTPError400("Google rejected the authorization code; start again and paste the newest code")
+	}
+	if token.RefreshToken == "" {
+		return nil, system.NewHTTPError400("Google did not return a refresh token; start again")
+	}
+	credentials := types.AntigravityCredentials{
+		Token: types.AntigravityToken{
+			ClientID:     types.AntigravityOAuthClientID,
+			ClientSecret: types.AntigravityOAuthClientSecret,
+			RefreshToken: token.RefreshToken,
+			TokenURI:     types.AntigravityOAuthTokenURI,
+			Scopes:       types.AntigravityOAuthScopes,
+		},
+		CapturedAt: time.Now().UTC(),
+	}
+	subscription, err := apiServer.createAntigravitySubscriptionFromCredentials(req.Context(), user.ID, state.OrganizationID, credentials)
+	if err != nil {
+		log.Error().Err(err).Str("user_id", user.ID).Msg("failed to save Antigravity subscription")
+		return nil, system.NewHTTPError500("failed to save Google subscription")
+	}
+	return subscription, nil
+}
+
+func (apiServer *HelixAPIServer) exchangeAntigravityCode(ctx context.Context, code, verifier string) (*oauth2.Token, error) {
+	if apiServer.antigravityCodeExchange != nil {
+		return apiServer.antigravityCodeExchange(ctx, code, verifier)
+	}
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	return antigravityOAuthConfig().Exchange(ctx, code, oauth2.VerifierOption(verifier))
 }
 
 func (apiServer *HelixAPIServer) createAntigravitySubscriptionFromCredentials(ctx context.Context, userID, orgID string, credentials types.AntigravityCredentials) (*types.AntigravitySubscription, error) {
 	encrypted, err := encryptAntigravityCredentials(credentials)
+	if err != nil {
+		return nil, err
+	}
+	// Signing in again replaces the previous Google account.
+	previous, err := apiServer.Store.ListAntigravitySubscriptions(ctx, userID)
 	if err != nil {
 		return nil, err
 	}
@@ -462,6 +452,11 @@ func (apiServer *HelixAPIServer) createAntigravitySubscriptionFromCredentials(ct
 			log.Error().Err(deleteErr).Str("subscription_id", subscription.ID).Msg("failed to roll back Antigravity subscription")
 		}
 		return nil, err
+	}
+	for _, sub := range previous {
+		if err := apiServer.Store.DeleteAntigravitySubscription(ctx, sub.ID); err != nil {
+			log.Warn().Err(err).Str("subscription_id", sub.ID).Msg("failed to remove replaced Antigravity subscription")
+		}
 	}
 	return subscription, nil
 }

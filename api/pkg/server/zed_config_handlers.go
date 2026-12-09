@@ -814,8 +814,9 @@ func (apiServer *HelixAPIServer) buildCodeAgentConfigFromAssistant(ctx context.C
 		}
 
 	case types.CodeAgentRuntimeAntigravityCLI:
-		agentName = "antigravity"
-		model = modelName
+		agentName = types.CodeAgentRuntimeAntigravityCLI.ZedAgentName()
+		// antigravity-acp chooses its own Gemini model.
+		model = ""
 		providerName = ""
 
 	default: // CodeAgentRuntimeZedAgent

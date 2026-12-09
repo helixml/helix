@@ -13,9 +13,6 @@ import (
 const (
 	codexLoginSessionName     = "Codex Login"
 	codexLoginSessionProvider = "openai"
-
-	antigravityLoginSessionName     = "Antigravity Login"
-	antigravityLoginSessionProvider = "google"
 )
 
 func (apiServer *HelixAPIServer) cleanupSubscriptionLoginSession(ctx context.Context, sessionID string) error {
