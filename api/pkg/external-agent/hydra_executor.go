@@ -614,7 +614,7 @@ func (h *HydraExecutor) StartDesktop(ctx context.Context, agent *types.DesktopAg
 	resp, err := hydraClient.CreateDevContainer(ctx, req)
 	if err != nil {
 		var retry bool
-		if retry, err = h.releaseBotHomeFromDeadHolder(ctx, hydraClient, agent.SessionID, err); retry {
+		if retry, err = h.releaseBotHome(ctx, hydraClient, sandboxID, agent.SessionID, err); retry {
 			resp, err = hydraClient.CreateDevContainer(ctx, req)
 		}
 	}
@@ -1575,19 +1575,20 @@ func (h *HydraExecutor) setExternalAgentLifecycle(ctx context.Context, sessionID
 	}
 }
 
-// releaseBotHomeFromDeadHolder handles a create refused because another
-// session's container holds the bot home. When that session is deleted, its
-// container is an orphan (e.g. a create that finished after the session was
-// destroyed): destroy it on the runner and report retry so the caller creates
-// once more. A live holder is never touched. Otherwise it returns the error to
-// report, naming the holder and why the home was not freed.
-func (h *HydraExecutor) releaseBotHomeFromDeadHolder(ctx context.Context, hydraClient *hydra.RevDialClient, sessionID string, createErr error) (retry bool, err error) {
+// releaseBotHome handles a create refused because another session's running
+// container holds the bot home. The latest start wins: a deleted holder's
+// container is an orphan (e.g. a create that finished after its session was
+// destroyed) and is destroyed on the runner; a live holder is stopped, keeping
+// its data for a later restart. It reports retry so the caller creates once
+// more; otherwise it returns the error to report, naming the holder.
+func (h *HydraExecutor) releaseBotHome(ctx context.Context, hydraClient *hydra.RevDialClient, sandboxID, sessionID string, createErr error) (retry bool, err error) {
 	var inUse *hydra.BotHomeInUseError
 	if !errors.As(createErr, &inUse) {
 		return false, createErr
 	}
 	logger := log.With().
 		Str("session_id", sessionID).
+		Str("sandbox_id", sandboxID).
 		Str("bot_home", inUse.Key).
 		Str("holder_session_id", inUse.HolderSessionID).
 		Logger()
@@ -1595,11 +1596,21 @@ func (h *HydraExecutor) releaseBotHomeFromDeadHolder(ctx context.Context, hydraC
 	switch {
 	case errors.Is(err, store.ErrNotFound):
 	case err != nil:
-		logger.Error().Err(err).Msg("Bot home is in use; cannot check whether the holding session is alive")
-		return false, fmt.Errorf("bot home is in use by session %s; checking whether it is alive failed: %w", inUse.HolderSessionID, err)
+		logger.Error().Err(err).Msg("Bot home is in use; cannot look up the holding session")
+		return false, fmt.Errorf("bot home is in use by session %s; looking it up failed: %w", inUse.HolderSessionID, err)
 	case !holder.DeletedAt.Valid:
-		logger.Warn().Msg("Bot home is in use by another live session")
-		return false, fmt.Errorf("bot home is in use by session %s, which is still live; stop it first", inUse.HolderSessionID)
+		// StopDesktop picks the runner from the holder's record; it must be
+		// the runner whose container holds the home.
+		if holder.SandboxID != sandboxID {
+			logger.Error().Str("holder_sandbox_id", holder.SandboxID).Msg("Bot home is in use by a live session recorded on another runner")
+			return false, fmt.Errorf("bot home is in use by session %s, which is recorded on runner %q, not %q; stop it first", inUse.HolderSessionID, holder.SandboxID, sandboxID)
+		}
+		logger.Warn().Msg("Bot home is in use by another live session of the bot; stopping it so the latest start wins")
+		if err := h.StopDesktop(ctx, inUse.HolderSessionID); err != nil {
+			logger.Error().Err(err).Msg("Failed to stop the session holding the bot home")
+			return false, fmt.Errorf("bot home is in use by session %s, and stopping it failed: %w", inUse.HolderSessionID, err)
+		}
+		return true, nil
 	}
 	logger.Warn().Msg("Bot home is held by the container of a deleted session; destroying it and retrying")
 	if _, err := hydraClient.DestroyDevContainer(ctx, inUse.HolderSessionID, ""); err != nil {
