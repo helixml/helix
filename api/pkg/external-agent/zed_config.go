@@ -168,7 +168,8 @@ func GenerateZedMCPConfig(
 		// flight ValidateAssistantModelConfig already applies the same bypass
 		// so spec-task start handlers don't 422.
 		//
-		// We deliberately scope this branch to Claude Code and Codex CLI. Other
+		// We deliberately scope this branch to Claude Code, Codex CLI and
+		// Antigravity, which sign in with their vendor's OAuth. Other
 		// runtimes (zed_agent, qwen_code, gemini_cli, goose_code) cannot use a
 		// "subscription" credential — there's no OAuth path for it. Treating
 		// such an assistant as subscription-credentialed leaves agent.default_model
