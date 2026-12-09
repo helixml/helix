@@ -1396,6 +1396,18 @@ export interface ServerAgentStartupErrorResponse {
   transitioned?: boolean;
 }
 
+export interface ServerAntigravityLoginSessionResponse {
+  session_id?: string;
+}
+
+export interface ServerAntigravityPollLoginResponse {
+  error?: string;
+  /** Found is true once the login completed and the subscription was saved. */
+  found?: boolean;
+  /** URL is the Google sign-in page the user must open. */
+  url?: string;
+}
+
 export interface ServerAppClaudeSubscriptionStatus {
   claude_account_email?: string;
   claude_account_name?: string;
@@ -2601,14 +2613,14 @@ export enum TransportFieldType {
 }
 
 export enum TransportKind {
-  KindCron = "cron",
-  KindGitHub = "github",
-  KindSlack = "slack",
+  KindGitLab = "gitlab",
   KindWebhook = "webhook",
   KindLocal = "local",
-  KindHelixEvents = "helix_events",
   KindEmail = "email",
-  KindGitLab = "gitlab",
+  KindHelixEvents = "helix_events",
+  KindSlack = "slack",
+  KindGitHub = "github",
+  KindCron = "cron",
 }
 
 export interface TransportResolvedActivation {
@@ -2851,6 +2863,23 @@ export interface TypesAggregatedUsageMetric {
   total_cost?: number;
   total_requests?: number;
   total_tokens?: number;
+}
+
+export interface TypesAntigravityCredentials {
+  captured_at?: string;
+  files?: Record<string, string>;
+}
+
+export interface TypesAntigravitySubscription {
+  created?: string;
+  created_by?: string;
+  id?: string;
+  last_refreshed_at?: string;
+  name?: string;
+  owner_id?: string;
+  owner_type?: TypesOwnerType;
+  status?: string;
+  updated?: string;
 }
 
 export interface TypesApiKey {
@@ -3843,6 +3872,7 @@ export enum TypesCodeAgentRuntime {
   CodeAgentRuntimeGooseCode = "goose_code",
   CodeAgentRuntimeOpenCode = "opencode",
   CodeAgentRuntimeDeepSeekHarness = "deepseek_harness",
+  CodeAgentRuntimeAntigravityCLI = "antigravity_cli",
 }
 
 export interface TypesCodexAuthCredentials {
@@ -9065,6 +9095,14 @@ export interface TypesSpecTaskZedThreadListResponse {
   zed_threads?: TypesSpecTaskZedThread[];
 }
 
+export interface TypesStartAntigravityLoginRequest {
+  /**
+   * OrganizationID identifies the org whose Antigravity runtime is enabled
+   * after the login succeeds.
+   */
+  organization_id?: string;
+}
+
 export interface TypesStartCodexLoginRequest {
   /**
    * OrganizationID identifies the org whose Codex runtime is enabled after
@@ -9110,6 +9148,14 @@ export interface TypesStepInfo {
 
 export interface TypesStepInfoDetails {
   arguments?: Record<string, any>;
+}
+
+export interface TypesSubmitAntigravityLoginCodeRequest {
+  /**
+   * Code is the authorization code Google shows after sign-in, or the full
+   * URL of the page the browser landed on.
+   */
+  code?: string;
 }
 
 export interface TypesSyncAllResponse {
@@ -10397,6 +10443,8 @@ export interface TypesZFSTreeNode {
 
 export interface TypesZedConfigResponse {
   agent?: Record<string, any>;
+  /** True if user has active Google credentials for Antigravity CLI */
+  antigravity_subscription_available?: boolean;
   assistant?: Record<string, any>;
   /** True if user has an active Claude subscription for credential sync */
   claude_subscription_available?: boolean;
@@ -12215,6 +12263,139 @@ export class Api<SecurityDataType extends unknown> extends HttpClient<SecurityDa
         path: `/api/v1/agents/${id}/users-daily-usage`,
         method: "GET",
         query: query,
+        secure: true,
+        type: ContentType.Json,
+        format: "json",
+        ...params,
+      }),
+
+    /**
+     * @description List the caller's Google (Antigravity CLI) subscriptions and those of their organizations
+     *
+     * @tags Antigravity
+     * @name V1AntigravitySubscriptionsList
+     * @summary List Antigravity subscriptions
+     * @request GET:/api/v1/antigravity-subscriptions
+     * @secure
+     */
+    v1AntigravitySubscriptionsList: (params: RequestParams = {}) =>
+      this.request<TypesAntigravitySubscription[], any>({
+        path: `/api/v1/antigravity-subscriptions`,
+        method: "GET",
+        secure: true,
+        format: "json",
+        ...params,
+      }),
+
+    /**
+     * No description
+     *
+     * @tags Antigravity
+     * @name V1AntigravitySubscriptionsDelete
+     * @summary Delete an Antigravity subscription
+     * @request DELETE:/api/v1/antigravity-subscriptions/{id}
+     * @secure
+     */
+    v1AntigravitySubscriptionsDelete: (id: string, params: RequestParams = {}) =>
+      this.request<Record<string, string>, any>({
+        path: `/api/v1/antigravity-subscriptions/${id}`,
+        method: "DELETE",
+        secure: true,
+        ...params,
+      }),
+
+    /**
+     * No description
+     *
+     * @tags Antigravity
+     * @name V1AntigravitySubscriptionsDetail
+     * @summary Get an Antigravity subscription
+     * @request GET:/api/v1/antigravity-subscriptions/{id}
+     * @secure
+     */
+    v1AntigravitySubscriptionsDetail: (id: string, params: RequestParams = {}) =>
+      this.request<TypesAntigravitySubscription, any>({
+        path: `/api/v1/antigravity-subscriptions/${id}`,
+        method: "GET",
+        secure: true,
+        format: "json",
+        ...params,
+      }),
+
+    /**
+     * @description Stop and remove the temporary desktop used for Antigravity sign-in
+     *
+     * @tags Antigravity
+     * @name V1AntigravitySubscriptionsLoginDelete
+     * @summary Cancel an Antigravity login session
+     * @request DELETE:/api/v1/antigravity-subscriptions/login/{sessionId}
+     * @secure
+     */
+    v1AntigravitySubscriptionsLoginDelete: (sessionId: string, params: RequestParams = {}) =>
+      this.request<Record<string, string>, any>({
+        path: `/api/v1/antigravity-subscriptions/login/${sessionId}`,
+        method: "DELETE",
+        secure: true,
+        format: "json",
+        ...params,
+      }),
+
+    /**
+     * @description Pass the code Google showed after sign-in (or the URL the browser landed on) to the waiting Antigravity CLI
+     *
+     * @tags Antigravity
+     * @name V1AntigravitySubscriptionsLoginCodeCreate
+     * @summary Submit an Antigravity authorization code
+     * @request POST:/api/v1/antigravity-subscriptions/login/{sessionId}/code
+     * @secure
+     */
+    v1AntigravitySubscriptionsLoginCodeCreate: (
+      sessionId: string,
+      body: TypesSubmitAntigravityLoginCodeRequest,
+      params: RequestParams = {},
+    ) =>
+      this.request<Record<string, string>, any>({
+        path: `/api/v1/antigravity-subscriptions/login/${sessionId}/code`,
+        method: "POST",
+        body: body,
+        secure: true,
+        type: ContentType.Json,
+        format: "json",
+        ...params,
+      }),
+
+    /**
+     * @description Return the Google sign-in URL, or persist the credentials once sign-in completed
+     *
+     * @tags Antigravity
+     * @name V1AntigravitySubscriptionsPollLoginDetail
+     * @summary Poll an Antigravity login
+     * @request GET:/api/v1/antigravity-subscriptions/poll-login/{sessionId}
+     * @secure
+     */
+    v1AntigravitySubscriptionsPollLoginDetail: (sessionId: string, params: RequestParams = {}) =>
+      this.request<ServerAntigravityPollLoginResponse, any>({
+        path: `/api/v1/antigravity-subscriptions/poll-login/${sessionId}`,
+        method: "GET",
+        secure: true,
+        format: "json",
+        ...params,
+      }),
+
+    /**
+     * @description Launch a temporary headless desktop that runs Antigravity CLI's Google sign-in
+     *
+     * @tags Antigravity
+     * @name V1AntigravitySubscriptionsStartLoginCreate
+     * @summary Start an Antigravity login session
+     * @request POST:/api/v1/antigravity-subscriptions/start-login
+     * @secure
+     */
+    v1AntigravitySubscriptionsStartLoginCreate: (body: TypesStartAntigravityLoginRequest, params: RequestParams = {}) =>
+      this.request<ServerAntigravityLoginSessionResponse, any>({
+        path: `/api/v1/antigravity-subscriptions/start-login`,
+        method: "POST",
+        body: body,
         secure: true,
         type: ContentType.Json,
         format: "json",
@@ -20142,6 +20323,48 @@ export class Api<SecurityDataType extends unknown> extends HttpClient<SecurityDa
         path: `/api/v1/sessions/${id}/agent-startup-error`,
         method: "POST",
         body: request,
+        secure: true,
+        type: ContentType.Json,
+        format: "json",
+        ...params,
+      }),
+
+    /**
+     * No description
+     *
+     * @tags Antigravity
+     * @name V1SessionsAntigravityCredentialsDetail
+     * @summary Get Antigravity credentials for a session
+     * @request GET:/api/v1/sessions/{id}/antigravity-credentials
+     * @secure
+     */
+    v1SessionsAntigravityCredentialsDetail: (id: string, params: RequestParams = {}) =>
+      this.request<TypesAntigravityCredentials, any>({
+        path: `/api/v1/sessions/${id}/antigravity-credentials`,
+        method: "GET",
+        secure: true,
+        format: "json",
+        ...params,
+      }),
+
+    /**
+     * @description Persist token files agy rewrote after refreshing. Older captures are ignored.
+     *
+     * @tags Antigravity
+     * @name V1SessionsAntigravityCredentialsUpdate
+     * @summary Update Antigravity credentials for a session
+     * @request PUT:/api/v1/sessions/{id}/antigravity-credentials
+     * @secure
+     */
+    v1SessionsAntigravityCredentialsUpdate: (
+      id: string,
+      body: TypesAntigravityCredentials,
+      params: RequestParams = {},
+    ) =>
+      this.request<Record<string, string>, any>({
+        path: `/api/v1/sessions/${id}/antigravity-credentials`,
+        method: "PUT",
+        body: body,
         secure: true,
         type: ContentType.Json,
         format: "json",

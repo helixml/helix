@@ -2107,6 +2107,23 @@ definitions:
       transitioned:
         type: boolean
     type: object
+  server.AntigravityLoginSessionResponse:
+    properties:
+      session_id:
+        type: string
+    type: object
+  server.AntigravityPollLoginResponse:
+    properties:
+      error:
+        type: string
+      found:
+        description: Found is true once the login completed and the subscription was
+          saved.
+        type: boolean
+      url:
+        description: URL is the Google sign-in page the user must open.
+        type: string
+    type: object
   server.AppClaudeSubscriptionStatus:
     properties:
       claude_account_email:
@@ -4014,24 +4031,24 @@ definitions:
     - FieldSlackChannel
   transport.Kind:
     enum:
-    - cron
-    - github
-    - slack
+    - gitlab
     - webhook
     - local
-    - helix_events
     - email
-    - gitlab
+    - helix_events
+    - slack
+    - github
+    - cron
     type: string
     x-enum-varnames:
-    - KindCron
-    - KindGitHub
-    - KindSlack
+    - KindGitLab
     - KindWebhook
     - KindLocal
-    - KindHelixEvents
     - KindEmail
-    - KindGitLab
+    - KindHelixEvents
+    - KindSlack
+    - KindGitHub
+    - KindCron
   transport.ResolvedActivation:
     properties:
       address:
@@ -4434,6 +4451,36 @@ definitions:
         type: integer
       total_tokens:
         type: integer
+    type: object
+  types.AntigravityCredentials:
+    properties:
+      captured_at:
+        type: string
+      files:
+        additionalProperties:
+          type: string
+        type: object
+    type: object
+  types.AntigravitySubscription:
+    properties:
+      created:
+        type: string
+      created_by:
+        type: string
+      id:
+        type: string
+      last_refreshed_at:
+        type: string
+      name:
+        type: string
+      owner_id:
+        type: string
+      owner_type:
+        $ref: '#/definitions/types.OwnerType'
+      status:
+        type: string
+      updated:
+        type: string
     type: object
   types.ApiKey:
     properties:
@@ -5971,6 +6018,7 @@ definitions:
     - goose_code
     - opencode
     - deepseek_harness
+    - antigravity_cli
     type: string
     x-enum-varnames:
     - CodeAgentRuntimeZedAgent
@@ -5981,6 +6029,7 @@ definitions:
     - CodeAgentRuntimeGooseCode
     - CodeAgentRuntimeOpenCode
     - CodeAgentRuntimeDeepSeekHarness
+    - CodeAgentRuntimeAntigravityCLI
   types.CodexAuthCredentials:
     properties:
       OPENAI_API_KEY:
@@ -14223,6 +14272,14 @@ definitions:
           $ref: '#/definitions/types.SpecTaskZedThread'
         type: array
     type: object
+  types.StartAntigravityLoginRequest:
+    properties:
+      organization_id:
+        description: |-
+          OrganizationID identifies the org whose Antigravity runtime is enabled
+          after the login succeeds.
+        type: string
+    type: object
   types.StartCodexLoginRequest:
     properties:
       organization_id:
@@ -14287,6 +14344,14 @@ definitions:
       arguments:
         additionalProperties: true
         type: object
+    type: object
+  types.SubmitAntigravityLoginCodeRequest:
+    properties:
+      code:
+        description: |-
+          Code is the authorization code Google shows after sign-in, or the full
+          URL of the page the browser landed on.
+        type: string
     type: object
   types.SyncAllResponse:
     properties:
@@ -16384,6 +16449,9 @@ definitions:
       agent:
         additionalProperties: true
         type: object
+      antigravity_subscription_available:
+        description: True if user has active Google credentials for Antigravity CLI
+        type: boolean
       assistant:
         additionalProperties: true
         type: object
@@ -18901,6 +18969,164 @@ paths:
       summary: Get agent users daily usage
       tags:
       - agents
+  /api/v1/antigravity-subscriptions:
+    get:
+      description: List the caller's Google (Antigravity CLI) subscriptions and those
+        of their organizations
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            items:
+              $ref: '#/definitions/types.AntigravitySubscription'
+            type: array
+      security:
+      - BearerAuth: []
+      summary: List Antigravity subscriptions
+      tags:
+      - Antigravity
+  /api/v1/antigravity-subscriptions/{id}:
+    delete:
+      parameters:
+      - description: Subscription ID
+        in: path
+        name: id
+        required: true
+        type: string
+      responses:
+        "200":
+          description: OK
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+      security:
+      - BearerAuth: []
+      summary: Delete an Antigravity subscription
+      tags:
+      - Antigravity
+    get:
+      parameters:
+      - description: Subscription ID
+        in: path
+        name: id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/types.AntigravitySubscription'
+      security:
+      - BearerAuth: []
+      summary: Get an Antigravity subscription
+      tags:
+      - Antigravity
+  /api/v1/antigravity-subscriptions/login/{sessionId}:
+    delete:
+      description: Stop and remove the temporary desktop used for Antigravity sign-in
+      parameters:
+      - description: Session ID
+        in: path
+        name: sessionId
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+      security:
+      - BearerAuth: []
+      summary: Cancel an Antigravity login session
+      tags:
+      - Antigravity
+  /api/v1/antigravity-subscriptions/login/{sessionId}/code:
+    post:
+      consumes:
+      - application/json
+      description: Pass the code Google showed after sign-in (or the URL the browser
+        landed on) to the waiting Antigravity CLI
+      parameters:
+      - description: Session ID
+        in: path
+        name: sessionId
+        required: true
+        type: string
+      - description: Authorization code
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/types.SubmitAntigravityLoginCodeRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+      security:
+      - BearerAuth: []
+      summary: Submit an Antigravity authorization code
+      tags:
+      - Antigravity
+  /api/v1/antigravity-subscriptions/poll-login/{sessionId}:
+    get:
+      description: Return the Google sign-in URL, or persist the credentials once
+        sign-in completed
+      parameters:
+      - description: Session ID
+        in: path
+        name: sessionId
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/server.AntigravityPollLoginResponse'
+      security:
+      - BearerAuth: []
+      summary: Poll an Antigravity login
+      tags:
+      - Antigravity
+  /api/v1/antigravity-subscriptions/start-login:
+    post:
+      consumes:
+      - application/json
+      description: Launch a temporary headless desktop that runs Antigravity CLI's
+        Google sign-in
+      parameters:
+      - description: Optional organization whose Antigravity runtime should be enabled
+        in: body
+        name: body
+        schema:
+          $ref: '#/definitions/types.StartAntigravityLoginRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/server.AntigravityLoginSessionResponse'
+      security:
+      - BearerAuth: []
+      summary: Start an Antigravity login session
+      tags:
+      - Antigravity
   /api/v1/api_keys:
     delete:
       description: Delete an API key
@@ -29698,6 +29924,57 @@ paths:
       summary: Report a fatal in-container agent configuration error
       tags:
       - Sessions
+  /api/v1/sessions/{id}/antigravity-credentials:
+    get:
+      parameters:
+      - description: Session ID
+        in: path
+        name: id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/types.AntigravityCredentials'
+      security:
+      - ApiKeyAuth: []
+      summary: Get Antigravity credentials for a session
+      tags:
+      - Antigravity
+    put:
+      consumes:
+      - application/json
+      description: Persist token files agy rewrote after refreshing. Older captures
+        are ignored.
+      parameters:
+      - description: Session ID
+        in: path
+        name: id
+        required: true
+        type: string
+      - description: Captured token files
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/types.AntigravityCredentials'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+      security:
+      - ApiKeyAuth: []
+      summary: Update Antigravity credentials for a session
+      tags:
+      - Antigravity
   /api/v1/sessions/{id}/archive:
     patch:
       consumes:
