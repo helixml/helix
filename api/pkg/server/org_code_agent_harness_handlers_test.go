@@ -250,6 +250,9 @@ func TestBuildOrgCodeAgentHarnessStatuses(t *testing.T) {
 	mockStore.EXPECT().GetEffectiveCodexSubscription(gomock.Any(), "user_1", "org_1").Return(
 		nil, store.ErrNotFound,
 	)
+	mockStore.EXPECT().GetEffectiveAntigravitySubscription(gomock.Any(), "user_1", "org_1").Return(
+		&types.AntigravitySubscription{OwnerID: "user_1", OwnerType: types.OwnerTypeUser, Status: "active"}, nil,
+	)
 
 	statuses, err := server.buildOrgCodeAgentHarnessStatuses(
 		context.Background(), "org_1", "user_1",
@@ -272,6 +275,8 @@ func TestBuildOrgCodeAgentHarnessStatuses(t *testing.T) {
 	assert.Nil(t, byRuntime[types.CodeAgentRuntimeCodexCLI].ProviderRefs)
 	assert.Nil(t, byRuntime[types.CodeAgentRuntimeCodexCLI].SubscriptionEnabled)
 	assert.False(t, byRuntime[types.CodeAgentRuntimeCodexCLI].ViewerHasSubscription)
+	assert.True(t, byRuntime[types.CodeAgentRuntimeAntigravityCLI].SupportsSubscription)
+	assert.True(t, byRuntime[types.CodeAgentRuntimeAntigravityCLI].ViewerHasSubscription)
 	assert.True(t, byRuntime[types.CodeAgentRuntimeQwenCode].Enabled)
 	assert.Empty(t, byRuntime[types.CodeAgentRuntimeQwenCode].ProviderRefs)
 }

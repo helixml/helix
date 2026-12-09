@@ -1368,6 +1368,15 @@ func (apiServer *HelixAPIServer) registerRoutes(ctx context.Context) (*mux.Route
 	authRouter.HandleFunc("/codex-subscriptions/login/{sessionId}", system.Wrapper(apiServer.cancelCodexLogin)).Methods(http.MethodDelete)
 	userOrRunnerRouter.HandleFunc("/sessions/{id}/codex-credentials", system.Wrapper(apiServer.getSessionCodexCredentials)).Methods(http.MethodGet)
 	userOrRunnerRouter.HandleFunc("/sessions/{id}/codex-credentials", system.Wrapper(apiServer.updateSessionCodexCredentials)).Methods(http.MethodPut)
+	authRouter.HandleFunc("/antigravity-subscriptions", system.Wrapper(apiServer.listAntigravitySubscriptions)).Methods(http.MethodGet)
+	authRouter.HandleFunc("/antigravity-subscriptions/{id}", system.Wrapper(apiServer.getAntigravitySubscription)).Methods(http.MethodGet)
+	authRouter.HandleFunc("/antigravity-subscriptions/{id}", system.Wrapper(apiServer.deleteAntigravitySubscription)).Methods(http.MethodDelete)
+	authRouter.HandleFunc("/antigravity-subscriptions/start-login", system.Wrapper(apiServer.startAntigravityLogin)).Methods(http.MethodPost)
+	authRouter.HandleFunc("/antigravity-subscriptions/poll-login/{sessionId}", system.Wrapper(apiServer.pollAntigravityLogin)).Methods(http.MethodGet)
+	authRouter.HandleFunc("/antigravity-subscriptions/login/{sessionId}/code", system.Wrapper(apiServer.submitAntigravityLoginCode)).Methods(http.MethodPost)
+	authRouter.HandleFunc("/antigravity-subscriptions/login/{sessionId}", system.Wrapper(apiServer.cancelAntigravityLogin)).Methods(http.MethodDelete)
+	userOrRunnerRouter.HandleFunc("/sessions/{id}/antigravity-credentials", system.Wrapper(apiServer.getSessionAntigravityCredentials)).Methods(http.MethodGet)
+	userOrRunnerRouter.HandleFunc("/sessions/{id}/antigravity-credentials", system.Wrapper(apiServer.updateSessionAntigravityCredentials)).Methods(http.MethodPut)
 
 	apiServer.registerAgentRoutes(authRouter, insecureRouter)
 

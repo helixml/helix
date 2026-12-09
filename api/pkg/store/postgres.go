@@ -323,6 +323,7 @@ func (s *PostgresStore) runMigrations() error {
 		&types.CloneGroup{},
 		&types.ClaudeSubscription{},
 		&types.CodexSubscription{},
+		&types.AntigravitySubscription{},
 		&types.AttentionEvent{},
 		&types.EvaluationSuite{},
 		&types.EvaluationRun{},

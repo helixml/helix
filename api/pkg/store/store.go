@@ -1103,6 +1103,14 @@ type Store interface {
 	ListCodexSubscriptions(ctx context.Context, ownerID string) ([]*types.CodexSubscription, error)
 	GetEffectiveCodexSubscription(ctx context.Context, userID, orgID string) (*types.CodexSubscription, error)
 
+	CreateAntigravitySubscription(ctx context.Context, sub *types.AntigravitySubscription) (*types.AntigravitySubscription, error)
+	GetAntigravitySubscription(ctx context.Context, id string) (*types.AntigravitySubscription, error)
+	GetAntigravitySubscriptionForOwner(ctx context.Context, ownerID string, ownerType types.OwnerType) (*types.AntigravitySubscription, error)
+	UpdateAntigravitySubscriptionCredentialsIfNewer(ctx context.Context, id, encryptedCredentials string, capturedAt time.Time) (bool, error)
+	DeleteAntigravitySubscription(ctx context.Context, id string) error
+	ListAntigravitySubscriptions(ctx context.Context, ownerID string) ([]*types.AntigravitySubscription, error)
+	GetEffectiveAntigravitySubscription(ctx context.Context, userID, orgID string) (*types.AntigravitySubscription, error)
+
 	// VHost routes — hostname → routable target (project web service or sandbox preview).
 	CreateVHostRoute(ctx context.Context, r *types.VHostRoute) error
 	GetVHostRouteByHostname(ctx context.Context, hostname string) (*types.VHostRoute, error)

@@ -697,8 +697,9 @@ func providerRefPrecedence(ref ProviderRef) int {
 
 // CodeAgentRuntimeAllowsProvider keeps native vendor CLIs on the API shape
 // they actually implement. Claude Code speaks Anthropic Messages; Codex speaks
-// OpenAI Responses. The general-purpose harnesses continue to accept any
-// provider exposed through Helix's OpenAI-compatible proxy.
+// OpenAI Responses; Antigravity only authenticates with a Google account, so
+// no Helix provider applies. The general-purpose harnesses continue to accept
+// any provider exposed through Helix's OpenAI-compatible proxy.
 func CodeAgentRuntimeAllowsProvider(runtime types.CodeAgentRuntime, providerName string) bool {
 	providerName = types.CanonicalProviderName(providerName)
 	switch runtime {
@@ -706,6 +707,8 @@ func CodeAgentRuntimeAllowsProvider(runtime types.CodeAgentRuntime, providerName
 		return strings.EqualFold(providerName, string(types.ProviderAnthropic))
 	case types.CodeAgentRuntimeCodexCLI:
 		return strings.EqualFold(providerName, string(types.ProviderOpenAI))
+	case types.CodeAgentRuntimeAntigravityCLI:
+		return false
 	default:
 		return true
 	}
@@ -842,7 +845,8 @@ func usesUpstreamSubscription(assistant *types.AssistantConfig) bool {
 		return false
 	}
 	return assistant.CodeAgentRuntime == types.CodeAgentRuntimeClaudeCode ||
-		assistant.CodeAgentRuntime == types.CodeAgentRuntimeCodexCLI
+		assistant.CodeAgentRuntime == types.CodeAgentRuntimeCodexCLI ||
+		assistant.CodeAgentRuntime == types.CodeAgentRuntimeAntigravityCLI
 }
 
 // buildLanguageModels returns the language_models block for Zed's settings.json,

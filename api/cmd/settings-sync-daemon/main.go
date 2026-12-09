@@ -59,8 +59,9 @@ type SettingsDaemon struct {
 	openCodeLastAttempt time.Time
 
 	// Whether user has a Claude subscription available for credential sync
-	claudeSubscriptionAvailable bool
-	codexSubscriptionAvailable  bool
+	claudeSubscriptionAvailable      bool
+	codexSubscriptionAvailable       bool
+	antigravitySubscriptionAvailable bool
 
 	// Track the last expiresAt we know about, so we can detect Claude Code token refreshes
 	lastKnownExpiresAt int64
@@ -72,6 +73,10 @@ type SettingsDaemon struct {
 	lastCredWrite      time.Time
 	lastCodexCredWrite time.Time
 	lastCodexRefresh   time.Time
+	// Token files last written to or pushed from this container; anything
+	// else on disk is a refresh agy made since.
+	lastAntigravityFiles     map[string]string
+	lastAntigravityCredWrite time.Time
 
 	// Current state
 	helixSettings         map[string]interface{}
@@ -144,17 +149,18 @@ type AvailableModel struct {
 
 // helixConfigResponse is the response structure from the Helix API's zed-config endpoint
 type helixConfigResponse struct {
-	ContextServers              map[string]interface{} `json:"context_servers"`
-	LanguageModels              map[string]interface{} `json:"language_models"`
-	Assistant                   map[string]interface{} `json:"assistant"`
-	ExternalSync                map[string]interface{} `json:"external_sync"`
-	Agent                       map[string]interface{} `json:"agent"`
-	Theme                       string                 `json:"theme"`
-	ColorScheme                 string                 `json:"color_scheme"`
-	Version                     int64                  `json:"version"`
-	CodeAgentConfig             *CodeAgentConfig       `json:"code_agent_config"`
-	ClaudeSubscriptionAvailable bool                   `json:"claude_subscription_available,omitempty"`
-	CodexSubscriptionAvailable  bool                   `json:"codex_subscription_available,omitempty"`
+	ContextServers                   map[string]interface{} `json:"context_servers"`
+	LanguageModels                   map[string]interface{} `json:"language_models"`
+	Assistant                        map[string]interface{} `json:"assistant"`
+	ExternalSync                     map[string]interface{} `json:"external_sync"`
+	Agent                            map[string]interface{} `json:"agent"`
+	Theme                            string                 `json:"theme"`
+	ColorScheme                      string                 `json:"color_scheme"`
+	Version                          int64                  `json:"version"`
+	CodeAgentConfig                  *CodeAgentConfig       `json:"code_agent_config"`
+	ClaudeSubscriptionAvailable      bool                   `json:"claude_subscription_available,omitempty"`
+	CodexSubscriptionAvailable       bool                   `json:"codex_subscription_available,omitempty"`
+	AntigravitySubscriptionAvailable bool                   `json:"antigravity_subscription_available,omitempty"`
 }
 
 type zedConfigFetchError struct {
@@ -400,6 +406,9 @@ func (d *SettingsDaemon) generateAgentServerConfig() map[string]interface{} {
 			env["CODEX_CONFIG"] = string(codexConfig)
 		}
 		return map[string]interface{}{"codex-acp": config}
+
+	case "antigravity_cli":
+		return d.antigravityAgentServer()
 
 	case "goose_code":
 		// Goose: Uses the `goose acp` command as a custom agent_server.
@@ -1470,10 +1479,12 @@ func (d *SettingsDaemon) syncFromHelix() error {
 	d.codeAgentConfig = config.CodeAgentConfig
 	d.claudeSubscriptionAvailable = config.ClaudeSubscriptionAvailable
 	d.codexSubscriptionAvailable = config.CodexSubscriptionAvailable
+	d.antigravitySubscriptionAvailable = config.AntigravitySubscriptionAvailable
 
 	// Sync Claude credentials if available
 	d.syncClaudeCredentials()
 	d.syncCodexCredentials()
+	d.syncAntigravityCredentials()
 
 	// Start from hardcoded Helix defaults, then layer on API response fields
 	d.helixSettings = helixDefaults()
@@ -2251,10 +2262,15 @@ func (d *SettingsDaemon) startWatcher() error {
 		}
 	}
 
+	if d.antigravitySubscriptionAvailable {
+		d.watchAntigravityCredentials(watcher.Add)
+	}
+
 	go func() {
 		var settingsDebounce *time.Timer
 		var credsDebounce *time.Timer
 		var codexCredsDebounce *time.Timer
+		var antigravityCredsDebounce *time.Timer
 		credFilename := filepath.Base(ClaudeCredentialsPath)
 		codexCredFilename := filepath.Base(CodexCredentialsPath)
 
@@ -2275,6 +2291,11 @@ func (d *SettingsDaemon) startWatcher() error {
 							codexCredsDebounce.Stop()
 						}
 						codexCredsDebounce = time.AfterFunc(DebounceTime, d.onCodexCredentialsChanged)
+					} else if isAntigravityTokenFile(event.Name) && isAntigravityCredentialDir(filepath.Dir(event.Name)) {
+						if antigravityCredsDebounce != nil {
+							antigravityCredsDebounce.Stop()
+						}
+						antigravityCredsDebounce = time.AfterFunc(DebounceTime, d.onAntigravityCredentialsChanged)
 					} else if filepath.Base(event.Name) == filepath.Base(SettingsPath) {
 						// Zed settings file changed
 						if settingsDebounce != nil {
@@ -2463,8 +2484,10 @@ func (d *SettingsDaemon) checkHelixUpdates() error {
 	// Update Claude subscription availability and sync credentials
 	d.claudeSubscriptionAvailable = config.ClaudeSubscriptionAvailable
 	d.codexSubscriptionAvailable = config.CodexSubscriptionAvailable
+	d.antigravitySubscriptionAvailable = config.AntigravitySubscriptionAvailable
 	d.syncClaudeCredentials()
 	d.syncCodexCredentials()
+	d.syncAntigravityCredentials()
 
 	// Compare against the pre-injection baseline to avoid spurious diffs
 	// caused by injectAvailableModels mutations

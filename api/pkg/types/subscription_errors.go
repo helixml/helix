@@ -11,8 +11,9 @@ const (
 
 	TaskErrorSubscriptionRequired = "subscription_required"
 
-	SubscriptionProviderClaude = "claude"
-	SubscriptionProviderCodex  = "codex"
+	SubscriptionProviderClaude      = "claude"
+	SubscriptionProviderCodex       = "codex"
+	SubscriptionProviderAntigravity = "antigravity"
 )
 
 // MissingSubscriptionError reports that a desktop was refused because the
@@ -23,7 +24,8 @@ const (
 // rather than to a generic settings page: the fix is always "connect this
 // provider", and the user cannot discover which one from prose alone.
 type MissingSubscriptionError struct {
-	// Provider is SubscriptionProviderClaude or SubscriptionProviderCodex.
+	// Provider is SubscriptionProviderClaude, SubscriptionProviderCodex or
+	// SubscriptionProviderAntigravity.
 	Provider string
 	// Label is the provider's user-facing name ("Claude", "ChatGPT").
 	Label string

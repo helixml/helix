@@ -58,7 +58,8 @@ func (s *HelixAPIServer) resolveExecutionConfig(
 				config.CredentialType = assistant.CodeAgentCredentialType
 				config.ProviderRef, config.Model = acpUsageProviderAndModel(assistant)
 				if assistant.CodeAgentRuntime != types.CodeAgentRuntimeClaudeCode &&
-					assistant.CodeAgentRuntime != types.CodeAgentRuntimeCodexCLI {
+					assistant.CodeAgentRuntime != types.CodeAgentRuntimeCodexCLI &&
+					assistant.CodeAgentRuntime != types.CodeAgentRuntimeAntigravityCLI {
 					if assistant.GenerationModelProvider != "" {
 						config.ProviderRef = assistant.GenerationModelProvider
 					}
@@ -199,11 +200,15 @@ func (s *HelixAPIServer) validateCodeAgentExecutionConfig(
 		types.CodeAgentRuntimeClaudeCode,
 		types.CodeAgentRuntimeGeminiCLI,
 		types.CodeAgentRuntimeCodexCLI,
+		types.CodeAgentRuntimeAntigravityCLI,
 		types.CodeAgentRuntimeGooseCode,
 		types.CodeAgentRuntimeOpenCode,
 		types.CodeAgentRuntimeDeepSeekHarness:
 	default:
 		return fmt.Errorf("unsupported code-agent runtime %q", config.Runtime)
+	}
+	if config.Runtime == types.CodeAgentRuntimeAntigravityCLI && !config.CredentialType.IsSubscription() {
+		return fmt.Errorf("antigravity_cli requires a Google account subscription")
 	}
 	if err := s.validateOrgCodeAgentHarness(ctx, organizationID, config.Runtime, config.CredentialType, config.ProviderRef); err != nil {
 		return err

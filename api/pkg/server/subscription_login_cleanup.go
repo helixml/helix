@@ -8,11 +8,14 @@ import (
 	"github.com/helixml/helix/api/pkg/types"
 )
 
-// Only Codex still provisions a desktop to log in with. Claude connects through
-// server-side PKCE instead, so it needs no session to clean up.
+// Codex and Antigravity provision a desktop to log in with. Claude connects
+// through server-side PKCE instead, so it needs no session to clean up.
 const (
 	codexLoginSessionName     = "Codex Login"
 	codexLoginSessionProvider = "openai"
+
+	antigravityLoginSessionName     = "Antigravity Login"
+	antigravityLoginSessionProvider = "google"
 )
 
 func (apiServer *HelixAPIServer) cleanupSubscriptionLoginSession(ctx context.Context, sessionID string) error {

@@ -471,6 +471,21 @@ func (mr *MockStoreMockRecorder) CreateAgentRunner(ctx, runnerID any) *gomock.Ca
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "CreateAgentRunner", reflect.TypeOf((*MockStore)(nil).CreateAgentRunner), ctx, runnerID)
 }
 
+// CreateAntigravitySubscription mocks base method.
+func (m *MockStore) CreateAntigravitySubscription(ctx context.Context, sub *types.AntigravitySubscription) (*types.AntigravitySubscription, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "CreateAntigravitySubscription", ctx, sub)
+	ret0, _ := ret[0].(*types.AntigravitySubscription)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// CreateAntigravitySubscription indicates an expected call of CreateAntigravitySubscription.
+func (mr *MockStoreMockRecorder) CreateAntigravitySubscription(ctx, sub any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "CreateAntigravitySubscription", reflect.TypeOf((*MockStore)(nil).CreateAntigravitySubscription), ctx, sub)
+}
+
 // CreateApp mocks base method.
 func (m *MockStore) CreateApp(ctx context.Context, tool *types.App) (*types.App, error) {
 	m.ctrl.T.Helper()
@@ -1629,6 +1644,20 @@ func (mr *MockStoreMockRecorder) DeleteAgentRunner(ctx, runnerID any) *gomock.Ca
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "DeleteAgentRunner", reflect.TypeOf((*MockStore)(nil).DeleteAgentRunner), ctx, runnerID)
 }
 
+// DeleteAntigravitySubscription mocks base method.
+func (m *MockStore) DeleteAntigravitySubscription(ctx context.Context, id string) error {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "DeleteAntigravitySubscription", ctx, id)
+	ret0, _ := ret[0].(error)
+	return ret0
+}
+
+// DeleteAntigravitySubscription indicates an expected call of DeleteAntigravitySubscription.
+func (mr *MockStoreMockRecorder) DeleteAntigravitySubscription(ctx, id any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "DeleteAntigravitySubscription", reflect.TypeOf((*MockStore)(nil).DeleteAntigravitySubscription), ctx, id)
+}
+
 // DeleteApp mocks base method.
 func (m *MockStore) DeleteApp(ctx context.Context, id string) error {
 	m.ctrl.T.Helper()
@@ -2778,6 +2807,36 @@ func (mr *MockStoreMockRecorder) GetAggregatedUsageMetrics(ctx, q any) *gomock.C
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetAggregatedUsageMetrics", reflect.TypeOf((*MockStore)(nil).GetAggregatedUsageMetrics), ctx, q)
 }
 
+// GetAntigravitySubscription mocks base method.
+func (m *MockStore) GetAntigravitySubscription(ctx context.Context, id string) (*types.AntigravitySubscription, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "GetAntigravitySubscription", ctx, id)
+	ret0, _ := ret[0].(*types.AntigravitySubscription)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// GetAntigravitySubscription indicates an expected call of GetAntigravitySubscription.
+func (mr *MockStoreMockRecorder) GetAntigravitySubscription(ctx, id any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetAntigravitySubscription", reflect.TypeOf((*MockStore)(nil).GetAntigravitySubscription), ctx, id)
+}
+
+// GetAntigravitySubscriptionForOwner mocks base method.
+func (m *MockStore) GetAntigravitySubscriptionForOwner(ctx context.Context, ownerID string, ownerType types.OwnerType) (*types.AntigravitySubscription, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "GetAntigravitySubscriptionForOwner", ctx, ownerID, ownerType)
+	ret0, _ := ret[0].(*types.AntigravitySubscription)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// GetAntigravitySubscriptionForOwner indicates an expected call of GetAntigravitySubscriptionForOwner.
+func (mr *MockStoreMockRecorder) GetAntigravitySubscriptionForOwner(ctx, ownerID, ownerType any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetAntigravitySubscriptionForOwner", reflect.TypeOf((*MockStore)(nil).GetAntigravitySubscriptionForOwner), ctx, ownerID, ownerType)
+}
+
 // GetAnyPendingPrompt mocks base method.
 func (m *MockStore) GetAnyPendingPrompt(ctx context.Context, sessionID string) (*types.PromptHistoryEntry, error) {
 	m.ctrl.T.Helper()
@@ -3121,6 +3180,21 @@ func (m *MockStore) GetDynamicModelInfo(ctx context.Context, id string) (*types.
 func (mr *MockStoreMockRecorder) GetDynamicModelInfo(ctx, id any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetDynamicModelInfo", reflect.TypeOf((*MockStore)(nil).GetDynamicModelInfo), ctx, id)
+}
+
+// GetEffectiveAntigravitySubscription mocks base method.
+func (m *MockStore) GetEffectiveAntigravitySubscription(ctx context.Context, userID, orgID string) (*types.AntigravitySubscription, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "GetEffectiveAntigravitySubscription", ctx, userID, orgID)
+	ret0, _ := ret[0].(*types.AntigravitySubscription)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// GetEffectiveAntigravitySubscription indicates an expected call of GetEffectiveAntigravitySubscription.
+func (mr *MockStoreMockRecorder) GetEffectiveAntigravitySubscription(ctx, userID, orgID any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetEffectiveAntigravitySubscription", reflect.TypeOf((*MockStore)(nil).GetEffectiveAntigravitySubscription), ctx, userID, orgID)
 }
 
 // GetEffectiveClaudeSubscription mocks base method.
@@ -5056,6 +5130,21 @@ func (m *MockStore) ListAgentRunners(ctx context.Context, query types.ListAgentR
 func (mr *MockStoreMockRecorder) ListAgentRunners(ctx, query any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ListAgentRunners", reflect.TypeOf((*MockStore)(nil).ListAgentRunners), ctx, query)
+}
+
+// ListAntigravitySubscriptions mocks base method.
+func (m *MockStore) ListAntigravitySubscriptions(ctx context.Context, ownerID string) ([]*types.AntigravitySubscription, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "ListAntigravitySubscriptions", ctx, ownerID)
+	ret0, _ := ret[0].([]*types.AntigravitySubscription)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// ListAntigravitySubscriptions indicates an expected call of ListAntigravitySubscriptions.
+func (mr *MockStoreMockRecorder) ListAntigravitySubscriptions(ctx, ownerID any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ListAntigravitySubscriptions", reflect.TypeOf((*MockStore)(nil).ListAntigravitySubscriptions), ctx, ownerID)
 }
 
 // ListApps mocks base method.
@@ -7590,6 +7679,21 @@ func (m *MockStore) UpdateAgentRunnerStatus(ctx context.Context, runnerID, statu
 func (mr *MockStoreMockRecorder) UpdateAgentRunnerStatus(ctx, runnerID, status any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "UpdateAgentRunnerStatus", reflect.TypeOf((*MockStore)(nil).UpdateAgentRunnerStatus), ctx, runnerID, status)
+}
+
+// UpdateAntigravitySubscriptionCredentialsIfNewer mocks base method.
+func (m *MockStore) UpdateAntigravitySubscriptionCredentialsIfNewer(ctx context.Context, id, encryptedCredentials string, capturedAt time.Time) (bool, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "UpdateAntigravitySubscriptionCredentialsIfNewer", ctx, id, encryptedCredentials, capturedAt)
+	ret0, _ := ret[0].(bool)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// UpdateAntigravitySubscriptionCredentialsIfNewer indicates an expected call of UpdateAntigravitySubscriptionCredentialsIfNewer.
+func (mr *MockStoreMockRecorder) UpdateAntigravitySubscriptionCredentialsIfNewer(ctx, id, encryptedCredentials, capturedAt any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "UpdateAntigravitySubscriptionCredentialsIfNewer", reflect.TypeOf((*MockStore)(nil).UpdateAntigravitySubscriptionCredentialsIfNewer), ctx, id, encryptedCredentials, capturedAt)
 }
 
 // UpdateApp mocks base method.
