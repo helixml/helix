@@ -100,6 +100,8 @@ func (d *SettingsDaemon) syncAntigravityCredentials() {
 	if !d.antigravitySubscriptionAvailable {
 		return
 	}
+	d.antigravityMu.Lock()
+	defer d.antigravityMu.Unlock()
 	// antigravity-acp rewrote its token since our last sync or push (it caches
 	// the project it resolved): the local copy is newer, so send it up rather
 	// than overwrite it.
@@ -130,6 +132,18 @@ func (d *SettingsDaemon) syncAntigravityCredentials() {
 	if !validAntigravityToken(credentials.Token) {
 		log.Printf("Refusing Antigravity token that is not for Google's Antigravity client")
 		return
+	}
+	// With no baseline (the daemon restarted in a running desktop), a token
+	// on disk for the same sign-in that differs from the API's copy is one
+	// antigravity-acp updated and we have not pushed yet: keep it and push
+	// it. A different refresh token means the user signed in again, and the
+	// API's copy wins.
+	if d.lastAntigravityToken == nil {
+		if local := readAntigravityToken(); local != nil && local.RefreshToken == credentials.Token.RefreshToken && !reflect.DeepEqual(*local, credentials.Token) {
+			d.lastAntigravityToken = &credentials.Token
+			d.pushAntigravityCredentialsToAPI()
+			return
+		}
 	}
 	if err := writeAntigravityFile(antigravitySettingsPath(), antigravitySettings); err != nil {
 		log.Printf("Failed to write Antigravity settings: %v", err)
@@ -172,7 +186,7 @@ func (d *SettingsDaemon) fetchAntigravityCredentials() (*antigravityCredentials,
 }
 
 // pushAntigravityCredentialsToAPI saves a token file antigravity-acp
-// rewrote, so the next desktop starts from it.
+// rewrote, so the next desktop starts from it. Callers hold antigravityMu.
 func (d *SettingsDaemon) pushAntigravityCredentialsToAPI() {
 	token := readAntigravityToken()
 	if token == nil || (d.lastAntigravityToken != nil && reflect.DeepEqual(*token, *d.lastAntigravityToken)) {
@@ -206,6 +220,8 @@ func (d *SettingsDaemon) pushAntigravityCredentialsToAPI() {
 }
 
 func (d *SettingsDaemon) onAntigravityCredentialsChanged() {
+	d.antigravityMu.Lock()
+	defer d.antigravityMu.Unlock()
 	if time.Since(d.lastAntigravityCredWrite) < 2*time.Second {
 		return
 	}

@@ -193,3 +193,69 @@ func TestAntigravityRevokedSignInIsReportedOnce(t *testing.T) {
 	assert.Contains(t, reports[0], "reconnect Google")
 	assert.Nil(t, daemon.generateAgentServerConfig())
 }
+
+// A daemon restarted inside a running desktop has no baseline. A token on
+// disk for the same sign-in that antigravity-acp updated is kept and pushed,
+// not reverted to the API's older copy.
+func TestAntigravityRestartKeepsUnpushedLocalUpdate(t *testing.T) {
+	home := useTempAntigravityHome(t)
+	api := &fakeAntigravityAPI{stored: antigravityCredentials{
+		Token:      testAntigravityToken("1//v1"),
+		CapturedAt: time.Date(2026, 12, 9, 12, 0, 0, 0, time.UTC),
+	}}
+	local := testAntigravityToken("1//v1")
+	local.ProjectID = "resolved-project"
+	require.NoError(t, writeAntigravityFile(filepath.Join(home, ".gemini/antigravity-acp/acp_token.json"), local))
+	daemon := newAntigravityDaemon(t, api)
+
+	daemon.syncAntigravityCredentials()
+
+	var token antigravityToken
+	readJSONFile(t, filepath.Join(home, ".gemini/antigravity-acp/acp_token.json"), &token)
+	assert.Equal(t, "resolved-project", token.ProjectID)
+	require.Len(t, api.pushes, 1)
+	assert.Equal(t, "resolved-project", api.pushes[0].Token.ProjectID)
+}
+
+// After the user signs in again the API holds a different refresh token,
+// which replaces the old one on disk.
+func TestAntigravityRestartTakesNewSignIn(t *testing.T) {
+	home := useTempAntigravityHome(t)
+	api := &fakeAntigravityAPI{stored: antigravityCredentials{
+		Token:      testAntigravityToken("1//new"),
+		CapturedAt: time.Date(2026, 12, 9, 12, 0, 0, 0, time.UTC),
+	}}
+	old := testAntigravityToken("1//old")
+	old.ProjectID = "resolved-project"
+	require.NoError(t, writeAntigravityFile(filepath.Join(home, ".gemini/antigravity-acp/acp_token.json"), old))
+	daemon := newAntigravityDaemon(t, api)
+
+	daemon.syncAntigravityCredentials()
+
+	var token antigravityToken
+	readJSONFile(t, filepath.Join(home, ".gemini/antigravity-acp/acp_token.json"), &token)
+	assert.Equal(t, "1//new", token.RefreshToken)
+	assert.Empty(t, api.pushes)
+}
+
+// Syncs and watcher pushes run on different goroutines; run with -race.
+func TestAntigravitySyncAndPushDoNotRace(t *testing.T) {
+	home := useTempAntigravityHome(t)
+	api := &fakeAntigravityAPI{stored: antigravityCredentials{
+		Token:      testAntigravityToken("1//v1"),
+		CapturedAt: time.Date(2026, 12, 9, 12, 0, 0, 0, time.UTC),
+	}}
+	daemon := newAntigravityDaemon(t, api)
+	daemon.syncAntigravityCredentials()
+	updated := testAntigravityToken("1//v1")
+	updated.ProjectID = "resolved-project"
+	require.NoError(t, writeAntigravityFile(filepath.Join(home, ".gemini/antigravity-acp/acp_token.json"), updated))
+
+	var wg sync.WaitGroup
+	for i := 0; i < 8; i++ {
+		wg.Add(2)
+		go func() { defer wg.Done(); daemon.syncAntigravityCredentials() }()
+		go func() { defer wg.Done(); daemon.onAntigravityCredentialsChanged() }()
+	}
+	wg.Wait()
+}

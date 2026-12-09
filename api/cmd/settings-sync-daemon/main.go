@@ -15,6 +15,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/fsnotify/fsnotify"
@@ -73,6 +74,10 @@ type SettingsDaemon struct {
 	lastCredWrite      time.Time
 	lastCodexCredWrite time.Time
 	lastCodexRefresh   time.Time
+	// antigravityMu serializes Antigravity syncs (poll ticker, config_changed,
+	// force reload) with pushes from the file watcher, and guards the fields
+	// below.
+	antigravityMu sync.Mutex
 	// Token last written to or pushed from this container; anything else on
 	// disk is an update antigravity-acp made since.
 	lastAntigravityToken     *antigravityToken
