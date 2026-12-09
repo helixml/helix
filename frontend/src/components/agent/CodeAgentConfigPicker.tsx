@@ -23,6 +23,7 @@ import { useGetOrgByName } from '../../services/orgService'
 import { useListProviders } from '../../services/providersService'
 import { useClaudeSubscriptions } from '../account/ClaudeSubscriptionConnect'
 import { useCodexSubscriptions } from '../../services/codexSubscriptionsService'
+import { useAntigravitySubscriptions } from '../../services/antigravitySubscriptionsService'
 import { useHelixOrgSettings } from '../../services/helixOrgService'
 import useRouter from '../../hooks/useRouter'
 import { matchesAllTokens } from '../../utils/searchUtils'
@@ -83,6 +84,7 @@ export const SELECTABLE_CODE_AGENT_RUNTIMES: ReadonlyArray<Runtime> = [
   TypesCodeAgentRuntime.CodeAgentRuntimeQwenCode,
   TypesCodeAgentRuntime.CodeAgentRuntimeClaudeCode,
   TypesCodeAgentRuntime.CodeAgentRuntimeCodexCLI,
+  TypesCodeAgentRuntime.CodeAgentRuntimeAntigravityCLI,
   TypesCodeAgentRuntime.CodeAgentRuntimeOpenCode,
   TypesCodeAgentRuntime.CodeAgentRuntimeDeepSeekHarness,
 ]
@@ -106,7 +108,12 @@ const triggerSx = {
 function isSubscriptionRuntime(runtime: Runtime): boolean {
   return runtime === TypesCodeAgentRuntime.CodeAgentRuntimeClaudeCode
     || runtime === TypesCodeAgentRuntime.CodeAgentRuntimeCodexCLI
+    || runtime === TypesCodeAgentRuntime.CodeAgentRuntimeAntigravityCLI
 }
+
+// Antigravity picks its own Gemini model, so its subscription offers one
+// choice that leaves the decision to agy.
+export const ANTIGRAVITY_DEFAULT_MODEL = 'antigravity-default'
 
 function apiModelOptions(providers: TypesProviderEndpoint[], organizationName?: string): ModelOption[] {
   return providers.flatMap((provider) => (provider.available_models || [])
@@ -134,6 +141,15 @@ function providersAllowedForHarness(
 }
 
 function subscriptionModelOptions(runtime: Runtime, catalogue: CodeAgentModelCatalogue): ModelOption[] {
+  if (runtime === TypesCodeAgentRuntime.CodeAgentRuntimeAntigravityCLI) {
+    return [{
+      key: ANTIGRAVITY_DEFAULT_MODEL,
+      id: ANTIGRAVITY_DEFAULT_MODEL,
+      label: 'Antigravity default',
+      providerLabel: 'Google subscription',
+      credentialType: TypesCodeAgentCredentialType.CodeAgentCredentialTypeSubscription,
+    }]
+  }
   const models = runtime === TypesCodeAgentRuntime.CodeAgentRuntimeClaudeCode
     ? catalogue.claudeModels
     : catalogue.codexModels
@@ -308,6 +324,7 @@ const CodeAgentConfigPicker: FC<CodeAgentConfigPickerProps> = ({
   } = useOrgCodeAgentHarnesses(org?.id, { enabled: !loadingOrg })
   const { data: claudeSubscriptions } = useClaudeSubscriptions()
   const { data: codexSubscriptions } = useCodexSubscriptions()
+  const { data: antigravitySubscriptions } = useAntigravitySubscriptions()
   const shouldLoadOrgDefault = autoSelectDefault && !!orgName && !isEmbedRoute
   const {
     data: orgSettings,
@@ -486,9 +503,11 @@ const CodeAgentConfigPicker: FC<CodeAgentConfigPickerProps> = ({
     ? isSubscriptionRuntime(runtime)
       && runtimeStatus?.subscription_enabled === true
       && !!runtimeStatus?.viewer_has_subscription
-    : isSubscriptionRuntime(runtime) && (runtime === TypesCodeAgentRuntime.CodeAgentRuntimeClaudeCode
-      ? !!claudeSubscriptions?.some((subscription) => subscription.owner_type === 'user')
-      : !!codexSubscriptions?.some((subscription) => subscription.owner_type === 'user'))
+    : isSubscriptionRuntime(runtime) && !!(runtime === TypesCodeAgentRuntime.CodeAgentRuntimeClaudeCode
+      ? claudeSubscriptions
+      : runtime === TypesCodeAgentRuntime.CodeAgentRuntimeCodexCLI
+        ? codexSubscriptions
+        : antigravitySubscriptions)?.some((subscription) => subscription.owner_type === 'user')
   const organizationName = org?.display_name || org?.name
   const allowedProviders = providersAllowedForHarness(providers, runtimeStatus, !!orgName, runtime)
   const embedModels: ModelOption[] = (interactiveEmbedModel.data?.models || [])
