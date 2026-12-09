@@ -263,15 +263,16 @@ type embedBodyRule struct {
 // Keys are exact paths (query strings are ignored); prefixes ending in "/"
 // match any single trailing segment.
 var embedNeutered = map[string]string{
-	"/api/v1/spec-tasks":             "[]",
-	"/api/v1/organizations":          "[]",
-	"/api/v1/agents":                 "[]",
-	"/api/v1/claude-subscriptions":   "[]",
-	"/api/v1/codex-subscriptions":    "[]",
-	"/api/v1/oauth/providers":        "[]",
-	"/api/v1/oauth/connections":      "[]",
-	"/api/v1/provider-endpoints":     "[]",
-	"/api/v1/providers/detect-local": "[]",
+	"/api/v1/spec-tasks":                "[]",
+	"/api/v1/organizations":             "[]",
+	"/api/v1/agents":                    "[]",
+	"/api/v1/claude-subscriptions":      "[]",
+	"/api/v1/codex-subscriptions":       "[]",
+	"/api/v1/antigravity-subscriptions": "[]",
+	"/api/v1/oauth/providers":           "[]",
+	"/api/v1/oauth/connections":         "[]",
+	"/api/v1/provider-endpoints":        "[]",
+	"/api/v1/providers/detect-local":    "[]",
 }
 
 // embedNeuteredPrefixes covers id-bearing paths, which cannot be exact-matched.

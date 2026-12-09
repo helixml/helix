@@ -76,6 +76,38 @@ func TestVerifySubscriptionCredentials_CodexActive(t *testing.T) {
 	assert.NoError(t, h.verifySubscriptionCredentials(context.Background(), &types.DesktopAgent{SessionID: "ses_x"}))
 }
 
+func TestVerifySubscriptionCredentials_AntigravityMissing(t *testing.T) {
+	ctrl := gomock.NewController(t)
+	mockStore := store.NewMockStore(ctrl)
+	h := newTestExecutor(mockStore)
+
+	mockStore.EXPECT().GetSession(gomock.Any(), "ses_x").Return(subscriptionSession(), nil)
+	mockStore.EXPECT().GetApp(gomock.Any(), "app_1").
+		Return(appWithRuntime(types.CodeAgentRuntimeAntigravityCLI, types.CodeAgentCredentialTypeSubscription), nil)
+	mockStore.EXPECT().GetEffectiveAntigravitySubscription(gomock.Any(), "usr_no_sub", "org_1").
+		Return(nil, store.ErrNotFound)
+
+	err := h.verifySubscriptionCredentials(context.Background(), &types.DesktopAgent{SessionID: "ses_x"})
+	var missing *types.MissingSubscriptionError
+	require.ErrorAs(t, err, &missing)
+	assert.Equal(t, types.SubscriptionProviderAntigravity, missing.Provider)
+	assert.Contains(t, err.Error(), "Google subscription")
+}
+
+func TestVerifySubscriptionCredentials_AntigravityActive(t *testing.T) {
+	ctrl := gomock.NewController(t)
+	mockStore := store.NewMockStore(ctrl)
+	h := newTestExecutor(mockStore)
+
+	mockStore.EXPECT().GetSession(gomock.Any(), "ses_x").Return(subscriptionSession(), nil)
+	mockStore.EXPECT().GetApp(gomock.Any(), "app_1").
+		Return(appWithRuntime(types.CodeAgentRuntimeAntigravityCLI, types.CodeAgentCredentialTypeSubscription), nil)
+	mockStore.EXPECT().GetEffectiveAntigravitySubscription(gomock.Any(), "usr_no_sub", "org_1").
+		Return(&types.AntigravitySubscription{Status: "active"}, nil)
+
+	assert.NoError(t, h.verifySubscriptionCredentials(context.Background(), &types.DesktopAgent{SessionID: "ses_x"}))
+}
+
 func TestVerifySubscriptionCredentials_ClaudeMissing(t *testing.T) {
 	ctrl := gomock.NewController(t)
 	mockStore := store.NewMockStore(ctrl)

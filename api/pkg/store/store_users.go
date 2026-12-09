@@ -328,6 +328,9 @@ func (s *PostgresStore) DeleteUser(ctx context.Context, userID string) error {
 			{"codex subscriptions", func() error {
 				return tx.Where("owner_id = ? AND owner_type = ?", userID, types.OwnerTypeUser).Delete(&types.CodexSubscription{}).Error
 			}},
+			{"antigravity subscriptions", func() error {
+				return tx.Where("owner_id = ? AND owner_type = ?", userID, types.OwnerTypeUser).Delete(&types.AntigravitySubscription{}).Error
+			}},
 			{"triggers", func() error {
 				return tx.Where("app_id IN (?) OR (owner = ? AND "+personal+")", personalApps, userID).
 					Delete(&types.TriggerConfiguration{}).Error

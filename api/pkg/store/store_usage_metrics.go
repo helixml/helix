@@ -1160,6 +1160,8 @@ func usageAgentRuntimeName(runtime types.CodeAgentRuntime) string {
 		return "Qwen Code"
 	case types.CodeAgentRuntimeGeminiCLI:
 		return "Gemini CLI"
+	case types.CodeAgentRuntimeAntigravityCLI:
+		return "Antigravity"
 	case types.CodeAgentRuntimeGooseCode:
 		return "Goose"
 	case types.CodeAgentRuntimeZedAgent:

@@ -80,6 +80,11 @@ func (h *HydraExecutor) verifySubscriptionCredentials(ctx context.Context, agent
 		if err != nil || sub == nil || sub.Status != "active" {
 			return missingSubscriptionError(types.SubscriptionProviderCodex, "ChatGPT", session)
 		}
+	case types.CodeAgentRuntimeAntigravityCLI:
+		sub, err := h.store.GetEffectiveAntigravitySubscription(ctx, session.Owner, session.OrganizationID)
+		if err != nil || sub == nil || sub.Status != "active" {
+			return missingSubscriptionError(types.SubscriptionProviderAntigravity, "Google", session)
+		}
 	}
 	return nil
 }

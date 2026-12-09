@@ -36,9 +36,9 @@ func (r *Registry) IsDefaultAgentConfigComplete(ctx context.Context, orgID strin
 		return false
 	}
 	credentials := cfg.CodeAgentCredentialType
-	if cfg.CodeAgentRuntime != types.CodeAgentRuntimeClaudeCode && cfg.CodeAgentRuntime != types.CodeAgentRuntimeCodexCLI {
+	if !cfg.CodeAgentRuntime.SupportsSubscriptionCredentials() {
 		credentials = types.CodeAgentCredentialTypeAPIKey
-	} else if credentials == "" {
+	} else if cfg.CodeAgentRuntime == types.CodeAgentRuntimeAntigravityCLI || credentials == "" {
 		credentials = types.CodeAgentCredentialTypeSubscription
 	}
 	return credentials == types.CodeAgentCredentialTypeSubscription || (cfg.Provider != "" && cfg.Model != "")

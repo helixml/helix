@@ -218,6 +218,12 @@ func GenerateCodexSubscriptionID() string {
 	return fmt.Sprintf("%s%s", CodexSubscriptionPrefix, newID())
 }
 
+const AntigravitySubscriptionPrefix = "gsub_"
+
+func GenerateAntigravitySubscriptionID() string {
+	return fmt.Sprintf("%s%s", AntigravitySubscriptionPrefix, newID())
+}
+
 func GenerateAttentionEventID() string {
 	return fmt.Sprintf("%s%s", AttentionEventPrefix, newID())
 }
