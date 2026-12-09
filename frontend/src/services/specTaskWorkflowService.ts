@@ -2,6 +2,7 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import useApi from "../hooks/useApi";
 import useSnackbar from "../hooks/useSnackbar";
 import { TypesSpecTask, TypesSpecTaskStatus } from "../api/api";
+import { useSettingsDialog } from "../contexts/settingsDialog";
 
 export function useApproveImplementation(specTaskId: string) {
   const api = useApi();
@@ -108,6 +109,7 @@ export function useSkipSpec(specTaskId: string) {
   const apiClient = api.getApiClient();
   const queryClient = useQueryClient();
   const snackbar = useSnackbar();
+  const { openDialog } = useSettingsDialog();
 
   return useMutation({
     mutationFn: async () => {
@@ -127,6 +129,13 @@ export function useSkipSpec(specTaskId: string) {
       queryClient.invalidateQueries({ queryKey: ["spec-tasks"] });
     },
     onError: (error: any) => {
+      if (error?.response?.data?.error === "oauth_required") {
+        openDialog("connected-services");
+        snackbar.info(
+          "Connect your repository provider in Connected Services, then click Skip Planning again.",
+        );
+        return;
+      }
       snackbar.error(
         error?.response?.data?.message || "Failed to skip planning",
       );
