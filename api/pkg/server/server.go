@@ -22,6 +22,7 @@ import (
 	"github.com/gorilla/websocket"
 	"github.com/rs/zerolog/log"
 	"gocloud.dev/blob"
+	"golang.org/x/oauth2"
 	"golang.org/x/sync/singleflight"
 
 	api_skill "github.com/helixml/helix/api/pkg/agent/skill/api_skills"
@@ -137,6 +138,8 @@ type HelixAPIServer struct {
 	// system prompt changes so the helix-org layer can flag any Bot backed
 	// by that App as needing a sandbox restart. nil when helix-org is off.
 	orgAgentConfigChanged func(ctx context.Context, appID string)
+	// antigravityCodeExchange replaces the Google token exchange in tests.
+	antigravityCodeExchange func(ctx context.Context, code, verifier string) (*oauth2.Token, error)
 	// attestations mints and verifies identity attestations.
 	attestations                *attestation.Signer
 	Stripe                      *stripe.Stripe
@@ -1371,10 +1374,8 @@ func (apiServer *HelixAPIServer) registerRoutes(ctx context.Context) (*mux.Route
 	authRouter.HandleFunc("/antigravity-subscriptions", system.Wrapper(apiServer.listAntigravitySubscriptions)).Methods(http.MethodGet)
 	authRouter.HandleFunc("/antigravity-subscriptions/{id}", system.Wrapper(apiServer.getAntigravitySubscription)).Methods(http.MethodGet)
 	authRouter.HandleFunc("/antigravity-subscriptions/{id}", system.Wrapper(apiServer.deleteAntigravitySubscription)).Methods(http.MethodDelete)
-	authRouter.HandleFunc("/antigravity-subscriptions/start-login", system.Wrapper(apiServer.startAntigravityLogin)).Methods(http.MethodPost)
-	authRouter.HandleFunc("/antigravity-subscriptions/poll-login/{sessionId}", system.Wrapper(apiServer.pollAntigravityLogin)).Methods(http.MethodGet)
-	authRouter.HandleFunc("/antigravity-subscriptions/login/{sessionId}/code", system.Wrapper(apiServer.submitAntigravityLoginCode)).Methods(http.MethodPost)
-	authRouter.HandleFunc("/antigravity-subscriptions/login/{sessionId}", system.Wrapper(apiServer.cancelAntigravityLogin)).Methods(http.MethodDelete)
+	authRouter.HandleFunc("/antigravity-subscriptions/oauth/start", system.Wrapper(apiServer.startAntigravityLogin)).Methods(http.MethodPost)
+	authRouter.HandleFunc("/antigravity-subscriptions/oauth/complete", system.Wrapper(apiServer.completeAntigravityLogin)).Methods(http.MethodPost)
 	userOrRunnerRouter.HandleFunc("/sessions/{id}/antigravity-credentials", system.Wrapper(apiServer.getSessionAntigravityCredentials)).Methods(http.MethodGet)
 	userOrRunnerRouter.HandleFunc("/sessions/{id}/antigravity-credentials", system.Wrapper(apiServer.updateSessionAntigravityCredentials)).Methods(http.MethodPut)
 

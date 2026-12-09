@@ -73,9 +73,9 @@ type SettingsDaemon struct {
 	lastCredWrite      time.Time
 	lastCodexCredWrite time.Time
 	lastCodexRefresh   time.Time
-	// Token files last written to or pushed from this container; anything
-	// else on disk is a refresh agy made since.
-	lastAntigravityFiles     map[string]string
+	// Token last written to or pushed from this container; anything else on
+	// disk is an update antigravity-acp made since.
+	lastAntigravityToken     *antigravityToken
 	lastAntigravityCredWrite time.Time
 
 	// Current state
@@ -2291,7 +2291,7 @@ func (d *SettingsDaemon) startWatcher() error {
 							codexCredsDebounce.Stop()
 						}
 						codexCredsDebounce = time.AfterFunc(DebounceTime, d.onCodexCredentialsChanged)
-					} else if isAntigravityTokenFile(event.Name) && isAntigravityCredentialDir(filepath.Dir(event.Name)) {
+					} else if filepath.Base(event.Name) == "acp_token.json" && isAntigravityCredentialDir(filepath.Dir(event.Name)) {
 						if antigravityCredsDebounce != nil {
 							antigravityCredsDebounce.Stop()
 						}

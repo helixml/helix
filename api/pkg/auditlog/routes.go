@@ -56,11 +56,10 @@ var sensitiveBodyPaths = []string{
 	"/connect/intake/redeem",
 	"/connect/intake/submit",
 
-	// Antigravity CLI token files travel as opaque base64 content, and the
-	// sign-in code is exchangeable for those tokens; neither has a key name
-	// redaction would recognize.
+	// Antigravity's refresh token and the sign-in code that exchanges for it
+	// (pasted as "code" or inside a callback URL) stay out of the log entirely.
 	"/sessions/*/antigravity-credentials",
-	"/antigravity-subscriptions/login/*/code",
+	"/antigravity-subscriptions/oauth/complete",
 
 	// Identity attestation tokens are bearer credentials until redeemed.
 	"/identity/attestations",

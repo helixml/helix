@@ -2941,7 +2941,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "List the caller's Google (Antigravity CLI) subscriptions and those of their organizations",
+                "description": "List the caller's Google (Antigravity) subscriptions and those of their organizations",
                 "produces": [
                     "application/json"
                 ],
@@ -2962,51 +2962,14 @@ const docTemplate = `{
                 }
             }
         },
-        "/api/v1/antigravity-subscriptions/login/{sessionId}": {
-            "delete": {
-                "security": [
-                    {
-                        "BearerAuth": []
-                    }
-                ],
-                "description": "Stop and remove the temporary desktop used for Antigravity sign-in",
-                "produces": [
-                    "application/json"
-                ],
-                "tags": [
-                    "Antigravity"
-                ],
-                "summary": "Cancel an Antigravity login session",
-                "parameters": [
-                    {
-                        "type": "string",
-                        "description": "Session ID",
-                        "name": "sessionId",
-                        "in": "path",
-                        "required": true
-                    }
-                ],
-                "responses": {
-                    "200": {
-                        "description": "OK",
-                        "schema": {
-                            "type": "object",
-                            "additionalProperties": {
-                                "type": "string"
-                            }
-                        }
-                    }
-                }
-            }
-        },
-        "/api/v1/antigravity-subscriptions/login/{sessionId}/code": {
+        "/api/v1/antigravity-subscriptions/oauth/complete": {
             "post": {
                 "security": [
                     {
                         "BearerAuth": []
                     }
                 ],
-                "description": "Pass the code Google showed after sign-in (or the URL the browser landed on) to the waiting Antigravity CLI",
+                "description": "Exchange the authorization code Google showed (or the callback URL) for a refresh token and save it as the caller's Antigravity subscription",
                 "consumes": [
                     "application/json"
                 ],
@@ -3016,22 +2979,15 @@ const docTemplate = `{
                 "tags": [
                     "Antigravity"
                 ],
-                "summary": "Submit an Antigravity authorization code",
+                "summary": "Complete a Google sign-in for Antigravity",
                 "parameters": [
                     {
-                        "type": "string",
-                        "description": "Session ID",
-                        "name": "sessionId",
-                        "in": "path",
-                        "required": true
-                    },
-                    {
-                        "description": "Authorization code",
+                        "description": "Login ID and authorization code",
                         "name": "body",
                         "in": "body",
                         "required": true,
                         "schema": {
-                            "$ref": "#/definitions/types.SubmitAntigravityLoginCodeRequest"
+                            "$ref": "#/definitions/types.CompleteAntigravityLoginRequest"
                         }
                     }
                 ],
@@ -3039,57 +2995,20 @@ const docTemplate = `{
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "type": "object",
-                            "additionalProperties": {
-                                "type": "string"
-                            }
+                            "$ref": "#/definitions/types.AntigravitySubscription"
                         }
                     }
                 }
             }
         },
-        "/api/v1/antigravity-subscriptions/poll-login/{sessionId}": {
-            "get": {
-                "security": [
-                    {
-                        "BearerAuth": []
-                    }
-                ],
-                "description": "Return the Google sign-in URL, or persist the credentials once sign-in completed",
-                "produces": [
-                    "application/json"
-                ],
-                "tags": [
-                    "Antigravity"
-                ],
-                "summary": "Poll an Antigravity login",
-                "parameters": [
-                    {
-                        "type": "string",
-                        "description": "Session ID",
-                        "name": "sessionId",
-                        "in": "path",
-                        "required": true
-                    }
-                ],
-                "responses": {
-                    "200": {
-                        "description": "OK",
-                        "schema": {
-                            "$ref": "#/definitions/server.AntigravityPollLoginResponse"
-                        }
-                    }
-                }
-            }
-        },
-        "/api/v1/antigravity-subscriptions/start-login": {
+        "/api/v1/antigravity-subscriptions/oauth/start": {
             "post": {
                 "security": [
                     {
                         "BearerAuth": []
                     }
                 ],
-                "description": "Launch a temporary headless desktop that runs Antigravity CLI's Google sign-in",
+                "description": "Return the Google sign-in URL and an opaque login_id to pass to oauth/complete",
                 "consumes": [
                     "application/json"
                 ],
@@ -3099,7 +3018,7 @@ const docTemplate = `{
                 "tags": [
                     "Antigravity"
                 ],
-                "summary": "Start an Antigravity login session",
+                "summary": "Start a Google sign-in for Antigravity",
                 "parameters": [
                     {
                         "description": "Optional organization whose Antigravity runtime should be enabled",
@@ -3114,7 +3033,7 @@ const docTemplate = `{
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/server.AntigravityLoginSessionResponse"
+                            "$ref": "#/definitions/types.StartAntigravityLoginResponse"
                         }
                     }
                 }
@@ -19968,7 +19887,7 @@ const docTemplate = `{
                         "ApiKeyAuth": []
                     }
                 ],
-                "description": "Persist token files agy rewrote after refreshing. Older captures are ignored.",
+                "description": "Persist the token file antigravity-acp rewrote (e.g. after resolving its project). Older captures are ignored.",
                 "consumes": [
                     "application/json"
                 ],
@@ -19988,7 +19907,7 @@ const docTemplate = `{
                         "required": true
                     },
                     {
-                        "description": "Captured token files",
+                        "description": "Captured token file",
                         "name": "body",
                         "in": "body",
                         "required": true,
@@ -29543,30 +29462,6 @@ const docTemplate = `{
                 }
             }
         },
-        "server.AntigravityLoginSessionResponse": {
-            "type": "object",
-            "properties": {
-                "session_id": {
-                    "type": "string"
-                }
-            }
-        },
-        "server.AntigravityPollLoginResponse": {
-            "type": "object",
-            "properties": {
-                "error": {
-                    "type": "string"
-                },
-                "found": {
-                    "description": "Found is true once the login completed and the subscription was saved.",
-                    "type": "boolean"
-                },
-                "url": {
-                    "description": "URL is the Google sign-in page the user must open.",
-                    "type": "string"
-                }
-            }
-        },
         "server.AppClaudeSubscriptionStatus": {
             "type": "object",
             "properties": {
@@ -32293,24 +32188,24 @@ const docTemplate = `{
         "transport.Kind": {
             "type": "string",
             "enum": [
-                "gitlab",
-                "webhook",
                 "local",
+                "webhook",
+                "cron",
                 "email",
-                "helix_events",
                 "slack",
                 "github",
-                "cron"
+                "gitlab",
+                "helix_events"
             ],
             "x-enum-varnames": [
-                "KindGitLab",
-                "KindWebhook",
                 "KindLocal",
+                "KindWebhook",
+                "KindCron",
                 "KindEmail",
-                "KindHelixEvents",
                 "KindSlack",
                 "KindGitHub",
-                "KindCron"
+                "KindGitLab",
+                "KindHelixEvents"
             ]
         },
         "transport.ResolvedActivation": {
@@ -32893,11 +32788,8 @@ const docTemplate = `{
                 "captured_at": {
                     "type": "string"
                 },
-                "files": {
-                    "type": "object",
-                    "additionalProperties": {
-                        "type": "string"
-                    }
+                "token": {
+                    "$ref": "#/definitions/types.AntigravityToken"
                 }
             }
         },
@@ -32929,6 +32821,33 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "updated": {
+                    "type": "string"
+                }
+            }
+        },
+        "types.AntigravityToken": {
+            "type": "object",
+            "properties": {
+                "client_id": {
+                    "type": "string"
+                },
+                "client_secret": {
+                    "type": "string"
+                },
+                "project_id": {
+                    "description": "ProjectID is the Google Cloud project antigravity-acp resolves on first\nuse and caches here; empty until then.",
+                    "type": "string"
+                },
+                "refresh_token": {
+                    "type": "string"
+                },
+                "scopes": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "token_uri": {
                     "type": "string"
                 }
             }
@@ -35050,6 +34969,18 @@ const docTemplate = `{
                     "items": {
                         "type": "string"
                     }
+                }
+            }
+        },
+        "types.CompleteAntigravityLoginRequest": {
+            "type": "object",
+            "properties": {
+                "code": {
+                    "description": "Code is the authorization code Google shows after sign-in, or the full\nURL of the page the browser landed on.",
+                    "type": "string"
+                },
+                "login_id": {
+                    "type": "string"
                 }
             }
         },
@@ -45887,6 +45818,19 @@ const docTemplate = `{
                 }
             }
         },
+        "types.StartAntigravityLoginResponse": {
+            "type": "object",
+            "properties": {
+                "login_id": {
+                    "description": "LoginID is an opaque, sealed handle for this sign-in attempt. Pass it\nback to oauth/complete.",
+                    "type": "string"
+                },
+                "url": {
+                    "description": "URL is the Google sign-in page to open.",
+                    "type": "string"
+                }
+            }
+        },
         "types.StartCodexLoginRequest": {
             "type": "object",
             "properties": {
@@ -45970,15 +45914,6 @@ const docTemplate = `{
                 "arguments": {
                     "type": "object",
                     "additionalProperties": true
-                }
-            }
-        },
-        "types.SubmitAntigravityLoginCodeRequest": {
-            "type": "object",
-            "properties": {
-                "code": {
-                    "description": "Code is the authorization code Google shows after sign-in, or the full\nURL of the page the browser landed on.",
-                    "type": "string"
                 }
             }
         },

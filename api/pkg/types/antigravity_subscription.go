@@ -2,13 +2,11 @@ package types
 
 import (
 	"fmt"
-	"path"
-	"regexp"
 	"time"
 )
 
-// AntigravitySubscription stores a user's or organization's Google account
-// credentials for Antigravity CLI (agy).
+// AntigravitySubscription stores a user's Google account credentials for
+// Google's antigravity-acp agent.
 type AntigravitySubscription struct {
 	ID                   string     `json:"id" gorm:"primaryKey"`
 	Created              time.Time  `json:"created"`
@@ -22,43 +20,59 @@ type AntigravitySubscription struct {
 	CreatedBy            string     `json:"created_by" gorm:"not null"`
 }
 
-// AntigravityCredentials is agy's on-disk token store, captured verbatim.
-// agy does not document its token format, so Helix moves the files rather
-// than parsing them. Files maps a path relative to the user's home directory
-// to the file's base64-encoded content.
-type AntigravityCredentials struct {
-	Files      map[string]string `json:"files"`
-	CapturedAt time.Time         `json:"captured_at"`
-}
-
-// MaxAntigravityCredentialFileBytes bounds a single captured token file.
-const MaxAntigravityCredentialFileBytes = 64 << 10
-
-// agy keeps its file-based token store as "<prefix>-oauth-token" under its
-// data directories when it runs in a container. Only those files are synced:
-// they are the credential, and nothing else in those directories is.
-var antigravityCredentialPathPattern = regexp.MustCompile(
-	`^(\.gemini/|\.gemini/antigravity-cli/|\.config/antigravity/)[A-Za-z0-9._-]*oauth-token[A-Za-z0-9._-]*$`,
+// Google's OAuth client for Antigravity. It is a public installed-app client
+// (RFC 8252): the "secret" ships inside Google's antigravity-acp binary and
+// identifies the app, not Helix. Sign-in uses PKCE.
+const (
+	AntigravityOAuthClientID     = "1071006060591-tmhssin2h21lcre235vtolojh4g403ep.apps.googleusercontent.com"
+	AntigravityOAuthClientSecret = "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"
+	AntigravityOAuthTokenURI     = "https://oauth2.googleapis.com/token"
+	// Google's hosted callback page shows the authorization code for the user
+	// to paste back, so sign-in needs no listener on the user's machine.
+	AntigravityOAuthRedirectURI = "https://antigravity.google/oauth-callback"
 )
 
-// IsAntigravityCredentialPath reports whether a home-relative path may hold
-// an agy token file. Callers write these paths into a user's container, so
-// anything else is refused.
-func IsAntigravityCredentialPath(relativePath string) bool {
-	return path.Clean(relativePath) == relativePath && antigravityCredentialPathPattern.MatchString(relativePath)
+// AntigravityOAuthScopes are the scopes antigravity-acp requests; it warns
+// about any it was not granted.
+var AntigravityOAuthScopes = []string{
+	"https://www.googleapis.com/auth/cloud-platform",
+	"https://www.googleapis.com/auth/userinfo.email",
+	"https://www.googleapis.com/auth/aicode",
 }
 
+// AntigravityToken is antigravity-acp's consumer token file
+// (~/.gemini/antigravity-acp/acp_token.json).
+type AntigravityToken struct {
+	ClientID     string   `json:"client_id"`
+	ClientSecret string   `json:"client_secret"`
+	RefreshToken string   `json:"refresh_token"`
+	TokenURI     string   `json:"token_uri"`
+	Scopes       []string `json:"scopes"`
+	// ProjectID is the Google Cloud project antigravity-acp resolves on first
+	// use and caches here; empty until then.
+	ProjectID string `json:"project_id,omitempty"`
+}
+
+// AntigravityCredentials is the stored credential: the token file and when it
+// was captured, so a stale copy never overwrites a newer one.
+type AntigravityCredentials struct {
+	Token      AntigravityToken `json:"token"`
+	CapturedAt time.Time        `json:"captured_at"`
+}
+
+const maxAntigravityTokenFieldLength = 4096
+
 func (c AntigravityCredentials) Validate() error {
-	if len(c.Files) == 0 {
-		return fmt.Errorf("no Antigravity token files")
+	t := c.Token
+	if t.ClientID != AntigravityOAuthClientID || t.TokenURI != AntigravityOAuthTokenURI {
+		return fmt.Errorf("token is not for Google's Antigravity OAuth client")
 	}
-	for relativePath, content := range c.Files {
-		if !IsAntigravityCredentialPath(relativePath) {
-			return fmt.Errorf("unexpected Antigravity credential path %q", relativePath)
-		}
-		if content == "" || len(content) > MaxAntigravityCredentialFileBytes*4/3+4 {
-			return fmt.Errorf("Antigravity credential file %q is empty or too large", relativePath)
-		}
+	if t.RefreshToken == "" {
+		return fmt.Errorf("refresh_token is required")
+	}
+	if len(t.RefreshToken) > maxAntigravityTokenFieldLength || len(t.ClientSecret) > maxAntigravityTokenFieldLength ||
+		len(t.ProjectID) > 256 || len(t.Scopes) > 32 {
+		return fmt.Errorf("token field too large")
 	}
 	if c.CapturedAt.IsZero() {
 		return fmt.Errorf("captured_at is required")
@@ -72,7 +86,16 @@ type StartAntigravityLoginRequest struct {
 	OrganizationID string `json:"organization_id,omitempty"`
 }
 
-type SubmitAntigravityLoginCodeRequest struct {
+type StartAntigravityLoginResponse struct {
+	// LoginID is an opaque, sealed handle for this sign-in attempt. Pass it
+	// back to oauth/complete.
+	LoginID string `json:"login_id"`
+	// URL is the Google sign-in page to open.
+	URL string `json:"url"`
+}
+
+type CompleteAntigravityLoginRequest struct {
+	LoginID string `json:"login_id"`
 	// Code is the authorization code Google shows after sign-in, or the full
 	// URL of the page the browser landed on.
 	Code string `json:"code"`

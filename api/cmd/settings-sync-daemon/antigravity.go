@@ -3,86 +3,103 @@ package main
 import (
 	"bytes"
 	"context"
-	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"log"
-	"maps"
 	"net/http"
 	"os"
 	"path/filepath"
-	"regexp"
-	"strings"
+	"reflect"
 	"time"
 )
 
 // Variable so tests can point it at a temporary directory.
 var antigravityHome = "/home/retro"
 
-// antigravityCredentialDirs are where agy keeps its file token store
-// ("<prefix>-oauth-token") inside a container, relative to the home directory.
-var antigravityCredentialDirs = []string{".gemini", ".gemini/antigravity-cli", ".config/antigravity"}
+// antigravity-acp keeps its private config and token under
+// ~/.gemini/antigravity-acp (GEMINI_HOME is unset in desktops).
+const antigravityACPDir = ".gemini/antigravity-acp"
 
-// Mirrors types.IsAntigravityCredentialPath, which the API enforces; the
-// daemon re-checks before writing anything the API sends into the home dir.
-var antigravityCredentialPathPattern = regexp.MustCompile(
-	`^(\.gemini/|\.gemini/antigravity-cli/|\.config/antigravity/)[A-Za-z0-9._-]*oauth-token[A-Za-z0-9._-]*$`,
+// The values Helix stores for this token; the daemon refuses anything else so
+// a refresh token is only ever sent to Google.
+const (
+	antigravityOAuthClientID = "1071006060591-tmhssin2h21lcre235vtolojh4g403ep.apps.googleusercontent.com"
+	antigravityOAuthTokenURI = "https://oauth2.googleapis.com/token"
 )
 
+// antigravitySettings selects the consumer Google sign-in, so the agent uses
+// the token file instead of asking how to authenticate, and turns its
+// telemetry off.
+var antigravitySettings = map[string]interface{}{
+	"auth":      map[string]interface{}{"type": "oauth-personal"},
+	"telemetry": map[string]interface{}{"enabled": false},
+}
+
+// antigravityToken mirrors antigravity-acp's acp_token.json.
+type antigravityToken struct {
+	ClientID     string   `json:"client_id"`
+	ClientSecret string   `json:"client_secret"`
+	RefreshToken string   `json:"refresh_token"`
+	TokenURI     string   `json:"token_uri"`
+	Scopes       []string `json:"scopes"`
+	ProjectID    string   `json:"project_id,omitempty"`
+}
+
 type antigravityCredentials struct {
-	Files      map[string]string `json:"files"`
-	CapturedAt time.Time         `json:"captured_at"`
+	Token      antigravityToken `json:"token"`
+	CapturedAt time.Time        `json:"captured_at"`
 }
 
-func isAntigravityTokenFile(name string) bool {
-	return strings.Contains(filepath.Base(name), "oauth-token")
+func antigravityTokenPath() string {
+	return filepath.Join(antigravityHome, antigravityACPDir, "acp_token.json")
 }
 
-func isAntigravityCredentialDir(dir string) bool {
-	for _, relative := range antigravityCredentialDirs {
-		if dir == filepath.Join(antigravityHome, relative) {
-			return true
-		}
+func antigravitySettingsPath() string {
+	return filepath.Join(antigravityHome, antigravityACPDir, "settings.json")
+}
+
+func validAntigravityToken(token antigravityToken) bool {
+	return token.ClientID == antigravityOAuthClientID && token.TokenURI == antigravityOAuthTokenURI && token.RefreshToken != ""
+}
+
+// readAntigravityToken returns the token file on disk, or nil when there is
+// none or it is not a token Helix would store.
+func readAntigravityToken() *antigravityToken {
+	data, err := os.ReadFile(antigravityTokenPath())
+	if err != nil {
+		return nil
 	}
-	return false
+	var token antigravityToken
+	if err := json.Unmarshal(data, &token); err != nil || !validAntigravityToken(token) {
+		return nil
+	}
+	return &token
 }
 
-// readAntigravityCredentialFiles returns agy's token files as the API stores
-// them: home-relative path → base64 content.
-func readAntigravityCredentialFiles() (map[string]string, error) {
-	files := map[string]string{}
-	for _, relativeDir := range antigravityCredentialDirs {
-		matches, err := filepath.Glob(filepath.Join(antigravityHome, relativeDir, "*oauth-token*"))
-		if err != nil {
-			return nil, err
-		}
-		for _, match := range matches {
-			info, err := os.Stat(match)
-			if err != nil || !info.Mode().IsRegular() {
-				continue
-			}
-			data, err := os.ReadFile(match)
-			if err != nil {
-				return nil, err
-			}
-			relative, err := filepath.Rel(antigravityHome, match)
-			if err != nil || !antigravityCredentialPathPattern.MatchString(relative) {
-				continue
-			}
-			files[relative] = base64.StdEncoding.EncodeToString(data)
-		}
+func writeAntigravityFile(path string, value interface{}) error {
+	data, err := json.Marshal(value)
+	if err != nil {
+		return err
 	}
-	return files, nil
+	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+		return err
+	}
+	tmpPath := path + ".helix-tmp"
+	if err := os.WriteFile(tmpPath, data, 0600); err != nil {
+		return err
+	}
+	return os.Rename(tmpPath, path)
 }
 
 func (d *SettingsDaemon) syncAntigravityCredentials() {
 	if !d.antigravitySubscriptionAvailable {
 		return
 	}
-	// agy refreshed its token since our last sync or push: the local copy is
-	// the newer one, so send it up rather than overwrite it.
-	if d.lastAntigravityFiles != nil {
-		if local, err := readAntigravityCredentialFiles(); err == nil && len(local) > 0 && !maps.Equal(local, d.lastAntigravityFiles) {
+	// antigravity-acp rewrote its token since our last sync or push (it caches
+	// the project it resolved): the local copy is newer, so send it up rather
+	// than overwrite it.
+	if d.lastAntigravityToken != nil {
+		if local := readAntigravityToken(); local != nil && !reflect.DeepEqual(*local, *d.lastAntigravityToken) {
 			d.pushAntigravityCredentialsToAPI()
 			return
 		}
@@ -92,34 +109,21 @@ func (d *SettingsDaemon) syncAntigravityCredentials() {
 		log.Printf("Failed to fetch Antigravity credentials: %v", err)
 		return
 	}
-	for relative, encoded := range credentials.Files {
-		if !antigravityCredentialPathPattern.MatchString(relative) {
-			log.Printf("Refusing Antigravity credential path %q", relative)
-			return
-		}
-		data, err := base64.StdEncoding.DecodeString(encoded)
-		if err != nil {
-			log.Printf("Failed to decode Antigravity credential %q: %v", relative, err)
-			return
-		}
-		target := filepath.Join(antigravityHome, relative)
-		if err := os.MkdirAll(filepath.Dir(target), 0700); err != nil {
-			log.Printf("Failed to create Antigravity credential directory: %v", err)
-			return
-		}
-		tmpPath := target + ".helix-tmp"
-		if err := os.WriteFile(tmpPath, data, 0600); err != nil {
-			log.Printf("Failed to write Antigravity credential %q: %v", relative, err)
-			return
-		}
-		if err := os.Rename(tmpPath, target); err != nil {
-			log.Printf("Failed to install Antigravity credential %q: %v", relative, err)
-			return
-		}
+	if !validAntigravityToken(credentials.Token) {
+		log.Printf("Refusing Antigravity token that is not for Google's Antigravity client")
+		return
 	}
-	d.lastAntigravityFiles = credentials.Files
+	if err := writeAntigravityFile(antigravitySettingsPath(), antigravitySettings); err != nil {
+		log.Printf("Failed to write Antigravity settings: %v", err)
+		return
+	}
+	if err := writeAntigravityFile(antigravityTokenPath(), credentials.Token); err != nil {
+		log.Printf("Failed to write Antigravity token: %v", err)
+		return
+	}
+	d.lastAntigravityToken = &credentials.Token
 	d.lastAntigravityCredWrite = time.Now()
-	log.Printf("Synced %d Antigravity credential file(s)", len(credentials.Files))
+	log.Printf("Synced Antigravity credentials")
 }
 
 func (d *SettingsDaemon) fetchAntigravityCredentials() (*antigravityCredentials, error) {
@@ -146,18 +150,14 @@ func (d *SettingsDaemon) fetchAntigravityCredentials() (*antigravityCredentials,
 	return &credentials, nil
 }
 
-// pushAntigravityCredentialsToAPI saves token files agy rewrote after a
-// refresh, so the next desktop starts from a token that still works.
+// pushAntigravityCredentialsToAPI saves a token file antigravity-acp
+// rewrote, so the next desktop starts from it.
 func (d *SettingsDaemon) pushAntigravityCredentialsToAPI() {
-	files, err := readAntigravityCredentialFiles()
-	if err != nil {
-		log.Printf("Failed to read Antigravity credentials: %v", err)
+	token := readAntigravityToken()
+	if token == nil || (d.lastAntigravityToken != nil && reflect.DeepEqual(*token, *d.lastAntigravityToken)) {
 		return
 	}
-	if len(files) == 0 || maps.Equal(files, d.lastAntigravityFiles) {
-		return
-	}
-	payload, err := json.Marshal(antigravityCredentials{Files: files, CapturedAt: time.Now().UTC()})
+	payload, err := json.Marshal(antigravityCredentials{Token: *token, CapturedAt: time.Now().UTC()})
 	if err != nil {
 		return
 	}
@@ -180,8 +180,8 @@ func (d *SettingsDaemon) pushAntigravityCredentialsToAPI() {
 		log.Printf("Failed to push Antigravity credentials: status %d", resp.StatusCode)
 		return
 	}
-	d.lastAntigravityFiles = files
-	log.Printf("Pushed refreshed Antigravity credentials to API")
+	d.lastAntigravityToken = token
+	log.Printf("Pushed updated Antigravity credentials to API")
 }
 
 func (d *SettingsDaemon) onAntigravityCredentialsChanged() {
@@ -191,24 +191,27 @@ func (d *SettingsDaemon) onAntigravityCredentialsChanged() {
 	d.pushAntigravityCredentialsToAPI()
 }
 
+func isAntigravityCredentialDir(dir string) bool {
+	return dir == filepath.Join(antigravityHome, antigravityACPDir)
+}
+
 func (d *SettingsDaemon) watchAntigravityCredentials(add func(string) error) {
-	for _, relative := range antigravityCredentialDirs {
-		dir := filepath.Join(antigravityHome, relative)
-		if err := os.MkdirAll(dir, 0700); err != nil {
-			log.Printf("Warning: failed to create Antigravity credentials directory %s: %v", dir, err)
-			continue
-		}
-		if err := add(dir); err != nil {
-			log.Printf("Warning: failed to watch Antigravity credentials directory %s: %v", dir, err)
-		}
+	dir := filepath.Join(antigravityHome, antigravityACPDir)
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		log.Printf("Warning: failed to create Antigravity credentials directory %s: %v", dir, err)
+		return
+	}
+	if err := add(dir); err != nil {
+		log.Printf("Warning: failed to watch Antigravity credentials directory %s: %v", dir, err)
 	}
 }
 
-// antigravityAgentServer registers `agy acp` with Zed once its token files
-// are on disk; without them every thread would fail "Authentication required".
+// antigravityAgentServer registers Google's antigravity-acp once its token is
+// on disk. Zed installs the agent on demand from the ACP registry, as it does
+// Claude Code and Codex; without the token every thread would stop at
+// "Authentication required".
 func (d *SettingsDaemon) antigravityAgentServer() map[string]interface{} {
-	files, err := readAntigravityCredentialFiles()
-	if err != nil || len(files) == 0 {
+	if readAntigravityToken() == nil {
 		if !d.antigravitySubscriptionAvailable {
 			log.Printf("ERROR: antigravity agent server cannot be registered: no active Google subscription is available to this session; the agent will not be able to start a thread")
 			return nil
@@ -217,14 +220,13 @@ func (d *SettingsDaemon) antigravityAgentServer() map[string]interface{} {
 		return nil
 	}
 	return map[string]interface{}{
-		"antigravity": map[string]interface{}{
-			"type":    "custom",
-			"command": "agy",
-			// Helix desktops are disposable sandboxes, and nobody answers a
-			// permission prompt there.
-			"args": []string{"acp", "--dangerously-skip-permissions", "--disable-telemetry"},
+		"antigravity-acp": map[string]interface{}{
+			"type": "registry",
 			"env": map[string]interface{}{
-				"AGY_CLI_DISABLE_AUTO_UPDATE": "1",
+				// Helix desktops are disposable sandboxes on a cloned repo, and
+				// nobody is there to answer a workspace-trust prompt.
+				"AGY_ACP_DISABLE_WORKSPACE_TRUST": "1",
+				"AGY_ACP_FORCE_FILE_STORAGE":      "1",
 			},
 		},
 	}

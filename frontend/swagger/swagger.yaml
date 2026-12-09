@@ -2107,23 +2107,6 @@ definitions:
       transitioned:
         type: boolean
     type: object
-  server.AntigravityLoginSessionResponse:
-    properties:
-      session_id:
-        type: string
-    type: object
-  server.AntigravityPollLoginResponse:
-    properties:
-      error:
-        type: string
-      found:
-        description: Found is true once the login completed and the subscription was
-          saved.
-        type: boolean
-      url:
-        description: URL is the Google sign-in page the user must open.
-        type: string
-    type: object
   server.AppClaudeSubscriptionStatus:
     properties:
       claude_account_email:
@@ -4031,24 +4014,24 @@ definitions:
     - FieldSlackChannel
   transport.Kind:
     enum:
-    - gitlab
-    - webhook
     - local
+    - webhook
+    - cron
     - email
-    - helix_events
     - slack
     - github
-    - cron
+    - gitlab
+    - helix_events
     type: string
     x-enum-varnames:
-    - KindGitLab
-    - KindWebhook
     - KindLocal
+    - KindWebhook
+    - KindCron
     - KindEmail
-    - KindHelixEvents
     - KindSlack
     - KindGitHub
-    - KindCron
+    - KindGitLab
+    - KindHelixEvents
   transport.ResolvedActivation:
     properties:
       address:
@@ -4456,10 +4439,8 @@ definitions:
     properties:
       captured_at:
         type: string
-      files:
-        additionalProperties:
-          type: string
-        type: object
+      token:
+        $ref: '#/definitions/types.AntigravityToken'
     type: object
   types.AntigravitySubscription:
     properties:
@@ -4480,6 +4461,26 @@ definitions:
       status:
         type: string
       updated:
+        type: string
+    type: object
+  types.AntigravityToken:
+    properties:
+      client_id:
+        type: string
+      client_secret:
+        type: string
+      project_id:
+        description: |-
+          ProjectID is the Google Cloud project antigravity-acp resolves on first
+          use and caches here; empty until then.
+        type: string
+      refresh_token:
+        type: string
+      scopes:
+        items:
+          type: string
+        type: array
+      token_uri:
         type: string
     type: object
   types.ApiKey:
@@ -6116,6 +6117,16 @@ definitions:
         items:
           type: string
         type: array
+    type: object
+  types.CompleteAntigravityLoginRequest:
+    properties:
+      code:
+        description: |-
+          Code is the authorization code Google shows after sign-in, or the full
+          URL of the page the browser landed on.
+        type: string
+      login_id:
+        type: string
     type: object
   types.CompletionDecisionRequest:
     properties:
@@ -14280,6 +14291,17 @@ definitions:
           after the login succeeds.
         type: string
     type: object
+  types.StartAntigravityLoginResponse:
+    properties:
+      login_id:
+        description: |-
+          LoginID is an opaque, sealed handle for this sign-in attempt. Pass it
+          back to oauth/complete.
+        type: string
+      url:
+        description: URL is the Google sign-in page to open.
+        type: string
+    type: object
   types.StartCodexLoginRequest:
     properties:
       organization_id:
@@ -14344,14 +14366,6 @@ definitions:
       arguments:
         additionalProperties: true
         type: object
-    type: object
-  types.SubmitAntigravityLoginCodeRequest:
-    properties:
-      code:
-        description: |-
-          Code is the authorization code Google shows after sign-in, or the full
-          URL of the page the browser landed on.
-        type: string
     type: object
   types.SyncAllResponse:
     properties:
@@ -18971,7 +18985,7 @@ paths:
       - agents
   /api/v1/antigravity-subscriptions:
     get:
-      description: List the caller's Google (Antigravity CLI) subscriptions and those
+      description: List the caller's Google (Antigravity) subscriptions and those
         of their organizations
       produces:
       - application/json
@@ -19026,89 +19040,37 @@ paths:
       summary: Get an Antigravity subscription
       tags:
       - Antigravity
-  /api/v1/antigravity-subscriptions/login/{sessionId}:
-    delete:
-      description: Stop and remove the temporary desktop used for Antigravity sign-in
-      parameters:
-      - description: Session ID
-        in: path
-        name: sessionId
-        required: true
-        type: string
-      produces:
-      - application/json
-      responses:
-        "200":
-          description: OK
-          schema:
-            additionalProperties:
-              type: string
-            type: object
-      security:
-      - BearerAuth: []
-      summary: Cancel an Antigravity login session
-      tags:
-      - Antigravity
-  /api/v1/antigravity-subscriptions/login/{sessionId}/code:
+  /api/v1/antigravity-subscriptions/oauth/complete:
     post:
       consumes:
       - application/json
-      description: Pass the code Google showed after sign-in (or the URL the browser
-        landed on) to the waiting Antigravity CLI
+      description: Exchange the authorization code Google showed (or the callback
+        URL) for a refresh token and save it as the caller's Antigravity subscription
       parameters:
-      - description: Session ID
-        in: path
-        name: sessionId
-        required: true
-        type: string
-      - description: Authorization code
+      - description: Login ID and authorization code
         in: body
         name: body
         required: true
         schema:
-          $ref: '#/definitions/types.SubmitAntigravityLoginCodeRequest'
+          $ref: '#/definitions/types.CompleteAntigravityLoginRequest'
       produces:
       - application/json
       responses:
         "200":
           description: OK
           schema:
-            additionalProperties:
-              type: string
-            type: object
+            $ref: '#/definitions/types.AntigravitySubscription'
       security:
       - BearerAuth: []
-      summary: Submit an Antigravity authorization code
+      summary: Complete a Google sign-in for Antigravity
       tags:
       - Antigravity
-  /api/v1/antigravity-subscriptions/poll-login/{sessionId}:
-    get:
-      description: Return the Google sign-in URL, or persist the credentials once
-        sign-in completed
-      parameters:
-      - description: Session ID
-        in: path
-        name: sessionId
-        required: true
-        type: string
-      produces:
-      - application/json
-      responses:
-        "200":
-          description: OK
-          schema:
-            $ref: '#/definitions/server.AntigravityPollLoginResponse'
-      security:
-      - BearerAuth: []
-      summary: Poll an Antigravity login
-      tags:
-      - Antigravity
-  /api/v1/antigravity-subscriptions/start-login:
+  /api/v1/antigravity-subscriptions/oauth/start:
     post:
       consumes:
       - application/json
-      description: Launch a temporary headless desktop that runs Antigravity CLI's
-        Google sign-in
+      description: Return the Google sign-in URL and an opaque login_id to pass to
+        oauth/complete
       parameters:
       - description: Optional organization whose Antigravity runtime should be enabled
         in: body
@@ -19121,10 +19083,10 @@ paths:
         "200":
           description: OK
           schema:
-            $ref: '#/definitions/server.AntigravityLoginSessionResponse'
+            $ref: '#/definitions/types.StartAntigravityLoginResponse'
       security:
       - BearerAuth: []
-      summary: Start an Antigravity login session
+      summary: Start a Google sign-in for Antigravity
       tags:
       - Antigravity
   /api/v1/api_keys:
@@ -29947,15 +29909,15 @@ paths:
     put:
       consumes:
       - application/json
-      description: Persist token files agy rewrote after refreshing. Older captures
-        are ignored.
+      description: Persist the token file antigravity-acp rewrote (e.g. after resolving
+        its project). Older captures are ignored.
       parameters:
       - description: Session ID
         in: path
         name: id
         required: true
         type: string
-      - description: Captured token files
+      - description: Captured token file
         in: body
         name: body
         required: true
