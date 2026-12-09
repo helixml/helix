@@ -47,3 +47,7 @@ frontend/src/pages/Jobs.tsx:curl-auth-header:516
 frontend/src/pages/Jobs.tsx:curl-auth-header:527
 frontend/src/pages/Jobs.tsx:curl-auth-header:530
 frontend/src/pages/Jobs.tsx:curl-auth-header:533
+
+# Google's public installed-app OAuth client for Antigravity (shipped in
+# antigravity-acp and gemini-cli); "secret" is not confidential for this client type.
+api/pkg/types/antigravity_subscription.go:generic-api-key:28
