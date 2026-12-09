@@ -4,12 +4,20 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net/http"
+	"path/filepath"
+	"strings"
 
+	"github.com/gorilla/mux"
 	"github.com/rs/zerolog/log"
 
 	"github.com/helixml/helix/api/pkg/pubsub"
+	"github.com/helixml/helix/api/pkg/system"
 	"github.com/helixml/helix/api/pkg/types"
 )
+
+// desktopWorkDir is where desktop containers clone repos (helix-workspace-setup.sh).
+const desktopWorkDir = "/home/retro/work"
 
 // Config fields published to a session's settings-sync-daemon when project
 // state that a running desktop mirrors has changed. The daemon re-fetches
@@ -69,4 +77,76 @@ func (s *HelixAPIServer) sessionRepositories(ctx context.Context, projectID stri
 		out = append(out, types.ZedRepository{ID: repo.ID, Name: repo.Name})
 	}
 	return out, nil
+}
+
+// AddSessionWorktreeRequest names a directory the session's desktop has just
+// cloned, to be opened in its running Zed.
+type AddSessionWorktreeRequest struct {
+	Path string `json:"path"`
+}
+
+// AddSessionWorktreeResponse acknowledges a delivered add_worktree.
+type AddSessionWorktreeResponse struct {
+	Status string `json:"status"`
+}
+
+// addSessionWorktree godoc
+// @Summary Open a hot-plugged repo in the session's Zed
+// @Description Called by the desktop's settings-sync-daemon after cloning a repo attached to the project mid-session. Sends add_worktree to the connected Zed.
+// @Tags Sessions
+// @Accept json
+// @Produce json
+// @Param id path string true "Session ID"
+// @Param request body AddSessionWorktreeRequest true "Directory under the desktop work dir"
+// @Success 200 {object} AddSessionWorktreeResponse
+// @Failure 400 {object} system.HTTPError
+// @Failure 403 {object} system.HTTPError
+// @Failure 404 {object} system.HTTPError
+// @Failure 409 {object} system.HTTPError
+// @Security BearerAuth
+// @Router /api/v1/sessions/{id}/worktrees [post]
+func (apiServer *HelixAPIServer) addSessionWorktree(_ http.ResponseWriter, req *http.Request) (*AddSessionWorktreeResponse, *system.HTTPError) {
+	ctx := req.Context()
+	user := getRequestUser(req)
+	if user == nil {
+		return nil, system.NewHTTPError401("unauthenticated")
+	}
+	sessionID := mux.Vars(req)["id"]
+	session, err := apiServer.Store.GetSession(ctx, sessionID)
+	if err != nil {
+		return nil, system.NewHTTPError404(fmt.Sprintf("session %s not found", sessionID))
+	}
+	if err := apiServer.authorizeUserToSession(ctx, user, session, types.ActionUpdate); err != nil {
+		return nil, system.NewHTTPError403(err.Error())
+	}
+
+	var body AddSessionWorktreeRequest
+	if err := json.NewDecoder(req.Body).Decode(&body); err != nil {
+		return nil, system.NewHTTPError400("invalid request body")
+	}
+	if !isDesktopRepoDir(body.Path) {
+		return nil, system.NewHTTPError400("path must be a directory directly under " + desktopWorkDir)
+	}
+
+	// Never wake a stopped sandbox for this: the daemon only calls from a
+	// running desktop, and the folders file reopens the repo on Zed's next start.
+	if conn, ok := apiServer.externalAgentWSManager.getConnection(session.ID); !ok || conn == nil {
+		return nil, system.NewHTTPError409("zed is not connected")
+	}
+	if err := apiServer.sendCommandToExternalAgent(session.ID, types.ExternalAgentCommand{
+		Type: "add_worktree",
+		Data: map[string]interface{}{"path": body.Path},
+	}); err != nil {
+		return nil, system.NewHTTPError500(fmt.Sprintf("send add_worktree: %v", err))
+	}
+	log.Info().Str("session_id", session.ID).Str("path", body.Path).Msg("hot-plug: sent add_worktree to Zed")
+	return &AddSessionWorktreeResponse{Status: "ok"}, nil
+}
+
+func isDesktopRepoDir(path string) bool {
+	if path != filepath.Clean(path) || filepath.Dir(path) != desktopWorkDir {
+		return false
+	}
+	name := filepath.Base(path)
+	return name != "" && !strings.HasPrefix(name, ".")
 }

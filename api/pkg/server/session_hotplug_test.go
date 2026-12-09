@@ -3,15 +3,21 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
+	"github.com/gorilla/mux"
+	"github.com/stretchr/testify/require"
 	"github.com/stretchr/testify/suite"
 	"go.uber.org/mock/gomock"
 
 	external_agent "github.com/helixml/helix/api/pkg/external-agent"
 	"github.com/helixml/helix/api/pkg/pubsub"
 	"github.com/helixml/helix/api/pkg/store"
+	"github.com/helixml/helix/api/pkg/system"
 	"github.com/helixml/helix/api/pkg/types"
 )
 
@@ -88,4 +94,58 @@ func (s *SessionHotplugSuite) TestSessionRepositoriesSkipsInternalRepos() {
 	repos, err := s.server.sessionRepositories(context.Background(), "prj_1")
 	s.Require().NoError(err)
 	s.Equal([]types.ZedRepository{{ID: "repo_code", Name: "app"}}, repos)
+}
+
+func callAddSessionWorktree(srv *HelixAPIServer, caller *types.User, id, body string) int {
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/sessions/"+id+"/worktrees", strings.NewReader(body))
+	req = mux.SetURLVars(req, map[string]string{"id": id})
+	req = req.WithContext(setTestRequestUser(req.Context(), caller))
+	rr := httptest.NewRecorder()
+	system.Wrapper(srv.addSessionWorktree)(rr, req)
+	return rr.Code
+}
+
+// Only the session's owner may open a worktree in its Zed. Every refused
+// caller must leave the live connection untouched.
+func TestAddSessionWorktree_CrossTenant(t *testing.T) {
+	srv := newSessionResourcesTestServer(t)
+	sendChan := make(chan types.ExternalAgentCommand, 8)
+	srv.externalAgentWSManager = NewExternalAgentWSManager()
+	srv.externalAgentWSManager.registerConnection(resourcesSessionA, &ExternalAgentWSConnection{SessionID: resourcesSessionA, SendChan: sendChan})
+	body := `{"path":"/home/retro/work/new-repo"}`
+
+	refused := []struct {
+		name   string
+		caller *types.User
+		id     string
+		want   int
+	}{
+		{"other tenant's owner", &types.User{ID: tenantBAdmin, TokenType: types.TokenTypeAPIKey}, resourcesSessionA, http.StatusForbidden},
+		{"other tenant's member", &types.User{ID: tenantBUser}, resourcesSessionA, http.StatusForbidden},
+		{"key scoped to another org", &types.User{ID: tenantBAdmin, OrganizationID: tenantBOrg, TokenType: types.TokenTypeAPIKey}, resourcesSessionA, http.StatusForbidden},
+		{"key claiming a non-member org", &types.User{ID: tenantBAdmin, OrganizationID: tenantAOrg, TokenType: types.TokenTypeAPIKey}, resourcesSessionA, http.StatusForbidden},
+		{"same-org member without access", &types.User{ID: tenantAUser}, resourcesSessionA, http.StatusForbidden},
+		{"unknown session", &types.User{ID: tenantAAdmin}, "ses_missing", http.StatusNotFound},
+	}
+	for _, tt := range refused {
+		t.Run(tt.name, func(t *testing.T) {
+			require.Equal(t, tt.want, callAddSessionWorktree(srv, tt.caller, tt.id, body))
+			require.Empty(t, sendChan, "a refused caller must not reach Zed")
+		})
+	}
+
+	t.Run("owner opens a worktree", func(t *testing.T) {
+		require.Equal(t, http.StatusOK, callAddSessionWorktree(srv, &types.User{ID: tenantAAdmin}, resourcesSessionA, body))
+		require.Len(t, sendChan, 1)
+		cmd := <-sendChan
+		require.Equal(t, "add_worktree", cmd.Type)
+		require.Equal(t, "/home/retro/work/new-repo", cmd.Data["path"])
+	})
+
+	for _, path := range []string{"/etc", "/home/retro/work", "/home/retro/work/../x", "/home/retro/work/a/b", "/home/retro/work/.ssh", "relative"} {
+		t.Run("rejects path "+path, func(t *testing.T) {
+			require.Equal(t, http.StatusBadRequest, callAddSessionWorktree(srv, &types.User{ID: tenantAAdmin}, resourcesSessionA, `{"path":"`+path+`"}`))
+			require.Empty(t, sendChan)
+		})
+	}
 }
