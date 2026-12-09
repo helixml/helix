@@ -127,6 +127,7 @@ steps:
       - chmod +x ./desktop/shared/test-helix-specs-creation.sh
       - ./desktop/shared/test-helix-specs-creation.sh
       - bash sandbox/tests/resolve-sandbox-instance-id.sh
+      - bash sandbox/tests/nvidia-persistenced.sh
       - ./desktop/shared/test-golden-startup.sh
       - ./desktop/shared/test-start-zed-mcp-readiness.sh
       - ./desktop/shared/test-helix-npx.sh

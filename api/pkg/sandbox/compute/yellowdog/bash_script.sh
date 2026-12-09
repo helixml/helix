@@ -75,6 +75,10 @@ if [ "$GPU_VENDOR" = "neuron" ]; then
 else
   GPU_FLAGS="${GPU_FLAGS:---gpus all}"
   DEVICE_FLAGS="${DEVICE_FLAGS:---device /dev/dri/renderD128 --device /dev/dri/card1}"
+  # nvidia-persistenced DIRECTORY, not at the standard path: see
+  # sandbox/overlay/etc/cont-init.d/31-nvidia-persistenced.sh. Kept out of
+  # GPU_FLAGS so an operator override doesn't drop it.
+  DEVICE_FLAGS="$DEVICE_FLAGS -v /run/nvidia-persistenced:/run/helix-host/nvidia-persistenced"
 fi
 
 echo "=== Helix runner $(date -u +%Y-%m-%dT%H:%M:%SZ) ==="

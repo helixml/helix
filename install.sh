@@ -2913,7 +2913,9 @@ fi
 # Build GPU-specific flags
 VIRTIO_FLAGS=""
 if [ "$GPU_VENDOR" = "nvidia" ]; then
-    GPU_FLAGS="--gpus all --runtime nvidia --device /dev/dri"
+    # nvidia-persistenced DIRECTORY, not at the standard path: see
+    # sandbox/overlay/etc/cont-init.d/31-nvidia-persistenced.sh
+    GPU_FLAGS="--gpus all --runtime nvidia --device /dev/dri -v /run/nvidia-persistenced:/run/helix-host/nvidia-persistenced"
     GPU_ENV_FLAGS="-e NVIDIA_DRIVER_CAPABILITIES=all -e NVIDIA_VISIBLE_DEVICES=all -e GPU_VENDOR=nvidia"
 elif [ "$GPU_VENDOR" = "amd" ]; then
     # Note: --group-add not needed since container runs privileged with device access

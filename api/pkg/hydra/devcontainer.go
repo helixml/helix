@@ -2027,6 +2027,28 @@ func gpuDevicePaths(vendor string, gpuIndex *int) []string {
 	return out
 }
 
+// persistencedHostDir is where the sandbox launchers bind the host's
+// /run/nvidia-persistenced DIRECTORY (see docker-compose.dev.yaml,
+// install.sh, the Helm chart). It is deliberately not the standard path:
+// sandbox cont-init 31-nvidia-persistenced.sh leaves the standard path
+// empty so the sandbox's own NVIDIA toolkit never finds the socket and
+// never file-mounts it into desktops. A file bind mount pins the socket
+// inode, so after the host restarts nvidia-persistenced the desktop (and
+// anything its own toolkit starts) would hold a deleted socket and runc
+// fails with "error mounting /run/nvidia-persistenced/socket". Var for tests.
+var persistencedHostDir = "/run/helix-host/nvidia-persistenced"
+
+// addPersistencedDirBind gives an NVIDIA desktop the host's persistenced
+// directory (not the socket file), so a socket the daemon recreates is
+// visible without recreating the desktop. persistenced is optional for
+// CUDA, so a missing directory just means no bind.
+func addPersistencedDirBind(hostConfig *container.HostConfig) {
+	if fi, err := os.Stat(persistencedHostDir); err != nil || !fi.IsDir() {
+		return
+	}
+	hostConfig.Binds = append(hostConfig.Binds, persistencedHostDir+":/run/nvidia-persistenced")
+}
+
 // configureGPU adds GPU-specific Docker configuration. If gpuIndex is
 // non-nil, the dev container is pinned to that specific GPU (Decision 15
 // in the sandbox-absorbs-runner design): NVIDIA uses
@@ -2165,6 +2187,7 @@ func (dm *DevContainerManager) configureGPU(hostConfig *container.HostConfig, ve
 				)
 			}
 		}
+		addPersistencedDirBind(hostConfig)
 		log.Debug().
 			Strs("device_ids", deviceIDs).
 			Int("nv_drm_devs", len(nvDRM)).
