@@ -2679,6 +2679,15 @@ type ZedConfigResponse struct {
 	CodeAgentConfig             *CodeAgentConfig       `json:"code_agent_config,omitempty"`             // Code agent configuration for Zed agentic coding
 	ClaudeSubscriptionAvailable bool                   `json:"claude_subscription_available,omitempty"` // True if user has an active Claude subscription for credential sync
 	CodexSubscriptionAvailable  bool                   `json:"codex_subscription_available,omitempty"`  // True if user has active ChatGPT credentials for Codex CLI
+	// Repositories are the project's currently attached repos. The daemon
+	// clones any missing ones so repos attached mid-session hot-plug in.
+	Repositories []ZedRepository `json:"repositories"`
+}
+
+// ZedRepository is a repo a session desktop should have under ~/work/<name>.
+type ZedRepository struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
 }
 
 // CodeAgentConfig contains configuration for Zed's code agent (agentic coding).
