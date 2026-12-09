@@ -111,16 +111,18 @@ export function useSkipSpec(specTaskId: string) {
 
   return useMutation({
     mutationFn: async () => {
-      // Move directly to implementation without stopping the container.
-      // The running container can keep going; the user drives the agent from here.
-      const response = await apiClient.v1SpecTasksUpdate(specTaskId, {
-        status: TypesSpecTaskStatus.TaskStatusImplementation,
+      await apiClient.v1SpecTasksUpdate(specTaskId, {
         just_do_it_mode: true,
+      });
+
+      const response = await apiClient.v1SpecTasksApproveSpecsCreate(specTaskId, {
+        approved: true,
+        comments: "Planning skipped via UI",
       });
       return response.data;
     },
     onSuccess: () => {
-      snackbar.success("Skipped planning - task moved to implementation");
+      snackbar.success("Planning skipped");
       queryClient.invalidateQueries({ queryKey: ["spec-tasks", specTaskId] });
       queryClient.invalidateQueries({ queryKey: ["spec-tasks"] });
     },
