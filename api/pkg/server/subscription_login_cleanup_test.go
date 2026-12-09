@@ -20,7 +20,7 @@ func TestCleanupSubscriptionLoginSessionStopsDesktopBeforeDelete(t *testing.T) {
 	session := &types.Session{ID: "ses_login"}
 
 	gomock.InOrder(
-		executor.EXPECT().StopDesktop(gomock.Any(), session.ID).Return(nil),
+		executor.EXPECT().DestroyDesktop(gomock.Any(), session.ID, "").Return(nil),
 		storeMock.EXPECT().DeleteSession(gomock.Any(), session.ID).Return(session, nil),
 	)
 
@@ -33,10 +33,10 @@ func TestCleanupSubscriptionLoginSessionKeepsRowWhenDesktopStopFails(t *testing.
 	executor := external_agent.NewMockExecutor(ctrl)
 	server := &HelixAPIServer{Store: storeMock, externalAgentExecutor: executor}
 
-	executor.EXPECT().StopDesktop(gomock.Any(), "ses_login").Return(errors.New("stop failed"))
+	executor.EXPECT().DestroyDesktop(gomock.Any(), "ses_login", "").Return(errors.New("destroy failed"))
 
 	err := server.cleanupSubscriptionLoginSession(context.Background(), "ses_login")
-	require.ErrorContains(t, err, "stop login desktop")
+	require.ErrorContains(t, err, "destroy login desktop")
 }
 
 func TestCleanupSubscriptionLoginSessionsForOwnerOnlyDeletesTemporaryLoginSessions(t *testing.T) {
@@ -63,7 +63,7 @@ func TestCleanupSubscriptionLoginSessionsForOwnerOnlyDeletesTemporaryLoginSessio
 	storeMock.EXPECT().ListSessionsByOwner(gomock.Any(), "usr_1").Return(
 		[]*types.Session{loginSession, ordinarySessionWithSameName}, nil,
 	)
-	executor.EXPECT().StopDesktop(gomock.Any(), loginSession.ID).Return(nil)
+	executor.EXPECT().DestroyDesktop(gomock.Any(), loginSession.ID, "").Return(nil)
 	storeMock.EXPECT().DeleteSession(gomock.Any(), loginSession.ID).Return(loginSession, nil)
 
 	require.NoError(t, server.cleanupSubscriptionLoginSessionsForOwner(

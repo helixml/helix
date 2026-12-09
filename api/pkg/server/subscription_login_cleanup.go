@@ -27,8 +27,10 @@ func (apiServer *HelixAPIServer) cleanupSubscriptionLoginSession(ctx context.Con
 	}
 
 	cleanupCtx := context.WithoutCancel(ctx)
-	if err := apiServer.externalAgentExecutor.StopDesktop(cleanupCtx, sessionID); err != nil {
-		return fmt.Errorf("stop login desktop: %w", err)
+	// Login desktops are never restarted, so destroy rather than stop: a stop
+	// keeps the session's workspace and inner Docker data on the sandbox host.
+	if err := apiServer.externalAgentExecutor.DestroyDesktop(cleanupCtx, sessionID, ""); err != nil {
+		return fmt.Errorf("destroy login desktop: %w", err)
 	}
 	if _, err := apiServer.Store.DeleteSession(cleanupCtx, sessionID); err != nil {
 		return fmt.Errorf("delete login session: %w", err)
