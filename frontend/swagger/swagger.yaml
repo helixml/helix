@@ -4015,23 +4015,23 @@ definitions:
   transport.Kind:
     enum:
     - cron
-    - github
-    - slack
     - webhook
     - local
+    - slack
+    - github
+    - gitlab
     - helix_events
     - email
-    - gitlab
     type: string
     x-enum-varnames:
     - KindCron
-    - KindGitHub
-    - KindSlack
     - KindWebhook
     - KindLocal
+    - KindSlack
+    - KindGitHub
+    - KindGitLab
     - KindHelixEvents
     - KindEmail
-    - KindGitLab
   transport.ResolvedActivation:
     properties:
       address:
@@ -13630,6 +13630,11 @@ definitions:
       title:
         type: string
       updated_at:
+        type: string
+      updates_proposal_id:
+        description: |-
+          UpdatesProposalID marks a proposal to change the title and description
+          of the pull request that proposal opened, rather than to open one.
         type: string
     type: object
   types.SpecTaskPRProposalStatus:

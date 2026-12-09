@@ -52,6 +52,8 @@ export default function PRProposalCard({
   const decide = useDecidePRProposalFor(owner);
   const status = proposal.status;
   const isPending = status === PRProposalStatusPending;
+  // The agent wants a new title and description on a pull request it already opened.
+  const isUpdate = !!proposal.updates_proposal_id;
 
   const [expanded, setExpanded] = useState(isPending);
   useCollapseOnUserMessage(() => setExpanded(false));
@@ -96,9 +98,9 @@ export default function PRProposalCard({
           if (decision === "reject") {
             snackbar.info("Proposal rejected — the agent has been told why");
           } else if (result.status === TypesSpecTaskPRProposalStatus.PRProposalStatusOpened) {
-            snackbar.success(`Pull request #${result.pr_number} opened`);
+            snackbar.success(`Pull request #${result.pr_number} ${isUpdate ? "updated" : "opened"}`);
           } else if (result.status === PRProposalStatusFailed) {
-            snackbar.error("Approved, but the pull request could not be opened");
+            snackbar.error(`Approved, but the pull request could not be ${isUpdate ? "updated" : "opened"}`);
           } else {
             snackbar.success(`Approved — the agent can now push to ${result.head_branch}`);
           }
@@ -118,8 +120,11 @@ export default function PRProposalCard({
   };
 
   const busy = decide.isPending;
-  const headerLabel =
-    status === PRProposalStatusApproved
+  const headerLabel = isUpdate
+    ? status === PRProposalStatusFailed
+      ? `Pull request #${proposal.pr_number} could not be updated`
+      : `Agent wants to update pull request #${proposal.pr_number}`
+    : status === PRProposalStatusApproved
       ? proposal.auto_approved
         ? "Auto-approved — waiting for the agent to push"
         : "Approved — waiting for the agent to push"
@@ -218,7 +223,7 @@ export default function PRProposalCard({
             )}
           </Box>
         </Box>
-        {!isPending && (
+        {!isPending && !isUpdate && (
           <Tooltip title="Withdraw approval — the agent loses push rights to this branch">
             <span>
               <IconButton
@@ -244,6 +249,12 @@ export default function PRProposalCard({
 
           {isPending ? (
             <Stack spacing={1} sx={{ mt: 1 }}>
+              {isUpdate ? (
+                <Typography variant="caption" component="div" sx={{ color: colors.subtle }}>
+                  <Box component="span" sx={branchText}>{proposal.head_branch}</Box> →{" "}
+                  <Box component="span" sx={branchText}>{proposal.base_branch}</Box> in {proposal.repository_name}
+                </Typography>
+              ) : (
               <Stack direction="row" spacing={0.75} alignItems="center">
                 <TextField
                   size="small"
@@ -265,6 +276,7 @@ export default function PRProposalCard({
                   sx={{ ...fieldSx, flex: 2 }}
                 />
               </Stack>
+              )}
               <TextField
                 size="small"
                 label="Title"
@@ -292,12 +304,22 @@ export default function PRProposalCard({
                 onChange={(e) => setComment(e.target.value)}
                 sx={fieldSx}
               />
+              {isUpdate ? (
+                <Typography variant="caption" sx={{ color: colors.subtle }}>
+                  Approving replaces the title and description of{" "}
+                  <Box component="a" href={proposal.pr_url} target="_blank" rel="noreferrer" sx={{ color: "inherit" }}>
+                    pull request #{proposal.pr_number}
+                  </Box>
+                  .
+                </Typography>
+              ) : (
               <Typography variant="caption" sx={{ color: colors.subtle }}>
                 Approving lets the agent push to{" "}
                 <Box component="span" sx={branchText}>{headBranch || "…"}</Box> in{" "}
                 {proposal.repository_name} and opens a pull request into{" "}
                 <Box component="span" sx={branchText}>{baseBranch || "…"}</Box>.
               </Typography>
+              )}
             </Stack>
           ) : (
             <Typography variant="caption" component="div" sx={{ mt: 0.5, color: colors.subtle }}>
@@ -368,7 +390,7 @@ export default function PRProposalCard({
                 onClick={() => submit("approve")}
                 sx={{ minHeight: 30, borderRadius: 999, px: 1.5, textTransform: "none", whiteSpace: "nowrap", flexShrink: 0 }}
               >
-                {busy ? "Working…" : isPending ? "Approve & open PR" : "Retry"}
+                {busy ? "Working…" : isPending ? (isUpdate ? "Approve & update PR" : "Approve & open PR") : "Retry"}
               </Button>
             </Stack>
           )}
