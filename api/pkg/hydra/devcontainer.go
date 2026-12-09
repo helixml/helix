@@ -99,6 +99,13 @@ type DevContainerManager struct {
 	creatingContainers map[string]chan struct{}
 	maxSandboxes       int
 
+	// fenceMu guards inflightCreates and destroyedSessions, which stop a
+	// create that is still running when its session is destroyed from
+	// starting a container afterwards (see create_fence.go).
+	fenceMu           sync.Mutex
+	inflightCreates   map[string]map[*inflightCreate]struct{}
+	destroyedSessions map[string]time.Time
+
 	// Golden build results, keyed by projectID. Persists after container deletion
 	// so the API can query the outcome.
 	goldenBuildResults   map[string]*GoldenBuildResult
@@ -572,6 +579,12 @@ func (dm *DevContainerManager) CreateDevContainer(ctx context.Context, req *Crea
 		return nil, err
 	}
 
+	ctx, endCreate, err := dm.beginCreate(ctx, req.SessionID)
+	if err != nil {
+		return nil, err
+	}
+	defer endCreate()
+
 	// Resolve registry-based image ref if available
 	// This maps "helix-sway:abc123" to "ghcr.io/helixml/helix-sway:abc123"
 	// when the sandbox has pulled images from registry
@@ -805,6 +818,9 @@ func (dm *DevContainerManager) CreateDevContainer(ctx context.Context, req *Crea
 			}
 		}
 
+		if err := dm.abortIfDestroyed(dockerClient, req.SessionID, ""); err != nil {
+			return nil, err
+		}
 		if err := dockerClient.ContainerStart(dockerCtx, existingContainer.ID, container.StartOptions{}); err != nil {
 			// Failed to start - remove and create new
 			log.Warn().Err(err).
@@ -812,6 +828,9 @@ func (dm *DevContainerManager) CreateDevContainer(ctx context.Context, req *Crea
 				Msg("Failed to start existing container, removing and creating new")
 			dockerClient.ContainerRemove(dockerCtx, existingContainer.ID, container.RemoveOptions{Force: true})
 		} else {
+			if err := dm.abortIfDestroyed(dockerClient, req.SessionID, existingContainer.ID); err != nil {
+				return nil, err
+			}
 			// Started successfully - get updated info and return
 			inspect, err := dockerClient.ContainerInspect(dockerCtx, existingContainer.ID)
 			if err != nil {
@@ -910,11 +929,19 @@ func (dm *DevContainerManager) CreateDevContainer(ctx context.Context, req *Crea
 		Str("container_name", req.ContainerName).
 		Msg("Container created, starting...")
 
+	// A destroy may have run while this create was in flight; never start a
+	// container for a destroyed session.
+	if err := dm.abortIfDestroyed(dockerClient, req.SessionID, resp.ID); err != nil {
+		return nil, err
+	}
 	// Start container
 	if err := dockerClient.ContainerStart(dockerCtx, resp.ID, container.StartOptions{}); err != nil {
 		// Cleanup on failure
 		dockerClient.ContainerRemove(dockerCtx, resp.ID, container.RemoveOptions{Force: true})
 		return nil, fmt.Errorf("failed to start container: %w", err)
+	}
+	if err := dm.abortIfDestroyed(dockerClient, req.SessionID, resp.ID); err != nil {
+		return nil, err
 	}
 
 	// Get container IP from inspection
@@ -2556,6 +2583,11 @@ func (dm *DevContainerManager) ReconcileGC(ctx context.Context, req GCReconcileR
 		liveSpecTasks[id] = true
 	}
 
+	dbLiveSessions := make(map[string]bool, len(liveSessions))
+	for id := range liveSessions {
+		dbLiveSessions[id] = true
+	}
+
 	// Union in sessions whose tracked container is still running
 	// (belt-and-braces against a stale database live-set).
 	running, gone := dm.runningTrackedSessions(ctx)
@@ -2604,7 +2636,7 @@ func (dm *DevContainerManager) ReconcileGC(ctx context.Context, req GCReconcileR
 	resp.FileCopyDirsSkipped = fSkipped
 
 	// Stopped containers and their docker-data volumes of dead sessions.
-	resp.ContainersReaped, resp.VolumesReaped = dm.reconcileOrphanDockerResources(ctx, liveSessions, grace, req.DryRun)
+	resp.ContainersReaped, resp.VolumesReaped = dm.reconcileOrphanDockerResources(ctx, liveSessions, dbLiveSessions, grace, req.DryRun)
 
 	// Instance disks of dead sessions, after their containers are gone.
 	resp.InstanceDisksReaped, resp.InstanceDisksSkipped = ReconcileOrphanInstanceDisks(ctx, liveSessions, grace, req.DryRun)

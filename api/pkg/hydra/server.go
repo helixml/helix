@@ -474,6 +474,17 @@ func (s *Server) handleCreateDevContainer(w http.ResponseWriter, r *http.Request
 			Str("session_id", req.SessionID).
 			Str("container_name", req.ContainerName).
 			Msg("Failed to create dev container")
+		var inUse *BotHomeInUseError
+		if errors.As(err, &inUse) {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusConflict)
+			json.NewEncoder(w).Encode(CreateDevContainerConflict{
+				Error:                  fmt.Sprintf("failed to create dev container: %s", err),
+				BotHomeKey:             inUse.Key,
+				BotHomeHolderSessionID: inUse.HolderSessionID,
+			})
+			return
+		}
 		status := http.StatusInternalServerError
 		var capacityErr *DiskCapacityError
 		if errors.As(err, &capacityErr) {

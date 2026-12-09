@@ -32,6 +32,10 @@ func (dm *DevContainerManager) DestroyDevContainer(ctx context.Context, sessionI
 		return nil, fmt.Errorf("invalid spec task id %q", specTaskID)
 	}
 
+	// First stop any create of this session that is still running, so it
+	// cannot start a container after the cleanup below.
+	dm.fenceCreates(ctx, sessionID)
+
 	resp, err := dm.DeleteDevContainer(ctx, sessionID)
 	if err != nil {
 		return nil, err
