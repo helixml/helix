@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
 	"net/http"
@@ -34,6 +35,10 @@ var antigravitySettings = map[string]interface{}{
 	"auth":      map[string]interface{}{"type": "oauth-personal"},
 	"telemetry": map[string]interface{}{"enabled": false},
 }
+
+// errAntigravityReconnectRequired is the API's answer when Google has revoked
+// the stored sign-in.
+var errAntigravityReconnectRequired = errors.New("Google no longer accepts this account's Antigravity sign-in; reconnect Google in Account settings")
 
 // antigravityToken mirrors antigravity-acp's acp_token.json.
 type antigravityToken struct {
@@ -105,6 +110,19 @@ func (d *SettingsDaemon) syncAntigravityCredentials() {
 		}
 	}
 	credentials, err := d.fetchAntigravityCredentials()
+	if errors.Is(err, errAntigravityReconnectRequired) {
+		// The agent cannot start with this account; say so on the session
+		// once rather than leave the turn waiting for an agent that never
+		// registers.
+		if !d.antigravityReconnectReported {
+			if reportErr := d.reportAgentStartupError(err); reportErr != nil {
+				log.Printf("Failed to report Antigravity sign-in error: %v", reportErr)
+			} else {
+				d.antigravityReconnectReported = true
+			}
+		}
+		return
+	}
 	if err != nil {
 		log.Printf("Failed to fetch Antigravity credentials: %v", err)
 		return
@@ -140,6 +158,9 @@ func (d *SettingsDaemon) fetchAntigravityCredentials() (*antigravityCredentials,
 		return nil, err
 	}
 	defer resp.Body.Close()
+	if resp.StatusCode == http.StatusConflict {
+		return nil, errAntigravityReconnectRequired
+	}
 	if resp.StatusCode != http.StatusOK {
 		return nil, fmt.Errorf("status %d", resp.StatusCode)
 	}

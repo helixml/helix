@@ -159,3 +159,37 @@ func TestAntigravitySyncRefusesForeignToken(t *testing.T) {
 	assert.True(t, os.IsNotExist(err))
 	assert.Nil(t, daemon.generateAgentServerConfig())
 }
+
+// When Google has revoked the sign-in, the session gets one clear startup
+// error and the agent is never registered.
+func TestAntigravityRevokedSignInIsReportedOnce(t *testing.T) {
+	useTempAntigravityHome(t)
+	var reports []string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/v1/sessions/ses_1/antigravity-credentials":
+			http.Error(w, "reconnect", http.StatusConflict)
+		case "/api/v1/sessions/ses_1/agent-startup-error":
+			var body struct {
+				Error string `json:"error"`
+			}
+			require.NoError(t, json.NewDecoder(r.Body).Decode(&body))
+			reports = append(reports, body.Error)
+		}
+	}))
+	t.Cleanup(server.Close)
+	daemon := &SettingsDaemon{
+		httpClient:                       server.Client(),
+		apiURL:                           server.URL,
+		sessionID:                        "ses_1",
+		antigravitySubscriptionAvailable: true,
+		codeAgentConfig:                  &CodeAgentConfig{Runtime: "antigravity_cli"},
+	}
+
+	daemon.syncAntigravityCredentials()
+	daemon.syncAntigravityCredentials()
+
+	require.Len(t, reports, 1)
+	assert.Contains(t, reports[0], "reconnect Google")
+	assert.Nil(t, daemon.generateAgentServerConfig())
+}

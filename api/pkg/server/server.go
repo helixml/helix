@@ -22,7 +22,6 @@ import (
 	"github.com/gorilla/websocket"
 	"github.com/rs/zerolog/log"
 	"gocloud.dev/blob"
-	"golang.org/x/oauth2"
 	"golang.org/x/sync/singleflight"
 
 	api_skill "github.com/helixml/helix/api/pkg/agent/skill/api_skills"
@@ -138,8 +137,8 @@ type HelixAPIServer struct {
 	// system prompt changes so the helix-org layer can flag any Bot backed
 	// by that App as needing a sandbox restart. nil when helix-org is off.
 	orgAgentConfigChanged func(ctx context.Context, appID string)
-	// antigravityCodeExchange replaces the Google token exchange in tests.
-	antigravityCodeExchange func(ctx context.Context, code, verifier string) (*oauth2.Token, error)
+	// antigravityGoogle replaces Google's OAuth API in tests.
+	antigravityGoogle antigravityGoogle
 	// attestations mints and verifies identity attestations.
 	attestations                *attestation.Signer
 	Stripe                      *stripe.Stripe

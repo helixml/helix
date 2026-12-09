@@ -129,8 +129,15 @@ export default function AntigravitySubscriptionConnect({ enableForOrgId }: Props
   )
 
   if (subscription?.id && !open) {
+    // Google revoked the sign-in: signing in again replaces it.
+    const needsReconnect = subscription.status !== 'active'
     return (
-      <>
+      <Stack direction="row" spacing={1}>
+        {needsReconnect && (
+          <Button size="small" variant="outlined" onClick={openDialog} sx={actionSx}>
+            Reconnect
+          </Button>
+        )}
         <Button
           size="small"
           color="error"
@@ -142,7 +149,7 @@ export default function AntigravitySubscriptionConnect({ enableForOrgId }: Props
           Disconnect
         </Button>
         {disconnectDialog}
-      </>
+      </Stack>
     )
   }
 

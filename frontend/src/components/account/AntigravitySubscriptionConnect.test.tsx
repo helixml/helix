@@ -101,4 +101,19 @@ describe('AntigravitySubscriptionConnect', () => {
 
     expect(deleteMutate).toHaveBeenCalledWith('gsub_1', expect.any(Object))
   })
+
+  it('offers to reconnect when Google revoked the sign-in', () => {
+    subscriptions = [{ id: 'gsub_1', owner_type: 'user', owner_id: 'usr_1', status: 'error' }]
+    renderConnect()
+    fireEvent.click(screen.getByRole('button', { name: 'Reconnect' }))
+
+    expect(startLoginMutate).toHaveBeenCalledTimes(1)
+  })
+
+  it('does not offer to reconnect a working sign-in', () => {
+    subscriptions = [{ id: 'gsub_1', owner_type: 'user', owner_id: 'usr_1', status: 'active' }]
+    renderConnect()
+
+    expect(screen.queryByRole('button', { name: 'Reconnect' })).not.toBeInTheDocument()
+  })
 })
