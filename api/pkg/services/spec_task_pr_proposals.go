@@ -157,11 +157,33 @@ func (s *PRProposalService) propose(ctx context.Context, owner proposalOwner, in
 		title = owner.task.Name
 	}
 
+	// Serialize proposals for one branch, so two calls racing on it cannot
+	// both create a proposal (or two updates of the same pull request).
+	var p *types.SpecTaskPRProposal
+	ask := false
+	err = s.git.WithRepoLock("pr-propose:"+repo.ID+":"+head, func() error {
+		var err error
+		p, ask, err = s.recordProposal(ctx, owner, repo, head, base, title, in)
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	if ask {
+		return s.afterProposed(ctx, owner, p)
+	}
+	return p, nil
+}
+
+// recordProposal refines the branch's undecided proposal or creates a new
+// one. ask reports whether the user (or auto-approval) must now decide it.
+// Called under the branch's proposal lock.
+func (s *PRProposalService) recordProposal(ctx context.Context, owner proposalOwner, repo *types.GitRepository, head, base, title string, in ProposePRInput) (_ *types.SpecTaskPRProposal, ask bool, _ error) {
 	filter := owner.filter()
 	filter.RepositoryID, filter.HeadBranch = repo.ID, head
 	existing, err := s.store.ListSpecTaskPRProposals(ctx, &filter)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	// A proposal still waiting on the user is refined in place; so is a
 	// failed update, which the agent may simply restate.
@@ -173,7 +195,7 @@ func (s *PRProposalService) propose(ctx context.Context, owner proposalOwner, in
 		if p.UpdatesProposalID != "" && !s.updateTargetStillOpen(ctx, owner, repo.ID, existing, p) {
 			// Its pull request merged or closed; nothing is left to edit.
 			if err := s.closeStaleUpdate(ctx, p); err != nil {
-				return nil, err
+				return nil, false, err
 			}
 			continue
 		}
@@ -188,15 +210,15 @@ func (s *PRProposalService) propose(ctx context.Context, owner proposalOwner, in
 		p.Status = types.PRProposalStatusPending
 		ok, err := s.store.UpdateSpecTaskPRProposal(ctx, p, from)
 		if err != nil {
-			return nil, err
+			return nil, false, err
 		}
 		if !ok {
-			return nil, conflictingProposal("proposal %s was decided while being updated; check its status", p.ID)
+			return nil, false, conflictingProposal("proposal %s was decided while being updated; check its status", p.ID)
 		}
 		if retryableUpdate {
-			return s.afterProposed(ctx, owner, p)
+			return p, true, nil
 		}
-		return p, nil
+		return p, false, nil
 	}
 	var updates *types.SpecTaskPRProposal
 	for _, p := range existing {
@@ -205,7 +227,7 @@ func (s *PRProposalService) propose(ctx context.Context, owner proposalOwner, in
 		}
 		switch p.Status {
 		case types.PRProposalStatusApproved, types.PRProposalStatusFailed:
-			return nil, conflictingProposal("a proposal for %s is already approved (%s); push your commits to %s and Helix will open the pull request", head, p.ID, head)
+			return nil, false, conflictingProposal("a proposal for %s is already approved (%s); push your commits to %s and Helix will open the pull request", head, p.ID, head)
 		case types.PRProposalStatusOpened:
 			if s.openedPRStillOpen(ctx, owner, repo.ID, p) {
 				updates = p
@@ -229,7 +251,7 @@ func (s *PRProposalService) propose(ctx context.Context, owner proposalOwner, in
 		// The pull request is already open: this proposal changes its title
 		// and description, which the user approved when it was opened.
 		if updates.PRNumber == 0 {
-			return nil, conflictingProposal("pull request %s is open from %s but its number is not known yet; try again shortly", updates.PRURL, head)
+			return nil, false, conflictingProposal("pull request %s is open from %s but its number is not known yet; try again shortly", updates.PRURL, head)
 		}
 		p.BaseBranch = updates.BaseBranch
 		p.UpdatesProposalID = updates.ID
@@ -237,9 +259,9 @@ func (s *PRProposalService) propose(ctx context.Context, owner proposalOwner, in
 	}
 	owner.stamp(p)
 	if err := s.store.CreateSpecTaskPRProposal(ctx, p); err != nil {
-		return nil, err
+		return nil, false, err
 	}
-	return s.afterProposed(ctx, owner, p)
+	return p, true, nil
 }
 
 // afterProposed auto-approves a proposal when its owner allows that, and
@@ -695,19 +717,25 @@ func (s *PRProposalService) applyUpdate(ctx context.Context, p *types.SpecTaskPR
 	if err := s.git.UpdatePullRequest(ctx, repo.ID, p.PRNumber, p.Title, body, p.DecidedBy); err != nil {
 		return s.markFailed(ctx, p, fmt.Errorf("update pull request #%d: %w", p.PRNumber, err))
 	}
+	// The pull request is edited: from here on, report success to the
+	// approver and the agent even if recording it fails. Left approved, the
+	// next push or reconcile applies the same edit again.
+	k, v := owner.logKey()
 	p.Status, p.Error = types.PRProposalStatusOpened, ""
 	if ok, err := s.store.UpdateSpecTaskPRProposal(ctx, p, types.PRProposalStatusApproved); err != nil || !ok {
-		return fmt.Errorf("record update of pull request #%d on proposal %s (updated=%v): %w", p.PRNumber, p.ID, ok, err)
+		log.Error().Err(err).Str(k, v).Str("proposal_id", p.ID).Bool("updated", ok).
+			Msg("pr proposal: pull request updated but recording it on the proposal failed")
 	}
-	opened, err := s.store.GetSpecTaskPRProposal(ctx, p.UpdatesProposalID)
-	if err != nil {
-		return fmt.Errorf("get proposal %s: %w", p.UpdatesProposalID, err)
+	if opened, err := s.store.GetSpecTaskPRProposal(ctx, p.UpdatesProposalID); err != nil {
+		log.Error().Err(err).Str(k, v).Str("proposal_id", p.UpdatesProposalID).
+			Msg("pr proposal: pull request updated but its opening proposal could not be loaded")
+	} else {
+		opened.Title, opened.Body = p.Title, p.Body
+		if _, err := s.store.UpdateSpecTaskPRProposal(ctx, opened, types.PRProposalStatusOpened); err != nil {
+			log.Error().Err(err).Str(k, v).Str("proposal_id", opened.ID).
+				Msg("pr proposal: pull request updated but recording its new title and description failed")
+		}
 	}
-	opened.Title, opened.Body = p.Title, p.Body
-	if _, err := s.store.UpdateSpecTaskPRProposal(ctx, opened, types.PRProposalStatusOpened); err != nil {
-		return fmt.Errorf("record new title and description on proposal %s: %w", opened.ID, err)
-	}
-	k, v := owner.logKey()
 	log.Info().Str(k, v).Str("proposal_id", p.ID).Int("pr_number", p.PRNumber).
 		Str("pr_url", p.PRURL).Msg("pr proposal: pull request title and description updated")
 	return nil

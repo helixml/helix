@@ -29,6 +29,11 @@ type proposalStore struct {
 	proposals   map[string]*types.SpecTaskPRProposal
 	dismissed   []string
 	taskUpdates int
+	// failUpdates makes UpdateSpecTaskPRProposal fail for these proposal ids.
+	failUpdates map[string]bool
+	// onOwnerList, if set, runs after an owner-scoped proposal list (the one
+	// propose decides from) has taken its snapshot, outside the store lock.
+	onOwnerList func()
 }
 
 func clone[T any](v *T) *T { c := *v; return &c }
@@ -96,6 +101,9 @@ func (s *proposalStore) GetSpecTaskPRProposal(_ context.Context, id string) (*ty
 	return clone(p), nil
 }
 func (s *proposalStore) ListSpecTaskPRProposals(_ context.Context, f *types.SpecTaskPRProposalFilter) ([]*types.SpecTaskPRProposal, error) {
+	if s.onOwnerList != nil && (f.SpecTaskID != "" || f.OrgBotID != "") && f.HeadBranch != "" {
+		defer s.onOwnerList() // after the snapshot is taken and the lock released
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	var out []*types.SpecTaskPRProposal
@@ -122,6 +130,9 @@ func (s *proposalStore) ListSpecTaskPRProposals(_ context.Context, f *types.Spec
 func (s *proposalStore) UpdateSpecTaskPRProposal(_ context.Context, p *types.SpecTaskPRProposal, from ...types.SpecTaskPRProposalStatus) (bool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.failUpdates[p.ID] {
+		return false, errors.New("database unavailable")
+	}
 	cur, ok := s.proposals[p.ID]
 	if !ok {
 		return false, nil
@@ -802,4 +813,57 @@ func (s *PRProposalSuite) TestClosedPRBranchIsProposedAsANewPR() {
 	s.Require().NoError(err)
 	s.Empty(p.UpdatesProposalID, "a merged PR cannot be edited; a new one is proposed")
 	s.NotEqual(opened.ID, p.ID)
+}
+
+// Two proposes racing on an open PR's branch must not both create an update:
+// both would be approvable and flip the PR's text back and forth.
+func (s *PRProposalSuite) TestConcurrentUpdatesOfOnePRCreateOneProposal() {
+	s.openFirstPR()
+	// Hold each propose just after it lists the branch's proposals until the
+	// other has listed too, so without serialization both decide from the
+	// same snapshot.
+	var arrived sync.WaitGroup
+	arrived.Add(2)
+	s.store.onOwnerList = func() {
+		arrived.Done()
+		done := make(chan struct{})
+		go func() { arrived.Wait(); close(done) }()
+		select {
+		case <-done:
+		case <-time.After(300 * time.Millisecond):
+		}
+	}
+	var wg sync.WaitGroup
+	for _, title := range []string{"Title A", "Title B"} {
+		wg.Add(1)
+		go func(title string) {
+			defer wg.Done()
+			_, err := s.propose(ProposePRInput{Title: title})
+			s.NoError(err)
+		}(title)
+	}
+	wg.Wait()
+	s.store.onOwnerList = nil
+
+	pending, err := s.store.ListSpecTaskPRProposals(s.ctx, &types.SpecTaskPRProposalFilter{
+		Statuses: []types.SpecTaskPRProposalStatus{types.PRProposalStatusPending},
+	})
+	s.Require().NoError(err)
+	s.Len(pending, 1, "the second propose refines the first update instead of creating another")
+}
+
+// Once the provider has edited the PR, a failure to record it must not
+// report the approval as failed or keep the agent from hearing about it.
+func (s *PRProposalSuite) TestUpdateReportedEvenIfRecordingFails() {
+	opened := s.openFirstPR()
+	update, err := s.propose(ProposePRInput{Title: "New title"})
+	s.Require().NoError(err)
+	s.store.failUpdates = map[string]bool{opened.ID: true}
+
+	decided, err := s.svc.Decide(s.ctx, s.user, update.ID, &types.PRProposalDecisionRequest{Decision: types.PRProposalDecisionApprove})
+	s.Require().NoError(err, "the pull request was edited, so the approval succeeded")
+	s.Equal(types.PRProposalStatusOpened, decided.Status)
+	s.Require().Len(s.provider.updated, 1)
+	s.Require().Len(s.messages, 1)
+	s.Contains(s.messages[0], "Pull request description updated")
 }
