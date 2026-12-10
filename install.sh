@@ -1253,16 +1253,21 @@ install_nvidia_persistenced_overrides() {
         echo "Configured needrestart not to restart nvidia-persistenced"
     fi
     if command -v systemctl &> /dev/null && systemctl cat nvidia-persistenced.service &> /dev/null; then
-        sudo mkdir -p /etc/systemd/system/nvidia-persistenced.service.d
-        sudo tee /etc/systemd/system/nvidia-persistenced.service.d/50-helix-keep-rundir.conf >/dev/null <<'NVPD_DROPIN'
-# Installed by Helix install.sh: keep /run/nvidia-persistenced across restarts
+        local dropin=/etc/systemd/system/nvidia-persistenced.service.d/50-helix-keep-rundir.conf
+        local content='# Installed by Helix install.sh: keep /run/nvidia-persistenced across restarts
 # so GPU sandboxes that bind the directory see the new socket.
 [Service]
 ExecStartPre=/bin/mkdir -p /run/nvidia-persistenced
-ExecStopPost=
-NVPD_DROPIN
-        sudo systemctl daemon-reload
-        echo "Configured nvidia-persistenced to keep /run/nvidia-persistenced across restarts"
+ExecStopPost='
+        if [ "$(cat "$dropin" 2>/dev/null)" != "$content" ]; then
+            sudo mkdir -p "$(dirname "$dropin")"
+            printf '%s\n' "$content" | sudo tee "$dropin" >/dev/null
+            sudo systemctl daemon-reload
+            # The running daemon created the directory and removes it when it
+            # stops, so restart it once now, before the sandbox binds it.
+            sudo systemctl try-restart nvidia-persistenced.service || true
+            echo "Configured nvidia-persistenced to keep /run/nvidia-persistenced across restarts"
+        fi
     fi
 }
 
