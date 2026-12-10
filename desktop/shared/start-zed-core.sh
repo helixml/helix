@@ -346,6 +346,8 @@ run_zed_restart_loop() {
         # Every launch is a fresh ACP session and therefore a fresh one-shot
         # MCP registration by the agent. Re-verify before each one.
         wait_for_mcp_endpoints
+        # Re-read: settings-sync-daemon appends repos hot-plugged mid-session.
+        read_zed_folders
         echo "Launching Zed..."
         # Zed's UI stays in the display tier. Zed starts ACP agents, MCP
         # servers, terminals and tasks through $SHELL, which puts them and

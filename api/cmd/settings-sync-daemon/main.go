@@ -15,6 +15,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/fsnotify/fsnotify"
@@ -77,6 +78,9 @@ type SettingsDaemon struct {
 	helixSettings         map[string]interface{}
 	helixSettingsBaseline map[string]interface{} // Pre-injection snapshot for deepEqual comparison
 	userOverrides         map[string]interface{}
+
+	// repoSyncMu keeps one repository hot-plug pass running at a time.
+	repoSyncMu sync.Mutex
 }
 
 // CodeAgentConfig mirrors the API response structure for code agent configuration
@@ -155,6 +159,7 @@ type helixConfigResponse struct {
 	CodeAgentConfig             *CodeAgentConfig       `json:"code_agent_config"`
 	ClaudeSubscriptionAvailable bool                   `json:"claude_subscription_available,omitempty"`
 	CodexSubscriptionAvailable  bool                   `json:"codex_subscription_available,omitempty"`
+	Repositories                []helixRepository      `json:"repositories"`
 }
 
 type zedConfigFetchError struct {
@@ -1526,6 +1531,7 @@ func (d *SettingsDaemon) syncFromHelix() error {
 	// gsettings may fail if dconf is not available (e.g. not yet inside dbus-run-session)
 	// or if the setting is unsupported on this distro — we just log and move on.
 	d.applyGNOMEColorScheme(config.ColorScheme)
+	d.syncRepositories(config.Repositories)
 
 	return d.writeSettings(d.helixSettings)
 }
@@ -2439,6 +2445,7 @@ func (d *SettingsDaemon) checkHelixUpdates() error {
 	// the case where the WS subscriber missed a config_changed event during
 	// a reconnect: without this, GNOME stays on the old theme indefinitely.
 	d.applyGNOMEColorScheme(config.ColorScheme)
+	d.syncRepositories(config.Repositories)
 
 	// Build new helix settings from defaults + API response
 	newHelixSettings := helixDefaults()

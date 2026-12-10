@@ -987,6 +987,10 @@ func (s *HelixAPIServer) updateProject(_ http.ResponseWriter, r *http.Request) (
 		}
 	}
 
+	if req.Skills != nil {
+		s.publishProjectConfigChanged(r.Context(), projectID, configChangedFieldMCP)
+	}
+
 	return project, nil
 }
 
@@ -1401,6 +1405,8 @@ func (s *HelixAPIServer) attachRepositoryToProject(_ http.ResponseWriter, r *htt
 		Str("repo_id", repoID).
 		Msg("repository attached to project successfully")
 
+	s.publishProjectConfigChanged(r.Context(), projectID, configChangedFieldRepositories)
+
 	return map[string]string{"message": "repository attached successfully"}, nil
 }
 
@@ -1502,6 +1508,8 @@ func (s *HelixAPIServer) detachRepositoryFromProject(_ http.ResponseWriter, r *h
 		Str("project_id", projectID).
 		Str("repo_id", repoID).
 		Msg("repository detached from project successfully")
+
+	s.publishProjectConfigChanged(r.Context(), projectID, configChangedFieldRepositories)
 
 	return map[string]string{"message": "repository detached successfully"}, nil
 }
@@ -3354,6 +3362,10 @@ func (s *HelixAPIServer) applyProject(_ http.ResponseWriter, r *http.Request) (*
 				return nil, system.NewHTTPError500(fmt.Sprintf("failed to save project code-agent config: %v", err))
 			}
 		}
+	}
+
+	if !wasCreated {
+		s.publishProjectConfigChanged(r.Context(), project.ID, configChangedFieldRepositories)
 	}
 
 	return &types.ProjectApplyResponse{

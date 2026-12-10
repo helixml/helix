@@ -2005,6 +2005,16 @@ definitions:
       hostname:
         type: string
     type: object
+  server.AddSessionWorktreeRequest:
+    properties:
+      path:
+        type: string
+    type: object
+  server.AddSessionWorktreeResponse:
+    properties:
+      status:
+        type: string
+    type: object
   server.AdminCreateServiceAccountRequest:
     properties:
       display_name:
@@ -4016,22 +4026,22 @@ definitions:
     enum:
     - cron
     - webhook
-    - local
     - slack
-    - github
+    - local
     - gitlab
-    - helix_events
     - email
+    - helix_events
+    - github
     type: string
     x-enum-varnames:
     - KindCron
     - KindWebhook
-    - KindLocal
     - KindSlack
-    - KindGitHub
+    - KindLocal
     - KindGitLab
-    - KindHelixEvents
     - KindEmail
+    - KindHelixEvents
+    - KindGitHub
   transport.ResolvedActivation:
     properties:
       address:
@@ -16416,6 +16426,13 @@ definitions:
       language_models:
         additionalProperties: true
         type: object
+      repositories:
+        description: |-
+          Repositories are the project's currently attached repos. The daemon
+          clones any missing ones so repos attached mid-session hot-plug in.
+        items:
+          $ref: '#/definitions/types.ZedRepository'
+        type: array
       theme:
         type: string
       version:
@@ -16453,6 +16470,13 @@ definitions:
       thread_count:
         type: integer
       zed_instance_id:
+        type: string
+    type: object
+  types.ZedRepository:
+    properties:
+      id:
+        type: string
+      name:
         type: string
     type: object
   websearch.AnswerRequest:
@@ -30939,6 +30963,52 @@ paths:
       summary: Check uncommitted / unpushed git state in a session's desktop container
       tags:
       - sessions
+  /api/v1/sessions/{id}/worktrees:
+    post:
+      consumes:
+      - application/json
+      description: Called by the desktop's settings-sync-daemon after cloning a repo
+        attached to the project mid-session. Sends add_worktree to the connected Zed.
+      parameters:
+      - description: Session ID
+        in: path
+        name: id
+        required: true
+        type: string
+      - description: Directory under the desktop work dir
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/server.AddSessionWorktreeRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/server.AddSessionWorktreeResponse'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/system.HTTPError'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/system.HTTPError'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/system.HTTPError'
+        "409":
+          description: Conflict
+          schema:
+            $ref: '#/definitions/system.HTTPError'
+      security:
+      - BearerAuth: []
+      summary: Open a hot-plugged repo in the session's Zed
+      tags:
+      - Sessions
   /api/v1/sessions/{id}/zed-config:
     get:
       consumes:

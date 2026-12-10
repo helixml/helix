@@ -21520,6 +21520,76 @@ const docTemplate = `{
                 }
             }
         },
+        "/api/v1/sessions/{id}/worktrees": {
+            "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Called by the desktop's settings-sync-daemon after cloning a repo attached to the project mid-session. Sends add_worktree to the connected Zed.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Sessions"
+                ],
+                "summary": "Open a hot-plugged repo in the session's Zed",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Session ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "Directory under the desktop work dir",
+                        "name": "request",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/server.AddSessionWorktreeRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/server.AddSessionWorktreeResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/system.HTTPError"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/system.HTTPError"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/system.HTTPError"
+                        }
+                    },
+                    "409": {
+                        "description": "Conflict",
+                        "schema": {
+                            "$ref": "#/definitions/system.HTTPError"
+                        }
+                    }
+                }
+            }
+        },
         "/api/v1/sessions/{id}/zed-config": {
             "get": {
                 "security": [
@@ -29058,6 +29128,22 @@ const docTemplate = `{
                 }
             }
         },
+        "server.AddSessionWorktreeRequest": {
+            "type": "object",
+            "properties": {
+                "path": {
+                    "type": "string"
+                }
+            }
+        },
+        "server.AddSessionWorktreeResponse": {
+            "type": "object",
+            "properties": {
+                "status": {
+                    "type": "string"
+                }
+            }
+        },
         "server.AdminCreateServiceAccountRequest": {
             "type": "object",
             "properties": {
@@ -31941,22 +32027,22 @@ const docTemplate = `{
             "enum": [
                 "cron",
                 "webhook",
-                "local",
                 "slack",
-                "github",
+                "local",
                 "gitlab",
+                "email",
                 "helix_events",
-                "email"
+                "github"
             ],
             "x-enum-varnames": [
                 "KindCron",
                 "KindWebhook",
-                "KindLocal",
                 "KindSlack",
-                "KindGitHub",
+                "KindLocal",
                 "KindGitLab",
+                "KindEmail",
                 "KindHelixEvents",
-                "KindEmail"
+                "KindGitHub"
             ]
         },
         "transport.ResolvedActivation": {
@@ -48528,6 +48614,13 @@ const docTemplate = `{
                     "type": "object",
                     "additionalProperties": true
                 },
+                "repositories": {
+                    "description": "Repositories are the project's currently attached repos. The daemon\nclones any missing ones so repos attached mid-session hot-plug in.",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/types.ZedRepository"
+                    }
+                },
                 "theme": {
                     "type": "string"
                 },
@@ -48583,6 +48676,17 @@ const docTemplate = `{
                     "type": "integer"
                 },
                 "zed_instance_id": {
+                    "type": "string"
+                }
+            }
+        },
+        "types.ZedRepository": {
+            "type": "object",
+            "properties": {
+                "id": {
+                    "type": "string"
+                },
+                "name": {
                     "type": "string"
                 }
             }

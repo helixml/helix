@@ -1334,6 +1334,14 @@ export interface ServerAddDomainRequest {
   hostname?: string;
 }
 
+export interface ServerAddSessionWorktreeRequest {
+  path?: string;
+}
+
+export interface ServerAddSessionWorktreeResponse {
+  status?: string;
+}
+
 export interface ServerAdminCreateServiceAccountRequest {
   display_name?: string;
   /**
@@ -2603,12 +2611,12 @@ export enum TransportFieldType {
 export enum TransportKind {
   KindCron = "cron",
   KindWebhook = "webhook",
-  KindLocal = "local",
   KindSlack = "slack",
-  KindGitHub = "github",
+  KindLocal = "local",
   KindGitLab = "gitlab",
-  KindHelixEvents = "helix_events",
   KindEmail = "email",
+  KindHelixEvents = "helix_events",
+  KindGitHub = "github",
 }
 
 export interface TransportResolvedActivation {
@@ -10414,6 +10422,11 @@ export interface TypesZedConfigResponse {
   context_servers?: Record<string, any>;
   external_sync?: Record<string, any>;
   language_models?: Record<string, any>;
+  /**
+   * Repositories are the project's currently attached repos. The daemon
+   * clones any missing ones so repos attached mid-session hot-plug in.
+   */
+  repositories?: TypesZedRepository[];
   theme?: string;
   /** Unix timestamp of app config update */
   version?: number;
@@ -10436,6 +10449,11 @@ export interface TypesZedInstanceStatus {
   status?: string;
   thread_count?: number;
   zed_instance_id?: string;
+}
+
+export interface TypesZedRepository {
+  id?: string;
+  name?: string;
 }
 
 export interface WebsearchAnswerRequest {
@@ -20896,6 +20914,26 @@ export class Api<SecurityDataType extends unknown> extends HttpClient<SecurityDa
         path: `/api/v1/sessions/${id}/workspace-status`,
         method: "GET",
         secure: true,
+        format: "json",
+        ...params,
+      }),
+
+    /**
+     * @description Called by the desktop's settings-sync-daemon after cloning a repo attached to the project mid-session. Sends add_worktree to the connected Zed.
+     *
+     * @tags Sessions
+     * @name V1SessionsWorktreesCreate
+     * @summary Open a hot-plugged repo in the session's Zed
+     * @request POST:/api/v1/sessions/{id}/worktrees
+     * @secure
+     */
+    v1SessionsWorktreesCreate: (id: string, request: ServerAddSessionWorktreeRequest, params: RequestParams = {}) =>
+      this.request<ServerAddSessionWorktreeResponse, SystemHTTPError>({
+        path: `/api/v1/sessions/${id}/worktrees`,
+        method: "POST",
+        body: request,
+        secure: true,
+        type: ContentType.Json,
         format: "json",
         ...params,
       }),

@@ -1615,6 +1615,7 @@ ADD --chmod=0755 desktop/ubuntu-config/start-gnome-bridge.sh /usr/local/bin/star
 ADD --chmod=0755 desktop/shared/helix-specs-create.sh /usr/local/bin/helix-specs-create.sh
 ADD --chmod=0755 desktop/shared/helix-git-hooks.sh /usr/local/bin/helix-git-hooks.sh
 ADD --chmod=0755 desktop/shared/helix-workspace-setup.sh /usr/local/bin/helix-workspace-setup.sh
+ADD --chmod=0755 desktop/shared/helix-hotplug-repo.sh /usr/local/bin/helix-hotplug-repo.sh
 ADD --chmod=0755 desktop/shared/helix-git-mtime.py /usr/local/bin/helix-git-mtime
 ADD --chmod=0755 desktop/shared/helix-chrome-devtools-mcp.sh /usr/local/bin/helix-chrome-devtools-mcp
 ADD --chmod=0755 desktop/shared/helix-browser.sh /usr/local/bin/helix-browser
