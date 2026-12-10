@@ -3202,8 +3202,9 @@ func (s *HelixAPIServer) applyProject(_ http.ResponseWriter, r *http.Request) (*
 		// must be api_key so GenerateZedMCPConfig writes agent.default_model
 		// (start-zed-helix.sh greps for that literal key before launching Zed).
 		credType := types.CodeAgentCredentialTypeAPIKey
-		if agentSpec.Credentials == "subscription" &&
-			(codeRuntime == types.CodeAgentRuntimeClaudeCode || codeRuntime == types.CodeAgentRuntimeCodexCLI) {
+		if (agentSpec.Credentials == "subscription" &&
+			(codeRuntime == types.CodeAgentRuntimeClaudeCode || codeRuntime == types.CodeAgentRuntimeCodexCLI)) ||
+			codeRuntime == types.CodeAgentRuntimeAntigravityCLI {
 			credType = types.CodeAgentCredentialTypeSubscription
 		}
 
@@ -3480,6 +3481,8 @@ func projectAgentRuntimeToTypes(runtime string) (types.AgentType, types.CodeAgen
 		return types.AgentTypeZedExternal, types.CodeAgentRuntimeGeminiCLI
 	case "codex_cli":
 		return types.AgentTypeZedExternal, types.CodeAgentRuntimeCodexCLI
+	case "antigravity_cli", "antigravity":
+		return types.AgentTypeZedExternal, types.CodeAgentRuntimeAntigravityCLI
 	case "goose_code":
 		return types.AgentTypeZedExternal, types.CodeAgentRuntimeGooseCode
 	case "opencode":

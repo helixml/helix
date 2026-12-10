@@ -177,7 +177,7 @@ var routePolicyDomains = map[string]string{
 	"service-connections": "git", "webhooks": "git",
 	"sessions": "sessions", "external-agents": "sessions", "zed": "sessions", "work-sessions": "sessions",
 	"ws": "sessions", "prompt-history": "sessions", "claude-subscriptions": "sessions",
-	"codex-subscriptions": "sessions", "attention-events": "sessions",
+	"codex-subscriptions": "sessions", "antigravity-subscriptions": "sessions", "attention-events": "sessions",
 	"spec-tasks": "spectasks", "clone-groups": "spectasks", "specs": "spectasks",
 	"projects": "projects", "samples": "projects", "sample-projects": "projects", "artifacts": "projects",
 	"public": "projects",

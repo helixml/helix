@@ -268,6 +268,11 @@ func acpUsageProviderAndModel(assistant *types.AssistantConfig) (string, string)
 		if model == "" {
 			model = "codex-subscription"
 		}
+	case types.CodeAgentRuntimeAntigravityCLI:
+		provider = "google"
+		if model == "" {
+			model = "antigravity-subscription"
+		}
 	default:
 		if provider == "" {
 			provider = strings.TrimSuffix(string(assistant.CodeAgentRuntime), "_cli")

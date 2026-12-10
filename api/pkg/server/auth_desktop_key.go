@@ -232,6 +232,7 @@ var desktopKeyMCPBackends = map[desktopKeyKind]map[string]bool{
 var sessionKeyOwnSessionWrites = append([]struct{ method, suffix string }{
 	{http.MethodPut, "/claude-credentials"},
 	{http.MethodPut, "/codex-credentials"},
+	{http.MethodPut, "/antigravity-credentials"},
 }, botInstanceSessionPaths...)
 
 // sandboxKeyOwnSandboxRoutes are the sub-routes of

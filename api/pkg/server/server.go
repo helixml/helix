@@ -137,6 +137,8 @@ type HelixAPIServer struct {
 	// system prompt changes so the helix-org layer can flag any Bot backed
 	// by that App as needing a sandbox restart. nil when helix-org is off.
 	orgAgentConfigChanged func(ctx context.Context, appID string)
+	// antigravityGoogle replaces Google's OAuth API in tests.
+	antigravityGoogle antigravityGoogle
 	// attestations mints and verifies identity attestations.
 	attestations                *attestation.Signer
 	Stripe                      *stripe.Stripe
@@ -1368,6 +1370,13 @@ func (apiServer *HelixAPIServer) registerRoutes(ctx context.Context) (*mux.Route
 	authRouter.HandleFunc("/codex-subscriptions/login/{sessionId}", system.Wrapper(apiServer.cancelCodexLogin)).Methods(http.MethodDelete)
 	userOrRunnerRouter.HandleFunc("/sessions/{id}/codex-credentials", system.Wrapper(apiServer.getSessionCodexCredentials)).Methods(http.MethodGet)
 	userOrRunnerRouter.HandleFunc("/sessions/{id}/codex-credentials", system.Wrapper(apiServer.updateSessionCodexCredentials)).Methods(http.MethodPut)
+	authRouter.HandleFunc("/antigravity-subscriptions", system.Wrapper(apiServer.listAntigravitySubscriptions)).Methods(http.MethodGet)
+	authRouter.HandleFunc("/antigravity-subscriptions/{id}", system.Wrapper(apiServer.getAntigravitySubscription)).Methods(http.MethodGet)
+	authRouter.HandleFunc("/antigravity-subscriptions/{id}", system.Wrapper(apiServer.deleteAntigravitySubscription)).Methods(http.MethodDelete)
+	authRouter.HandleFunc("/antigravity-subscriptions/oauth/start", system.Wrapper(apiServer.startAntigravityLogin)).Methods(http.MethodPost)
+	authRouter.HandleFunc("/antigravity-subscriptions/oauth/complete", system.Wrapper(apiServer.completeAntigravityLogin)).Methods(http.MethodPost)
+	userOrRunnerRouter.HandleFunc("/sessions/{id}/antigravity-credentials", system.Wrapper(apiServer.getSessionAntigravityCredentials)).Methods(http.MethodGet)
+	userOrRunnerRouter.HandleFunc("/sessions/{id}/antigravity-credentials", system.Wrapper(apiServer.updateSessionAntigravityCredentials)).Methods(http.MethodPut)
 
 	apiServer.registerAgentRoutes(authRouter, insecureRouter)
 

@@ -3490,6 +3490,181 @@
                 }
             }
         },
+        "/api/v1/antigravity-subscriptions": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "List the caller's Google (Antigravity) subscriptions and those of their organizations",
+                "tags": [
+                    "Antigravity"
+                ],
+                "summary": "List Antigravity subscriptions",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "array",
+                                    "items": {
+                                        "$ref": "#/components/schemas/types.AntigravitySubscription"
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v1/antigravity-subscriptions/oauth/complete": {
+            "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Exchange the authorization code Google showed (or the callback URL) for a refresh token and save it as the caller's Antigravity subscription",
+                "tags": [
+                    "Antigravity"
+                ],
+                "summary": "Complete a Google sign-in for Antigravity",
+                "requestBody": {
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "$ref": "#/components/schemas/types.CompleteAntigravityLoginRequest"
+                            }
+                        }
+                    },
+                    "description": "Login ID and authorization code",
+                    "required": true
+                },
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/types.AntigravitySubscription"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v1/antigravity-subscriptions/oauth/start": {
+            "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Return the Google sign-in URL and an opaque login_id to pass to oauth/complete",
+                "tags": [
+                    "Antigravity"
+                ],
+                "summary": "Start a Google sign-in for Antigravity",
+                "requestBody": {
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "$ref": "#/components/schemas/types.StartAntigravityLoginRequest"
+                            }
+                        }
+                    },
+                    "description": "Optional organization whose Antigravity runtime should be enabled"
+                },
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/types.StartAntigravityLoginResponse"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v1/antigravity-subscriptions/{id}": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "tags": [
+                    "Antigravity"
+                ],
+                "summary": "Get an Antigravity subscription",
+                "parameters": [
+                    {
+                        "description": "Subscription ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true,
+                        "schema": {
+                            "type": "string"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/types.AntigravitySubscription"
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            "delete": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "tags": [
+                    "Antigravity"
+                ],
+                "summary": "Delete an Antigravity subscription",
+                "parameters": [
+                    {
+                        "description": "Subscription ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true,
+                        "schema": {
+                            "type": "string"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "content": {
+                            "*/*": {
+                                "schema": {
+                                    "type": "object",
+                                    "additionalProperties": {
+                                        "type": "string"
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
         "/api/v1/api_keys": {
             "get": {
                 "security": [
@@ -23453,6 +23628,91 @@
                 }
             }
         },
+        "/api/v1/sessions/{id}/antigravity-credentials": {
+            "get": {
+                "security": [
+                    {
+                        "ApiKeyAuth": []
+                    }
+                ],
+                "tags": [
+                    "Antigravity"
+                ],
+                "summary": "Get Antigravity credentials for a session",
+                "parameters": [
+                    {
+                        "description": "Session ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true,
+                        "schema": {
+                            "type": "string"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/types.AntigravityCredentials"
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            "put": {
+                "security": [
+                    {
+                        "ApiKeyAuth": []
+                    }
+                ],
+                "description": "Persist the token file antigravity-acp rewrote (e.g. after resolving its project). Older captures are ignored.",
+                "tags": [
+                    "Antigravity"
+                ],
+                "summary": "Update Antigravity credentials for a session",
+                "parameters": [
+                    {
+                        "description": "Session ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true,
+                        "schema": {
+                            "type": "string"
+                        }
+                    }
+                ],
+                "requestBody": {
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "$ref": "#/components/schemas/types.AntigravityCredentials"
+                            }
+                        }
+                    },
+                    "description": "Captured token file",
+                    "required": true
+                },
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "additionalProperties": {
+                                        "type": "string"
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
         "/api/v1/sessions/{id}/archive": {
             "patch": {
                 "security": [
@@ -37157,24 +37417,24 @@
             "transport.Kind": {
                 "type": "string",
                 "enum": [
-                    "cron",
-                    "webhook",
                     "local",
+                    "email",
                     "slack",
-                    "github",
                     "gitlab",
+                    "webhook",
                     "helix_events",
-                    "email"
+                    "github",
+                    "cron"
                 ],
                 "x-enum-varnames": [
-                    "KindCron",
-                    "KindWebhook",
                     "KindLocal",
+                    "KindEmail",
                     "KindSlack",
-                    "KindGitHub",
                     "KindGitLab",
+                    "KindWebhook",
                     "KindHelixEvents",
-                    "KindEmail"
+                    "KindGitHub",
+                    "KindCron"
                 ]
             },
             "transport.ResolvedActivation": {
@@ -37748,6 +38008,76 @@
                     },
                     "total_tokens": {
                         "type": "integer"
+                    }
+                }
+            },
+            "types.AntigravityCredentials": {
+                "type": "object",
+                "properties": {
+                    "captured_at": {
+                        "type": "string"
+                    },
+                    "token": {
+                        "$ref": "#/components/schemas/types.AntigravityToken"
+                    }
+                }
+            },
+            "types.AntigravitySubscription": {
+                "type": "object",
+                "properties": {
+                    "created": {
+                        "type": "string"
+                    },
+                    "created_by": {
+                        "type": "string"
+                    },
+                    "id": {
+                        "type": "string"
+                    },
+                    "last_refreshed_at": {
+                        "type": "string"
+                    },
+                    "name": {
+                        "type": "string"
+                    },
+                    "owner_id": {
+                        "type": "string"
+                    },
+                    "owner_type": {
+                        "$ref": "#/components/schemas/types.OwnerType"
+                    },
+                    "status": {
+                        "type": "string"
+                    },
+                    "updated": {
+                        "type": "string"
+                    }
+                }
+            },
+            "types.AntigravityToken": {
+                "type": "object",
+                "properties": {
+                    "client_id": {
+                        "type": "string"
+                    },
+                    "client_secret": {
+                        "type": "string"
+                    },
+                    "project_id": {
+                        "description": "ProjectID is the Google Cloud project antigravity-acp resolves on first\nuse and caches here; empty until then.",
+                        "type": "string"
+                    },
+                    "refresh_token": {
+                        "type": "string"
+                    },
+                    "scopes": {
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        }
+                    },
+                    "token_uri": {
+                        "type": "string"
                     }
                 }
             },
@@ -39733,7 +40063,8 @@
                     "codex_cli",
                     "goose_code",
                     "opencode",
-                    "deepseek_harness"
+                    "deepseek_harness",
+                    "antigravity_cli"
                 ],
                 "x-enum-varnames": [
                     "CodeAgentRuntimeZedAgent",
@@ -39743,7 +40074,8 @@
                     "CodeAgentRuntimeCodexCLI",
                     "CodeAgentRuntimeGooseCode",
                     "CodeAgentRuntimeOpenCode",
-                    "CodeAgentRuntimeDeepSeekHarness"
+                    "CodeAgentRuntimeDeepSeekHarness",
+                    "CodeAgentRuntimeAntigravityCLI"
                 ]
             },
             "types.CodexAuthCredentials": {
@@ -39866,6 +40198,18 @@
                         "items": {
                             "type": "string"
                         }
+                    }
+                }
+            },
+            "types.CompleteAntigravityLoginRequest": {
+                "type": "object",
+                "properties": {
+                    "code": {
+                        "description": "Code is the authorization code Google shows after sign-in, or the full\nURL of the page the browser landed on.",
+                        "type": "string"
+                    },
+                    "login_id": {
+                        "type": "string"
                     }
                 }
             },
@@ -50698,6 +51042,28 @@
                     }
                 }
             },
+            "types.StartAntigravityLoginRequest": {
+                "type": "object",
+                "properties": {
+                    "organization_id": {
+                        "description": "OrganizationID identifies the org whose Antigravity runtime is enabled\nafter the login succeeds.",
+                        "type": "string"
+                    }
+                }
+            },
+            "types.StartAntigravityLoginResponse": {
+                "type": "object",
+                "properties": {
+                    "login_id": {
+                        "description": "LoginID is an opaque, sealed handle for this sign-in attempt. Pass it\nback to oauth/complete.",
+                        "type": "string"
+                    },
+                    "url": {
+                        "description": "URL is the Google sign-in page to open.",
+                        "type": "string"
+                    }
+                }
+            },
             "types.StartCodexLoginRequest": {
                 "type": "object",
                 "properties": {
@@ -53709,6 +54075,10 @@
                     "agent": {
                         "type": "object",
                         "additionalProperties": true
+                    },
+                    "antigravity_subscription_available": {
+                        "description": "True if user has active Google credentials for Antigravity CLI",
+                        "type": "boolean"
                     },
                     "assistant": {
                         "type": "object",

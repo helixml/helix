@@ -375,6 +375,14 @@ func (apiServer *HelixAPIServer) getZedConfig(_ http.ResponseWriter, req *http.R
 		}
 	}
 
+	var antigravitySubAvailable bool
+	if codeAgentConfig != nil && codeAgentConfig.UsesSubscription && codeAgentConfig.Runtime == types.CodeAgentRuntimeAntigravityCLI {
+		sub, err := apiServer.Store.GetEffectiveAntigravitySubscription(ctx, session.Owner, session.OrganizationID)
+		if err == nil && sub.Status == "active" {
+			antigravitySubAvailable = true
+		}
+	}
+
 	// Note: Zed keybindings for system clipboard (Ctrl+C/V → editor::Copy/Paste)
 	// are configured in keymap.json created by start-zed-helix.sh startup script
 
@@ -393,17 +401,18 @@ func (apiServer *HelixAPIServer) getZedConfig(_ http.ResponseWriter, req *http.R
 	}
 
 	response := &types.ZedConfigResponse{
-		ContextServers:              contextServers,
-		LanguageModels:              languageModels,
-		Assistant:                   assistant,
-		ExternalSync:                externalSync,
-		Agent:                       agentConfig,
-		Theme:                       zedTheme,
-		ColorScheme:                 ownerColorScheme,
-		Version:                     version,
-		CodeAgentConfig:             codeAgentConfig,
-		ClaudeSubscriptionAvailable: claudeSubAvailable,
-		CodexSubscriptionAvailable:  codexSubAvailable,
+		ContextServers:                   contextServers,
+		LanguageModels:                   languageModels,
+		Assistant:                        assistant,
+		ExternalSync:                     externalSync,
+		Agent:                            agentConfig,
+		Theme:                            zedTheme,
+		ColorScheme:                      ownerColorScheme,
+		Version:                          version,
+		CodeAgentConfig:                  codeAgentConfig,
+		ClaudeSubscriptionAvailable:      claudeSubAvailable,
+		CodexSubscriptionAvailable:       codexSubAvailable,
+		AntigravitySubscriptionAvailable: antigravitySubAvailable,
 	}
 
 	return response, nil
@@ -796,6 +805,12 @@ func (apiServer *HelixAPIServer) buildCodeAgentConfigFromAssistant(ctx context.C
 			baseURL = helixURL + "/v1"
 			apiType = "openai"
 		}
+
+	case types.CodeAgentRuntimeAntigravityCLI:
+		agentName = types.CodeAgentRuntimeAntigravityCLI.ZedAgentName()
+		// antigravity-acp chooses its own Gemini model.
+		model = ""
+		providerName = ""
 
 	default: // CodeAgentRuntimeZedAgent
 		// Zed Agent: Uses Zed's built-in agent panel with env vars
@@ -1217,7 +1232,8 @@ func (apiServer *HelixAPIServer) discoverSelectedProviderSnapshot(ctx context.Co
 	assistant := external_agent.FindZedExternalAssistant(app)
 	provider, _ := external_agent.AssistantModelSelection(assistant)
 	if provider == "" || (assistant.CodeAgentCredentialType.IsSubscription() &&
-		(assistant.CodeAgentRuntime == types.CodeAgentRuntimeClaudeCode || assistant.CodeAgentRuntime == types.CodeAgentRuntimeCodexCLI)) {
+		(assistant.CodeAgentRuntime == types.CodeAgentRuntimeClaudeCode || assistant.CodeAgentRuntime == types.CodeAgentRuntimeCodexCLI ||
+			assistant.CodeAgentRuntime == types.CodeAgentRuntimeAntigravityCLI)) {
 		return snapshot, nil
 	}
 	resolved, _, ok := external_agent.ResolveProvider(provider, snapshot)

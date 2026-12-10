@@ -2679,6 +2679,7 @@ type ZedConfigResponse struct {
 	CodeAgentConfig             *CodeAgentConfig       `json:"code_agent_config,omitempty"`             // Code agent configuration for Zed agentic coding
 	ClaudeSubscriptionAvailable bool                   `json:"claude_subscription_available,omitempty"` // True if user has an active Claude subscription for credential sync
 	CodexSubscriptionAvailable  bool                   `json:"codex_subscription_available,omitempty"`  // True if user has active ChatGPT credentials for Codex CLI
+	AntigravitySubscriptionAvailable bool `json:"antigravity_subscription_available,omitempty"` // True if user has active Google credentials for Antigravity CLI
 }
 
 // CodeAgentConfig contains configuration for Zed's code agent (agentic coding).
