@@ -2602,13 +2602,13 @@ export enum TransportFieldType {
 
 export enum TransportKind {
   KindLocal = "local",
-  KindWebhook = "webhook",
-  KindCron = "cron",
   KindEmail = "email",
   KindSlack = "slack",
-  KindGitHub = "github",
   KindGitLab = "gitlab",
+  KindWebhook = "webhook",
   KindHelixEvents = "helix_events",
+  KindGitHub = "github",
+  KindCron = "cron",
 }
 
 export interface TransportResolvedActivation {
@@ -8745,6 +8745,11 @@ export interface TypesSpecTaskPRProposal {
   status?: TypesSpecTaskPRProposalStatus;
   title?: string;
   updated_at?: string;
+  /**
+   * UpdatesProposalID marks a proposal to change the title and description
+   * of the pull request that proposal opened, rather than to open one.
+   */
+  updates_proposal_id?: string;
 }
 
 export enum TypesSpecTaskPRProposalStatus {

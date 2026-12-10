@@ -32189,23 +32189,23 @@ const docTemplate = `{
             "type": "string",
             "enum": [
                 "local",
-                "webhook",
-                "cron",
                 "email",
                 "slack",
-                "github",
                 "gitlab",
-                "helix_events"
+                "webhook",
+                "helix_events",
+                "github",
+                "cron"
             ],
             "x-enum-varnames": [
                 "KindLocal",
-                "KindWebhook",
-                "KindCron",
                 "KindEmail",
                 "KindSlack",
-                "KindGitHub",
                 "KindGitLab",
-                "KindHelixEvents"
+                "KindWebhook",
+                "KindHelixEvents",
+                "KindGitHub",
+                "KindCron"
             ]
         },
         "transport.ResolvedActivation": {
@@ -45071,6 +45071,10 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "updated_at": {
+                    "type": "string"
+                },
+                "updates_proposal_id": {
+                    "description": "UpdatesProposalID marks a proposal to change the title and description\nof the pull request that proposal opened, rather than to open one.",
                     "type": "string"
                 }
             }

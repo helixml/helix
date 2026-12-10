@@ -329,7 +329,7 @@ Every pull request for this task is one you propose with ` + "`propose_pull_requ
 
 - **First pull request:** when the work is ready, merge the base branch, push ` + "`{{.BranchName}}`" + `, then call ` + "`propose_pull_request`" + ` with ` + "`title`" + `, ` + "`body`" + ` and a ` + "`reason`" + ` for the user. ` + "`head_branch`" + ` defaults to ` + "`{{.BranchName}}`" + `.{{if .NonPrimaryRepoNames}} Propose one pull request per repository you changed (pass ` + "`repository`" + `).{{end}}
 - **More than one pull request:** a task can ship as several pull requests. Propose each further slice with its own new ` + "`head_branch`" + ` BEFORE pushing to it: you can only push to your task branch and to branches the user has approved. Once approved, push the branch and Helix opens the pull request as soon as it has commits that are not on the base.
-- **Updating:** pushing more commits to the branch of an open pull request updates it; do not propose it again.
+- **Updating:** pushing more commits to the branch of an open pull request updates its code. To change its title or description (for example after a redesign), call ` + "`propose_pull_request`" + ` again for that branch with the new ` + "`title`" + ` and ` + "`body`" + `; the user approves the change and Helix edits the open pull request.
 - **Outcomes** arrive as messages in this session (opened with link, approved-awaiting-push, rejected with feedback, or failed). ` + "`list_pull_request_proposals`" + ` shows the current state. Keep working while a proposal is pending.
 
 ` + prompts.PullRequestStatusGuidance() + `
