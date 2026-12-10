@@ -8,8 +8,8 @@ import (
 	"github.com/helixml/helix/api/pkg/types"
 )
 
-// Codex and Antigravity provision a desktop to log in with. Claude connects
-// through server-side PKCE instead, so it needs no session to clean up.
+// Only Codex provisions a desktop to log in with. Claude and Antigravity
+// connect through server-side PKCE instead, so they need no session to clean up.
 const (
 	codexLoginSessionName     = "Codex Login"
 	codexLoginSessionProvider = "openai"
@@ -26,7 +26,10 @@ func (apiServer *HelixAPIServer) cleanupSubscriptionLoginSession(ctx context.Con
 	cleanupCtx := context.WithoutCancel(ctx)
 	// Login desktops are never restarted, so destroy rather than stop: a stop
 	// keeps the session's workspace and inner Docker data on the sandbox host.
-	if err := apiServer.externalAgentExecutor.DestroyDesktop(cleanupCtx, sessionID, ""); err != nil {
+	// A desktop whose sandbox host is gone is left to the orphan reaper, which
+	// is safe because the session row is deleted right after; otherwise the
+	// stranded row would block every later login.
+	if err := destroyDesktopUnlessHostGone(cleanupCtx, apiServer.externalAgentExecutor, sessionID, ""); err != nil {
 		return fmt.Errorf("destroy login desktop: %w", err)
 	}
 	if _, err := apiServer.Store.DeleteSession(cleanupCtx, sessionID); err != nil {

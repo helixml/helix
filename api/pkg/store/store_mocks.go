@@ -488,21 +488,6 @@ func (mr *MockStoreMockRecorder) CreateAgentRunner(ctx, runnerID any) *gomock.Ca
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "CreateAgentRunner", reflect.TypeOf((*MockStore)(nil).CreateAgentRunner), ctx, runnerID)
 }
 
-// CreateAntigravitySubscription mocks base method.
-func (m *MockStore) CreateAntigravitySubscription(ctx context.Context, sub *types.AntigravitySubscription) (*types.AntigravitySubscription, error) {
-	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "CreateAntigravitySubscription", ctx, sub)
-	ret0, _ := ret[0].(*types.AntigravitySubscription)
-	ret1, _ := ret[1].(error)
-	return ret0, ret1
-}
-
-// CreateAntigravitySubscription indicates an expected call of CreateAntigravitySubscription.
-func (mr *MockStoreMockRecorder) CreateAntigravitySubscription(ctx, sub any) *gomock.Call {
-	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "CreateAntigravitySubscription", reflect.TypeOf((*MockStore)(nil).CreateAntigravitySubscription), ctx, sub)
-}
-
 // CreateApp mocks base method.
 func (m *MockStore) CreateApp(ctx context.Context, tool *types.App) (*types.App, error) {
 	m.ctrl.T.Helper()
@@ -7027,6 +7012,21 @@ func (m *MockStore) RemoveSpecTaskLabel(ctx context.Context, taskID, label strin
 func (mr *MockStoreMockRecorder) RemoveSpecTaskLabel(ctx, taskID, label any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "RemoveSpecTaskLabel", reflect.TypeOf((*MockStore)(nil).RemoveSpecTaskLabel), ctx, taskID, label)
+}
+
+// ReplaceAntigravitySubscription mocks base method.
+func (m *MockStore) ReplaceAntigravitySubscription(ctx context.Context, sub *types.AntigravitySubscription) (*types.AntigravitySubscription, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "ReplaceAntigravitySubscription", ctx, sub)
+	ret0, _ := ret[0].(*types.AntigravitySubscription)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// ReplaceAntigravitySubscription indicates an expected call of ReplaceAntigravitySubscription.
+func (mr *MockStoreMockRecorder) ReplaceAntigravitySubscription(ctx, sub any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ReplaceAntigravitySubscription", reflect.TypeOf((*MockStore)(nil).ReplaceAntigravitySubscription), ctx, sub)
 }
 
 // ReplayWebhookDelivery mocks base method.
