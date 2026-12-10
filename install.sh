@@ -1247,13 +1247,14 @@ check_nvidia_runtime_needed() {
 # directory if anything else removed it. needrestart (run by
 # unattended-upgrades) is also told not to restart the daemon at all.
 install_nvidia_persistenced_overrides() {
-    if [ -d /etc/needrestart ]; then
-        sudo mkdir -p /etc/needrestart/conf.d
-        echo '$nrconf{override_rc}{qr(^nvidia-persistenced)} = 0;' | \
-            sudo tee /etc/needrestart/conf.d/50-helix-nvidia-persistenced.conf >/dev/null
-        echo "Configured needrestart not to restart nvidia-persistenced"
-    fi
-    if command -v systemctl &> /dev/null && systemctl cat nvidia-persistenced.service &> /dev/null; then
+    # Both files are written even if needrestart or the persistenced unit isn't
+    # installed yet (e.g. needrestart arrives with a later ubuntu-server
+    # upgrade): they are inert until then and take effect without a re-run.
+    sudo mkdir -p /etc/needrestart/conf.d
+    echo '$nrconf{override_rc}{qr(^nvidia-persistenced)} = 0;' | \
+        sudo tee /etc/needrestart/conf.d/50-helix-nvidia-persistenced.conf >/dev/null
+    echo "Configured needrestart not to restart nvidia-persistenced"
+    if [ -d /run/systemd/system ]; then
         local dropin=/etc/systemd/system/nvidia-persistenced.service.d/50-helix-keep-rundir.conf
         local content='# Installed by Helix install.sh: keep /run/nvidia-persistenced across restarts
 # so GPU sandboxes that bind the directory see the new socket.
