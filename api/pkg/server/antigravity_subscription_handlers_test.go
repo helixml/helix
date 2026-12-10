@@ -313,9 +313,7 @@ func TestAntigravityLoginExchangesCodeWithPKCE(t *testing.T) {
 		assert.Equal(t, query.Get("code_challenge"), oauth2.S256ChallengeFromVerifier(verifier))
 		return &oauth2.Token{AccessToken: "ya29.access", RefreshToken: "1//new-refresh"}, nil
 	}}
-	mockStore.EXPECT().ListAntigravitySubscriptions(gomock.Any(), "usr_a").Return(
-		[]*types.AntigravitySubscription{{ID: "gsub_old", OwnerID: "usr_a", OwnerType: types.OwnerTypeUser}}, nil)
-	mockStore.EXPECT().CreateAntigravitySubscription(gomock.Any(), gomock.Any()).DoAndReturn(
+	mockStore.EXPECT().ReplaceAntigravitySubscription(gomock.Any(), gomock.Any()).DoAndReturn(
 		func(_ context.Context, subscription *types.AntigravitySubscription) (*types.AntigravitySubscription, error) {
 			assert.Equal(t, "usr_a", subscription.OwnerID)
 			assert.NotContains(t, subscription.EncryptedCredentials, "1//new-refresh")
@@ -327,7 +325,6 @@ func TestAntigravityLoginExchangesCodeWithPKCE(t *testing.T) {
 			return subscription, nil
 		})
 	mockStore.EXPECT().UpsertOrgCodeAgentHarnesses(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).Times(0)
-	mockStore.EXPECT().DeleteAntigravitySubscription(gomock.Any(), "gsub_old").Return(nil)
 
 	callback := "https://antigravity.google/oauth-callback?state=" + url.QueryEscape(query.Get("state")) + "&code=4%2F0Abc"
 	subscription, httpErr := server.completeAntigravityLogin(nil, antigravityRequest(http.MethodPost, "/",
@@ -348,8 +345,7 @@ func TestAntigravityLoginCrossTenant(t *testing.T) {
 		t.Fatal("Google must not be called")
 		return nil, nil
 	}}
-	mockStore.EXPECT().CreateAntigravitySubscription(gomock.Any(), gomock.Any()).Times(0)
-	mockStore.EXPECT().ListAntigravitySubscriptions(gomock.Any(), gomock.Any()).Times(0)
+	mockStore.EXPECT().ReplaceAntigravitySubscription(gomock.Any(), gomock.Any()).Times(0)
 	mockStore.EXPECT().DeleteAntigravitySubscription(gomock.Any(), gomock.Any()).Times(0)
 
 	owner := types.User{ID: "usr_a", TokenType: types.TokenTypeSession}
@@ -399,8 +395,7 @@ func TestCreateAntigravitySubscriptionFromCredentialsEnablesOrgHarness(t *testin
 	mockStore := store.NewMockStore(ctrl)
 	server := &HelixAPIServer{Store: mockStore}
 
-	mockStore.EXPECT().ListAntigravitySubscriptions(gomock.Any(), "user_1").Return(nil, nil)
-	mockStore.EXPECT().CreateAntigravitySubscription(gomock.Any(), gomock.Any()).DoAndReturn(
+	mockStore.EXPECT().ReplaceAntigravitySubscription(gomock.Any(), gomock.Any()).DoAndReturn(
 		func(_ context.Context, subscription *types.AntigravitySubscription) (*types.AntigravitySubscription, error) {
 			assert.Equal(t, types.OwnerTypeUser, subscription.OwnerType)
 			assert.Equal(t, "user_1", subscription.OwnerID)
@@ -425,21 +420,16 @@ func TestCreateAntigravitySubscriptionFromCredentialsEnablesOrgHarness(t *testin
 	assert.Equal(t, "gsub_1", subscription.ID)
 }
 
-func TestCreateAntigravitySubscriptionFromCredentialsRollsBackOnHarnessFailure(t *testing.T) {
+// A harness failure must leave the user's previous sign-in in place.
+func TestCreateAntigravitySubscriptionFromCredentialsKeepsPreviousOnHarnessFailure(t *testing.T) {
 	t.Setenv("HELIX_ENCRYPTION_KEY", "test-key")
 	ctrl := gomock.NewController(t)
 	mockStore := store.NewMockStore(ctrl)
 	server := &HelixAPIServer{Store: mockStore}
 
-	mockStore.EXPECT().ListAntigravitySubscriptions(gomock.Any(), "user_1").Return(nil, nil)
-	mockStore.EXPECT().CreateAntigravitySubscription(gomock.Any(), gomock.Any()).DoAndReturn(
-		func(_ context.Context, subscription *types.AntigravitySubscription) (*types.AntigravitySubscription, error) {
-			subscription.ID = "gsub_1"
-			return subscription, nil
-		},
-	)
 	mockStore.EXPECT().UpsertOrgCodeAgentHarnesses(gomock.Any(), "org_1", "user_1", gomock.Any()).Return(nil, errors.New("database unavailable"))
-	mockStore.EXPECT().DeleteAntigravitySubscription(gomock.Any(), "gsub_1").Return(nil)
+	mockStore.EXPECT().ReplaceAntigravitySubscription(gomock.Any(), gomock.Any()).Times(0)
+	mockStore.EXPECT().DeleteAntigravitySubscription(gomock.Any(), gomock.Any()).Times(0)
 
 	_, err := server.createAntigravitySubscriptionFromCredentials(context.Background(), "user_1", "org_1", validAntigravityCredentials())
 	require.ErrorContains(t, err, "enable subscription runtime")

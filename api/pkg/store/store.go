@@ -1103,7 +1103,7 @@ type Store interface {
 	ListCodexSubscriptions(ctx context.Context, ownerID string) ([]*types.CodexSubscription, error)
 	GetEffectiveCodexSubscription(ctx context.Context, userID, orgID string) (*types.CodexSubscription, error)
 
-	CreateAntigravitySubscription(ctx context.Context, sub *types.AntigravitySubscription) (*types.AntigravitySubscription, error)
+	ReplaceAntigravitySubscription(ctx context.Context, sub *types.AntigravitySubscription) (*types.AntigravitySubscription, error)
 	GetAntigravitySubscription(ctx context.Context, id string) (*types.AntigravitySubscription, error)
 	GetAntigravitySubscriptionForOwner(ctx context.Context, ownerID string, ownerType types.OwnerType) (*types.AntigravitySubscription, error)
 	UpdateAntigravitySubscriptionCredentialsIfNewer(ctx context.Context, id, encryptedCredentials string, capturedAt time.Time) (bool, error)

@@ -497,28 +497,20 @@ func (apiServer *HelixAPIServer) createAntigravitySubscriptionFromCredentials(ct
 	if err != nil {
 		return nil, err
 	}
-	// Signing in again replaces the previous Google account.
-	previous, err := apiServer.Store.ListAntigravitySubscriptions(ctx, userID)
-	if err != nil {
+	// Enable the harness first: it doesn't need the subscription, and a
+	// failure then leaves the user's previous sign-in untouched.
+	if err := apiServer.enableSubscriptionCodeAgentHarness(ctx, orgID, userID, types.CodeAgentRuntimeAntigravityCLI); err != nil {
 		return nil, err
 	}
-	subscription, err := apiServer.Store.CreateAntigravitySubscription(ctx, &types.AntigravitySubscription{
+	// Signing in again replaces the previous Google account. The swap runs in
+	// one transaction on a detached context, so a client that disconnects
+	// mid-request can't leave the old subscription behind.
+	subscription, err := apiServer.Store.ReplaceAntigravitySubscription(context.WithoutCancel(ctx), &types.AntigravitySubscription{
 		OwnerID: userID, OwnerType: types.OwnerTypeUser, Name: "My Google Subscription",
 		EncryptedCredentials: encrypted, Status: "active", LastRefreshedAt: &credentials.CapturedAt, CreatedBy: userID,
 	})
 	if err != nil {
 		return nil, err
-	}
-	if err := apiServer.enableSubscriptionCodeAgentHarness(ctx, orgID, userID, types.CodeAgentRuntimeAntigravityCLI); err != nil {
-		if deleteErr := apiServer.Store.DeleteAntigravitySubscription(context.WithoutCancel(ctx), subscription.ID); deleteErr != nil {
-			log.Error().Err(deleteErr).Str("subscription_id", subscription.ID).Msg("failed to roll back Antigravity subscription")
-		}
-		return nil, err
-	}
-	for _, sub := range previous {
-		if err := apiServer.Store.DeleteAntigravitySubscription(ctx, sub.ID); err != nil {
-			log.Warn().Err(err).Str("subscription_id", sub.ID).Msg("failed to remove replaced Antigravity subscription")
-		}
 	}
 	return subscription, nil
 }

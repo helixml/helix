@@ -11,7 +11,11 @@ import (
 	"gorm.io/gorm"
 )
 
-func (s *PostgresStore) CreateAntigravitySubscription(ctx context.Context, sub *types.AntigravitySubscription) (*types.AntigravitySubscription, error) {
+// ReplaceAntigravitySubscription stores sub as its owner's only Antigravity
+// subscription, deleting any the owner already had. A per-owner advisory lock
+// serializes concurrent sign-ins (a double-clicked or retried OAuth callback),
+// so exactly one subscription survives and the swap is never half done.
+func (s *PostgresStore) ReplaceAntigravitySubscription(ctx context.Context, sub *types.AntigravitySubscription) (*types.AntigravitySubscription, error) {
 	if sub.ID == "" {
 		sub.ID = system.GenerateAntigravitySubscriptionID()
 	}
@@ -20,7 +24,16 @@ func (s *PostgresStore) CreateAntigravitySubscription(ctx context.Context, sub *
 	}
 	sub.Created = time.Now()
 	sub.Updated = sub.Created
-	if err := s.gdb.WithContext(ctx).Create(sub).Error; err != nil {
+	err := s.gdb.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := tx.Exec("SELECT pg_advisory_xact_lock(hashtext('antigravity_subscription'), hashtext(?))", sub.OwnerID).Error; err != nil {
+			return fmt.Errorf("lock owner's Antigravity subscriptions: %w", err)
+		}
+		if err := tx.Where("owner_id = ? AND owner_type = ?", sub.OwnerID, sub.OwnerType).Delete(&types.AntigravitySubscription{}).Error; err != nil {
+			return fmt.Errorf("delete replaced Antigravity subscriptions: %w", err)
+		}
+		return tx.Create(sub).Error
+	})
+	if err != nil {
 		return nil, err
 	}
 	return s.GetAntigravitySubscription(ctx, sub.ID)
