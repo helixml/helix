@@ -71,3 +71,22 @@ run || fail "script failed when umount failed"
 grep -q WARNING "$work/out" || fail "expected a warning"
 
 echo "PASS: nvidia-persistenced cont-init"
+
+# Every NVIDIA sandbox launcher must bind the host's persistenced DIRECTORY at
+# the non-standard path the cont-init and Hydra rely on.
+bind='/run/nvidia-persistenced:/run/helix-host/nvidia-persistenced'
+need() { echo "FAIL: $1"; exit 1; }
+compose_nvidia=$(awk '/^  sandbox-nvidia:/{f=1;next} f&&/^  [a-z]/{f=0} f' "$repo_dir/docker-compose.dev.yaml")
+grep -qF -- "- $bind" <<< "$compose_nvidia" || need "docker-compose.dev.yaml sandbox-nvidia lacks $bind"
+install_nvidia=$(grep -E '^ *GPU_FLAGS="--gpus all --runtime nvidia' "$repo_dir/install.sh" || true)
+grep -qF -- "-v $bind" <<< "$install_nvidia" || need "install.sh NVIDIA GPU_FLAGS lacks -v $bind"
+grep -qF -- "-v $bind" "$repo_dir/api/pkg/sandbox/compute/yellowdog/bash_script.sh" \
+    || need "yellowdog bash_script.sh lacks -v $bind"
+grep -qF -- "-v $bind" "$repo_dir/integration-test/gpucloud/internal/provision/cloudinit.go" \
+    || need "gpucloud cloudinit.go lacks -v $bind"
+for t in deployment statefulset; do
+    f="$repo_dir/charts/helix-sandbox/templates/$t.yaml"
+    grep -qF 'mountPath: /run/helix-host/nvidia-persistenced' "$f" || need "helm $t.yaml lacks the persistenced mount"
+    grep -qF 'path: /run/nvidia-persistenced' "$f" || need "helm $t.yaml lacks the persistenced hostPath"
+done
+echo "PASS: nvidia-persistenced launchers"
