@@ -16,7 +16,6 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
 
 	dockertypes "github.com/docker/docker/api/types"
@@ -2054,7 +2053,7 @@ func addPersistencedDirBind(hostConfig *container.HostConfig) {
 	if err != nil || !fi.IsDir() {
 		return
 	}
-	if st, ok := fi.Sys().(*syscall.Stat_t); ok && st.Nlink == 0 {
+	if dirDeleted(fi) {
 		log.Warn().Str("path", persistencedHostDir).
 			Msg("host nvidia-persistenced directory was deleted (persistenced restarted without the Helix systemd drop-in); desktop starts without the persistenced socket")
 		return
