@@ -1661,6 +1661,7 @@ func setSystemPrompt(req *openai.ChatCompletionRequest, systemPrompt string) ope
 
 	if len(req.Messages) >= 1 && req.Messages[0].Role == openai.ChatMessageRoleSystem {
 		req.Messages[0].Content = systemPrompt
+		req.Messages[0].MultiContent = nil
 	}
 
 	// If first message is not a system message, add it as the first message
