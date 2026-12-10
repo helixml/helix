@@ -1238,12 +1238,13 @@ check_nvidia_runtime_needed() {
 }
 
 # Keep nvidia-persistenced from breaking long-lived GPU sandboxes.
-# The sandbox binds the host's /run/nvidia-persistenced DIRECTORY. Two things
-# replace that directory on a restart, leaving the sandbox bound to a deleted
-# one: the stock unit's `ExecStopPost=rm -rf`, and the daemon itself, which
-# rmdirs the directory on exit if it created it. Creating it before the daemon
-# starts and dropping ExecStopPost keeps it stable, so a restarted daemon's
-# new socket is visible in running sandboxes. needrestart (run by
+# The sandbox binds the host's /run/nvidia-persistenced DIRECTORY. The stock
+# unit's `ExecStopPost=rm -rf` deletes that directory on every stop, leaving
+# the sandbox bound to a deleted one. Clearing ExecStopPost keeps it, so a
+# restarted daemon's new socket is visible in running sandboxes. (The daemon
+# never removes it itself: it only tries if it created the directory, and by
+# then it has dropped root, so the rmdir fails.) ExecStartPre recreates the
+# directory if anything else removed it. needrestart (run by
 # unattended-upgrades) is also told not to restart the daemon at all.
 install_nvidia_persistenced_overrides() {
     if [ -d /etc/needrestart ]; then
@@ -1262,10 +1263,8 @@ ExecStopPost='
         if [ "$(cat "$dropin" 2>/dev/null)" != "$content" ]; then
             sudo mkdir -p "$(dirname "$dropin")"
             printf '%s\n' "$content" | sudo tee "$dropin" >/dev/null
+            # Applies to the running daemon's next stop too: no restart needed.
             sudo systemctl daemon-reload
-            # The running daemon created the directory and removes it when it
-            # stops, so restart it once now, before the sandbox binds it.
-            sudo systemctl try-restart nvidia-persistenced.service || true
             echo "Configured nvidia-persistenced to keep /run/nvidia-persistenced across restarts"
         fi
     fi
