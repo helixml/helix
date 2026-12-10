@@ -2,15 +2,19 @@ package server
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/gorilla/mux"
 	"github.com/helixml/helix/api/pkg/config"
+	external_agent "github.com/helixml/helix/api/pkg/external-agent"
 	"github.com/helixml/helix/api/pkg/org/application/configregistry"
 	orgmemory "github.com/helixml/helix/api/pkg/org/infrastructure/persistence/memory"
+	"github.com/helixml/helix/api/pkg/pubsub"
 	"github.com/helixml/helix/api/pkg/store"
 	"github.com/helixml/helix/api/pkg/types"
 	"github.com/stretchr/testify/require"
@@ -499,4 +503,80 @@ func (s *ProjectRepositoryHandlersSuite) TestUpdateProjectWithoutMetadataLeavesM
 	)
 	s.True(saved.AutoWarmDockerCache)
 	s.True(saved.OrgMembersAccess)
+}
+
+// ---------------------------------------------------------------------------
+// Hot-plug: project changes reach running desktops
+// ---------------------------------------------------------------------------
+
+// expectConfigChanged gives the server one live session of projectID and
+// returns a channel receiving the config_changed field published to it.
+func (s *ProjectRepositoryHandlersSuite) expectConfigChanged(projectID string) chan string {
+	executor := external_agent.NewMockExecutor(s.ctrl)
+	executor.EXPECT().ListSessions().Return([]*external_agent.ZedSession{{SessionID: "ses_live", ProjectID: projectID}}).AnyTimes()
+	s.store.EXPECT().GetSession(gomock.Any(), "ses_live").Return(&types.Session{ID: "ses_live", Owner: s.userID}, nil).AnyTimes()
+	ps, err := pubsub.NewInMemoryNats()
+	s.Require().NoError(err)
+	s.server.externalAgentExecutor = executor
+	s.server.pubsub = ps
+
+	fields := make(chan string, 4)
+	sub, err := ps.Subscribe(context.Background(), pubsub.GetSessionQueue(s.userID, "ses_live"), func(payload []byte) error {
+		var evt map[string]string
+		if err := json.Unmarshal(payload, &evt); err == nil && evt["type"] == "config_changed" {
+			fields <- evt["field"]
+		}
+		return nil
+	})
+	s.Require().NoError(err)
+	s.T().Cleanup(func() { _ = sub.Unsubscribe() })
+	return fields
+}
+
+func (s *ProjectRepositoryHandlersSuite) requireConfigChanged(fields chan string, want string) {
+	select {
+	case got := <-fields:
+		s.Equal(want, got)
+	case <-time.After(2 * time.Second):
+		s.Failf("no config_changed", "live session did not receive config_changed %q", want)
+	}
+}
+
+func (s *ProjectRepositoryHandlersSuite) TestAttachRepo_NotifiesLiveSessions() {
+	existing := s.makeRepo("repo-existing")
+	project := s.makeProject("proj-hotplug", existing.ID)
+	repo := s.makeRepo("repo-new")
+	fields := s.expectConfigChanged(project.ID)
+
+	s.store.EXPECT().GetProject(gomock.Any(), project.ID).Return(project, nil)
+	s.store.EXPECT().GetGitRepository(gomock.Any(), repo.ID).Return(repo, nil)
+	s.store.EXPECT().AttachRepositoryToProject(gomock.Any(), project.ID, repo.ID).Return(nil)
+	s.store.EXPECT().ListGitRepositories(gomock.Any(), &types.ListGitRepositoriesRequest{ProjectID: project.ID}).
+		Return([]*types.GitRepository{existing, repo}, nil)
+
+	_, httpErr := s.server.attachRepositoryToProject(httptest.NewRecorder(), s.attachRequest(project.ID, repo.ID))
+	s.Require().Nil(httpErr)
+	s.requireConfigChanged(fields, configChangedFieldRepositories)
+}
+
+func (s *ProjectRepositoryHandlersSuite) TestDetachRepo_NotifiesLiveSessions() {
+	defaultRepo := s.makeRepo("repo-default")
+	other := s.makeRepo("repo-other")
+	project := s.makeProject("proj-hotplug", defaultRepo.ID)
+	fields := s.expectConfigChanged(project.ID)
+
+	s.store.EXPECT().GetProject(gomock.Any(), project.ID).Return(project, nil)
+	s.store.EXPECT().ListGitRepositories(gomock.Any(), &types.ListGitRepositoriesRequest{ProjectID: project.ID}).
+		Return([]*types.GitRepository{defaultRepo, other}, nil)
+	s.store.EXPECT().DetachRepositoryFromProject(gomock.Any(), project.ID, other.ID).Return(nil)
+
+	_, httpErr := s.server.detachRepositoryFromProject(httptest.NewRecorder(), s.detachRequest(project.ID, other.ID))
+	s.Require().Nil(httpErr)
+	s.requireConfigChanged(fields, configChangedFieldRepositories)
+}
+
+func (s *ProjectRepositoryHandlersSuite) TestUpdateProjectSkills_NotifiesLiveSessions() {
+	fields := s.expectConfigChanged("proj-metadata")
+	s.updateProjectMetadata(types.ProjectMetadata{}, `{"skills":{}}`)
+	s.requireConfigChanged(fields, configChangedFieldMCP)
 }

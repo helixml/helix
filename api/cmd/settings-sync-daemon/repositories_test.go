@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"sync"
 	"testing"
@@ -109,5 +110,51 @@ func TestRemovedProjectMCPDoesNotLingerAsUserOverride(t *testing.T) {
 	}
 	if merged["vim_mode"] != true {
 		t.Fatalf("user edit lost: %v", merged)
+	}
+}
+
+// A run that cloned but failed later (hook install, folders file) leaves the
+// script's pending marker behind; the next sync must run the script again.
+func TestSyncRepositoriesRetriesHalfFinishedHotplug(t *testing.T) {
+	opened, d := setupRepoHotplugTest(t)
+	if err := os.WriteFile(SetupCompletePath, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(pendingMarkerPath("already"), nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	d.syncRepositories([]helixRepository{{ID: "repo_old", Name: "already"}})
+	select {
+	case path := <-opened:
+		if want := filepath.Join(WorkDir, "already"); path != want {
+			t.Fatalf("opened %s, want %s", path, want)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("half-finished hot-plug was not retried")
+	}
+}
+
+// The real script must refuse to clone over a directory it did not create,
+// rather than moving the clone inside it.
+func TestHotplugScriptRefusesExistingNonGitDir(t *testing.T) {
+	home := t.TempDir()
+	existing := filepath.Join(home, "work", "app")
+	if err := os.MkdirAll(existing, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command("../../../desktop/shared/helix-hotplug-repo.sh", "repo_1", "app")
+	cmd.Env = append(os.Environ(), "HOME="+home, "HELIX_API_BASE_URL=http://127.0.0.1:1")
+	if out, err := cmd.CombinedOutput(); err == nil {
+		t.Fatalf("script succeeded over an existing non-git directory: %s", out)
+	}
+	entries, err := os.ReadDir(existing)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 0 {
+		t.Fatalf("script wrote into the existing directory: %v", entries)
+	}
+	if _, err := os.Stat(filepath.Join(home, "work", ".hotplug-pending-app")); err != nil {
+		t.Fatalf("pending marker should remain so the failure is retried and logged: %v", err)
 	}
 }

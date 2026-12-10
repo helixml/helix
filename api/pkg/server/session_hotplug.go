@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"path/filepath"
 	"strings"
@@ -18,6 +19,9 @@ import (
 
 // desktopWorkDir is where desktop containers clone repos (helix-workspace-setup.sh).
 const desktopWorkDir = "/home/retro/work"
+
+// maxAddSessionWorktreeBody bounds the request body: it only carries a path.
+const maxAddSessionWorktreeBody = 4096
 
 // Config fields published to a session's settings-sync-daemon when project
 // state that a running desktop mirrors has changed. The daemon re-fetches
@@ -121,7 +125,7 @@ func (apiServer *HelixAPIServer) addSessionWorktree(_ http.ResponseWriter, req *
 	}
 
 	var body AddSessionWorktreeRequest
-	if err := json.NewDecoder(req.Body).Decode(&body); err != nil {
+	if err := json.NewDecoder(io.LimitReader(req.Body, maxAddSessionWorktreeBody)).Decode(&body); err != nil {
 		return nil, system.NewHTTPError400("invalid request body")
 	}
 	if !isDesktopRepoDir(body.Path) {

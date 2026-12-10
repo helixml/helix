@@ -12,6 +12,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"time"
 )
 
 // Vars so tests can point them at a tempdir.
@@ -19,6 +20,10 @@ var (
 	WorkDir           = "/home/retro/work"
 	SetupCompletePath = "/home/retro/.helix-setup-complete"
 	HotplugRepoScript = "/usr/local/bin/helix-hotplug-repo.sh"
+	// Bound each step so a stalled clone or POST cannot hold repoSyncMu and
+	// stop hot-plug for the rest of the session.
+	hotplugScriptTimeout = 5 * time.Minute
+	openWorktreeTimeout  = 30 * time.Second
 )
 
 // helixRepository is a repo attached to the session's project.
@@ -27,7 +32,9 @@ type helixRepository struct {
 	Name string `json:"name"`
 }
 
-// missingRepositories returns the attached repos not yet cloned under WorkDir.
+// missingRepositories returns the attached repos whose hot-plug has not
+// completed: not cloned under WorkDir, or the script's pending marker is still
+// there because a previous run failed after cloning.
 func missingRepositories(repos []helixRepository) []helixRepository {
 	var missing []helixRepository
 	for _, repo := range repos {
@@ -35,12 +42,19 @@ func missingRepositories(repos []helixRepository) []helixRepository {
 			log.Printf("hot-plug: skipping repository with invalid id/name %q/%q", repo.ID, repo.Name)
 			continue
 		}
-		if _, err := os.Stat(filepath.Join(WorkDir, repo.Name, ".git")); err == nil {
+		_, gitErr := os.Stat(filepath.Join(WorkDir, repo.Name, ".git"))
+		_, pendingErr := os.Stat(pendingMarkerPath(repo.Name))
+		if gitErr == nil && os.IsNotExist(pendingErr) {
 			continue
 		}
 		missing = append(missing, repo)
 	}
 	return missing
+}
+
+// pendingMarkerPath must match PENDING_MARKER in helix-hotplug-repo.sh.
+func pendingMarkerPath(name string) string {
+	return filepath.Join(WorkDir, ".hotplug-pending-"+name)
 }
 
 func validRepoDirName(name string) bool {
@@ -74,9 +88,13 @@ func (d *SettingsDaemon) syncRepositories(repos []helixRepository) {
 
 func (d *SettingsDaemon) hotplugRepository(repo helixRepository) error {
 	log.Printf("hot-plug: cloning repository %s (%s)", repo.Name, repo.ID)
+	ctx, cancel := context.WithTimeout(context.Background(), hotplugScriptTimeout)
+	defer cancel()
 	var stderr bytes.Buffer
-	cmd := exec.Command(HotplugRepoScript, repo.ID, repo.Name)
+	cmd := exec.CommandContext(ctx, HotplugRepoScript, repo.ID, repo.Name)
 	cmd.Stderr = &stderr
+	// git may outlive a killed script and hold stderr open.
+	cmd.WaitDelay = 10 * time.Second
 	if err := cmd.Run(); err != nil {
 		return fmt.Errorf("%s failed: %w: %s", HotplugRepoScript, err, strings.TrimSpace(stderr.String()))
 	}
@@ -97,7 +115,9 @@ func (d *SettingsDaemon) openWorktree(path string) error {
 		return err
 	}
 	url := fmt.Sprintf("%s/api/v1/sessions/%s/worktrees", d.apiURL, d.sessionID)
-	req, err := http.NewRequestWithContext(context.Background(), http.MethodPost, url, bytes.NewReader(body))
+	ctx, cancel := context.WithTimeout(context.Background(), openWorktreeTimeout)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(body))
 	if err != nil {
 		return err
 	}

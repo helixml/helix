@@ -19,15 +19,24 @@ esac
 WORK_DIR="$HOME/work"
 FOLDERS_FILE="$HOME/.helix-zed-folders"
 CLONE_DIR="$WORK_DIR/$REPO_NAME"
+# Present from start until success: settings-sync-daemon re-runs this script
+# for a repo whose marker is left behind (failed or killed after the rename).
+PENDING_MARKER="$WORK_DIR/.hotplug-pending-$REPO_NAME"
+touch "$PENDING_MARKER"
 
 if [ ! -d "$CLONE_DIR/.git" ]; then
+    # Never move a clone into a directory someone else created.
+    if [ -e "$CLONE_DIR" ]; then
+        echo "$CLONE_DIR exists but is not a git repository; not cloning over it" >&2
+        exit 1
+    fi
     GIT_API_HOST=$(echo "$HELIX_API_BASE_URL" | sed 's|^https\?://||')
     GIT_API_PROTOCOL=$(echo "$HELIX_API_BASE_URL" | grep -o '^https\?' || echo "http")
     # Clone beside the target and rename, so an interrupted clone never leaves
     # a half-populated repo that looks cloned (.git present) to the next sync.
     TMP_DIR="$WORK_DIR/.hotplug-$REPO_NAME"
     rm -rf "$TMP_DIR"
-    git clone "${GIT_API_PROTOCOL}://${GIT_API_HOST}/git/${REPO_ID}" "$TMP_DIR" >&2
+    git clone -- "${GIT_API_PROTOCOL}://${GIT_API_HOST}/git/${REPO_ID}" "$TMP_DIR" >&2
     mv "$TMP_DIR" "$CLONE_DIR"
 fi
 
@@ -39,4 +48,5 @@ RESOLVED_DIR=$(readlink -f "$CLONE_DIR")
 if ! grep -qxF "$RESOLVED_DIR" "$FOLDERS_FILE" 2>/dev/null; then
     echo "$RESOLVED_DIR" >> "$FOLDERS_FILE"
 fi
+rm -f "$PENDING_MARKER"
 echo "$RESOLVED_DIR"
