@@ -16,6 +16,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	dockertypes "github.com/docker/docker/api/types"
@@ -2042,8 +2043,20 @@ var persistencedHostDir = "/run/helix-host/nvidia-persistenced"
 // directory (not the socket file), so a socket the daemon recreates is
 // visible without recreating the desktop. persistenced is optional for
 // CUDA, so a missing directory just means no bind.
+//
+// The stock nvidia-persistenced unit runs `ExecStopPost=rm -rf
+// /var/run/nvidia-persistenced`, so a host restart can leave our bind
+// pointing at a deleted directory (nlink 0). runc cannot bind a deleted
+// directory and would fail the desktop, so skip it: the desktop starts
+// without the socket until the sandbox is restarted.
 func addPersistencedDirBind(hostConfig *container.HostConfig) {
-	if fi, err := os.Stat(persistencedHostDir); err != nil || !fi.IsDir() {
+	fi, err := os.Stat(persistencedHostDir)
+	if err != nil || !fi.IsDir() {
+		return
+	}
+	if st, ok := fi.Sys().(*syscall.Stat_t); ok && st.Nlink == 0 {
+		log.Warn().Str("path", persistencedHostDir).
+			Msg("host nvidia-persistenced directory was deleted (persistenced restarted without the Helix systemd drop-in); desktop starts without the persistenced socket")
 		return
 	}
 	hostConfig.Binds = append(hostConfig.Binds, persistencedHostDir+":/run/nvidia-persistenced")

@@ -26,7 +26,10 @@ chmod +x "$work/umount"
 run() {
     : > "$work/calls"
     HELIX_PERSISTENCED_SOCKET="$S" HELIX_MOUNTINFO="$work/mountinfo" HELIX_UMOUNT="$work/umount" CALLS="$work/calls" \
-        bash "$script" > "$work/out"
+        bash -ec 'source "$1"; echo "ENTRYPOINT CONTINUED"' _ "$script" > "$work/out"
+    # entrypoint.sh sources cont-init scripts under set -e: the script must
+    # neither exit nor fail, or sandbox startup stops.
+    grep -q 'ENTRYPOINT CONTINUED' "$work/out" || fail "sourcing the script stopped the entrypoint"
 }
 
 fail() { echo "FAIL: $*"; cat "$work/out"; exit 1; }

@@ -14,32 +14,36 @@
 # DIRECTORY at /run/helix-host/nvidia-persistenced instead, and Hydra binds
 # that directory into NVIDIA desktops.
 #
-# persistenced is optional for CUDA: nothing here may fail startup.
+# persistenced is optional for CUDA, so nothing here may fail startup.
+# entrypoint.sh SOURCES this file: never `exit`, keep state in locals.
 
-SOCKET="${HELIX_PERSISTENCED_SOCKET:-/run/nvidia-persistenced/socket}"
-MOUNTINFO="${HELIX_MOUNTINFO:-/proc/self/mountinfo}"
-UMOUNT="${HELIX_UMOUNT:-umount}"
+helix_drop_persistenced_socket_mount() {
+    local socket="${HELIX_PERSISTENCED_SOCKET:-/run/nvidia-persistenced/socket}"
+    local mountinfo="${HELIX_MOUNTINFO:-/proc/self/mountinfo}"
+    local umount_cmd="${HELIX_UMOUNT:-umount}"
+    local removed=0
 
-socket_mounted() {
-    awk -v p="$SOCKET" '$5 == p { found = 1 } END { exit !found }' "$MOUNTINFO"
+    while awk -v p="$socket" '$5 == p { found = 1 } END { exit !found }' "$mountinfo" \
+        && [ "$removed" -lt 10 ]; do
+        if ! "$umount_cmd" "$socket" 2>/dev/null && ! "$umount_cmd" -l "$socket"; then
+            echo "[nvidia-persistenced] WARNING: could not unmount $socket; GPU desktops may fail after a host persistenced restart"
+            return 0
+        fi
+        removed=$((removed + 1))
+    done
+
+    if [ "$removed" -gt 0 ]; then
+        # The empty placeholder file runc created as the mountpoint.
+        if [ ! -S "$socket" ]; then
+            rm -f "$socket"
+        fi
+        echo "[nvidia-persistenced] removed $removed toolkit file mount(s) of $socket"
+    fi
+    if [ -d /run/helix-host/nvidia-persistenced ]; then
+        echo "[nvidia-persistenced] host directory bound at /run/helix-host/nvidia-persistenced"
+    fi
+    return 0
 }
 
-removed=0
-while socket_mounted && [ "$removed" -lt 10 ]; do
-    if ! "$UMOUNT" "$SOCKET" 2>/dev/null && ! "$UMOUNT" -l "$SOCKET"; then
-        echo "[nvidia-persistenced] WARNING: could not unmount $SOCKET; GPU desktops may fail after a host persistenced restart"
-        exit 0
-    fi
-    removed=$((removed + 1))
-done
-
-if [ "$removed" -gt 0 ]; then
-    # The empty placeholder file runc created as the mountpoint.
-    [ -S "$SOCKET" ] || rm -f "$SOCKET"
-    echo "[nvidia-persistenced] removed $removed toolkit file mount(s) of $SOCKET"
-fi
-
-if [ -d /run/helix-host/nvidia-persistenced ]; then
-    echo "[nvidia-persistenced] host directory bound at /run/helix-host/nvidia-persistenced"
-fi
-exit 0
+helix_drop_persistenced_socket_mount
+unset -f helix_drop_persistenced_socket_mount

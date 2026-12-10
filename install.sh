@@ -1237,6 +1237,35 @@ check_nvidia_runtime_needed() {
     return 0
 }
 
+# Keep nvidia-persistenced from breaking long-lived GPU sandboxes.
+# The sandbox binds the host's /run/nvidia-persistenced DIRECTORY. Two things
+# replace that directory on a restart, leaving the sandbox bound to a deleted
+# one: the stock unit's `ExecStopPost=rm -rf`, and the daemon itself, which
+# rmdirs the directory on exit if it created it. Creating it before the daemon
+# starts and dropping ExecStopPost keeps it stable, so a restarted daemon's
+# new socket is visible in running sandboxes. needrestart (run by
+# unattended-upgrades) is also told not to restart the daemon at all.
+install_nvidia_persistenced_overrides() {
+    if [ -d /etc/needrestart ]; then
+        sudo mkdir -p /etc/needrestart/conf.d
+        echo '$nrconf{override_rc}{qr(^nvidia-persistenced)} = 0;' | \
+            sudo tee /etc/needrestart/conf.d/50-helix-nvidia-persistenced.conf >/dev/null
+        echo "Configured needrestart not to restart nvidia-persistenced"
+    fi
+    if command -v systemctl &> /dev/null && systemctl cat nvidia-persistenced.service &> /dev/null; then
+        sudo mkdir -p /etc/systemd/system/nvidia-persistenced.service.d
+        sudo tee /etc/systemd/system/nvidia-persistenced.service.d/50-helix-keep-rundir.conf >/dev/null <<'NVPD_DROPIN'
+# Installed by Helix install.sh: keep /run/nvidia-persistenced across restarts
+# so GPU sandboxes that bind the directory see the new socket.
+[Service]
+ExecStartPre=/bin/mkdir -p /run/nvidia-persistenced
+ExecStopPost=
+NVPD_DROPIN
+        sudo systemctl daemon-reload
+        echo "Configured nvidia-persistenced to keep /run/nvidia-persistenced across restarts"
+    fi
+}
+
 # Function to install NVIDIA Docker runtime
 install_nvidia_docker() {
     if ! check_nvidia_gpu; then
@@ -1678,6 +1707,9 @@ fi
 if [ "$CODE" = true ] && [ "$RUNNER" = false ]; then
     if check_nvidia_runtime_needed; then
         install_nvidia_docker
+    fi
+    if check_nvidia_gpu; then
+        install_nvidia_persistenced_overrides
     fi
 fi
 
@@ -2831,6 +2863,9 @@ if [ "$SANDBOX" = true ]; then
     if [ "$GPU_VENDOR" = "nvidia" ] && check_nvidia_runtime_needed; then
         echo "Configuring NVIDIA Docker runtime..."
         install_nvidia_docker
+    fi
+    if [ "$GPU_VENDOR" = "nvidia" ]; then
+        install_nvidia_persistenced_overrides
     fi
 
     # Create sandbox.sh script (embedded, like runner.sh)
