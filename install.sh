@@ -1247,6 +1247,11 @@ check_nvidia_runtime_needed() {
 # directory if anything else removed it. needrestart (run by
 # unattended-upgrades) is also told not to restart the daemon at all.
 install_nvidia_persistenced_overrides() {
+    # Only native Linux runs nvidia-persistenced under systemd. Git Bash and
+    # macOS have no sudo; on WSL2 the driver lives on the Windows host.
+    if [ "$ENVIRONMENT" != "linux" ]; then
+        return 0
+    fi
     # Both files are written even if needrestart or the persistenced unit isn't
     # installed yet (e.g. needrestart arrives with a later ubuntu-server
     # upgrade): they are inert until then and take effect without a re-run.
