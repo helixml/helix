@@ -125,9 +125,12 @@ static const int64_t kClipboardClearSeconds = 60;
 	[NSApp activateIgnoringOtherApps:YES];
 	[self.panel makeKeyAndOrderFront:nil];
 	// Focusing the password field makes macOS show the AutoFill popup
-	// (Apple Passwords plus provider extensions like 1Password) at once.
-	[self.panel makeFirstResponder:nil];
-	[self.panel makeFirstResponder:self.passwordField];
+	// (Apple Passwords plus provider extensions like 1Password). It only
+	// appears if the panel is already key, so focus on a later run-loop turn.
+	dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 150 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
+		[self.panel makeFirstResponder:nil];
+		[self.panel makeFirstResponder:self.passwordField];
+	});
 }
 
 // Don't keep credentials around in a hidden window.
