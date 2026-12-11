@@ -126,7 +126,7 @@ To re-sign after changing `.env.signing` or the app bundle:
 
 ## Using Your Password Manager
 
-The agent desktop is a video stream, so 1Password, Bitwarden and Apple Passwords can't see login fields inside the VM and won't autofill them. Use **Environment › Fill from Passwords…** (Cmd+Opt+P):
+The agent desktop is a video stream, so 1Password, Bitwarden and Apple Passwords can't see login fields inside the VM and won't autofill them. Click the **padlock** in the agent desktop toolbar, or use **Environment › Fill from Passwords…** (Cmd+Opt+P):
 
 1. A small panel opens with the macOS AutoFill popup already showing. It offers your logins from Apple Passwords and from any password manager enabled under System Settings › General › AutoFill & Passwords, such as 1Password or Bitwarden.
 2. Pick a login, then click **Copy password** (or **Copy username**). The copy is hidden from clipboard managers and cleared after 60 seconds.
