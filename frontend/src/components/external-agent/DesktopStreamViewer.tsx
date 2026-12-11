@@ -18,6 +18,8 @@ import SignalCellularAlt from "@mui/icons-material/SignalCellularAlt";
 import Speed from "@mui/icons-material/Speed";
 import StreamIcon from "@mui/icons-material/Stream";
 import Timeline from "@mui/icons-material/Timeline";
+import KeyboardIcon from "@mui/icons-material/Keyboard";
+import LockIcon from "@mui/icons-material/Lock";
 import CameraAlt from "@mui/icons-material/CameraAlt";
 import TouchApp from "@mui/icons-material/TouchApp";
 import PanTool from "@mui/icons-material/PanTool";
@@ -76,6 +78,9 @@ import { PLACEHOLDER_PNG_BASE64 } from "../../utils/clipboardPlaceholder";
  * (no `mime` field → treated as text/plain) for back-compat during deploys.
  */
 const isInIframe = typeof window !== "undefined" && window.parent !== window;
+
+// Upper bound for "Type clipboard" (one keystroke per character).
+export const TYPE_CLIPBOARD_MAX_CHARS = 1000;
 
 // WebKit (Safari, and every browser on iOS) only honours a clipboard write that
 // is started synchronously inside the user-gesture task, so it needs the
@@ -3301,6 +3306,72 @@ const DesktopStreamViewer: React.FC<DesktopStreamViewerProps> = ({
     return null;
   }, []);
 
+  // "Type clipboard": types the clipboard text into the remote as keysym taps
+  // instead of pasting. For fields that block paste (some login forms).
+  // Keysyms make it independent of the remote keymap. Never logs the text:
+  // it is often a password.
+  const typeClipboard = useCallback(() => {
+    clipboardReadAny()
+      .then((result) => {
+        if (result.mime !== "text/plain" || !result.text) {
+          showClipboardToast("No text on clipboard to type", "error");
+          return;
+        }
+        // One keystroke per character can't be cancelled; a large clipboard
+        // (a copied log) would flood the remote. Passwords are short.
+        if (result.text.length > TYPE_CLIPBOARD_MAX_CHARS) {
+          showClipboardToast(
+            `Clipboard is too long to type (over ${TYPE_CLIPBOARD_MAX_CHARS} characters) - paste with Cmd/Ctrl+V instead`,
+            "error",
+          );
+          return;
+        }
+        // Characters outside printable ASCII may have no key on the remote
+        // keymap and would be dropped silently - a wrong password, unnoticed.
+        if (/[^\x20-\x7e]/.test(result.text)) {
+          showClipboardToast(
+            "Clipboard has characters that can't be typed - paste with Cmd/Ctrl+V instead",
+            "error",
+          );
+          return;
+        }
+        const input = getInputHandler();
+        if (!input) {
+          showClipboardToast("Not connected", "error");
+          return;
+        }
+        // The shortcut's Ctrl/Alt were already forwarded as held; release
+        // them or every typed character arrives as Ctrl+Alt+<char>.
+        input.releaseAllKeys();
+        input.sendTextAsKeysyms(result.text);
+        showClipboardToast("Typed clipboard", "success");
+      })
+      .catch((err) => {
+        const errMsg = err instanceof Error ? err.message : String(err);
+        showClipboardToast(`Type failed: ${errMsg}`, "error");
+      });
+  }, [getInputHandler, showClipboardToast]);
+  // Ref so the keyboard effect can call it without re-subscribing listeners.
+  const typeClipboardRef = useRef(typeClipboard);
+  typeClipboardRef.current = typeClipboard;
+
+  // Helix for Mac hosts this UI in an iframe and can open a native
+  // "Fill from Passwords" panel (macOS AutoFill: Apple Passwords, 1Password…).
+  // Ask the host whether it can; only then show the padlock button.
+  const [hostHasPasswordPanel, setHostHasPasswordPanel] = useState(false);
+  useEffect(() => {
+    if (!isInIframe) return;
+    const handler = (event: MessageEvent) => {
+      if (event.source !== window.parent) return;
+      if (event.data?.type === "helix-host-capabilities") {
+        setHostHasPasswordPanel(event.data.passwordPanel === true);
+      }
+    };
+    window.addEventListener("message", handler);
+    window.parent.postMessage({ type: "helix-host-capabilities-request" }, "*");
+    return () => window.removeEventListener("message", handler);
+  }, []);
+
   // Input event handlers
   const handleMouseDown = useCallback(
     (event: React.MouseEvent) => {
@@ -4086,7 +4157,7 @@ const DesktopStreamViewer: React.FC<DesktopStreamViewerProps> = ({
     const syncAndPaste = (payload: TypesClipboardData, useShift: boolean) => {
       const sessionId = sessionIdRef.current;
       console.log(
-        `[Paste DEBUG] syncAndPaste start: sessionId="${sessionId}" payload.type="${payload.type}" payload.data="${(payload.data || "").substring(0, 60)}"`,
+        `[Paste DEBUG] syncAndPaste start: sessionId="${sessionId}" payload.type="${payload.type}" payload.length=${(payload.data || "").length}`,
       );
       const apiClient = helixApi.getApiClient();
       apiClient
@@ -4474,9 +4545,24 @@ const DesktopStreamViewer: React.FC<DesktopStreamViewerProps> = ({
         return;
       }
 
+      // "Type clipboard": Ctrl/Cmd+Alt+V (see typeClipboard).
+      if (
+        (event.ctrlKey || event.metaKey) &&
+        event.altKey &&
+        !event.shiftKey &&
+        event.code === "KeyV"
+      ) {
+        event.preventDefault();
+        event.stopPropagation();
+        typeClipboardRef.current();
+        return;
+      }
+
       // Intercept paste keystrokes for clipboard sync (cross-platform)
-      const isCtrlV = event.ctrlKey && !event.shiftKey && event.code === "KeyV";
-      const isCmdV = event.metaKey && !event.shiftKey && event.code === "KeyV";
+      const isCtrlV =
+        event.ctrlKey && !event.shiftKey && !event.altKey && event.code === "KeyV";
+      const isCmdV =
+        event.metaKey && !event.shiftKey && !event.altKey && event.code === "KeyV";
       const isCtrlShiftV =
         event.ctrlKey && event.shiftKey && event.code === "KeyV";
       const isCmdShiftV =
@@ -4523,7 +4609,7 @@ const DesktopStreamViewer: React.FC<DesktopStreamViewerProps> = ({
               return;
             }
             console.log(
-              `[Paste DEBUG] text "${result.text?.substring(0, 60)}" (length=${result.text?.length})`,
+              `[Paste DEBUG] text (length=${result.text?.length})`,
             );
             syncAndPaste(
               { type: "text", data: result.text },
@@ -4539,9 +4625,6 @@ const DesktopStreamViewer: React.FC<DesktopStreamViewerProps> = ({
         return; // Don't fall through to default handler
       }
 
-      console.log(
-        `[DesktopStreamViewer] KeyDown captured: key="${event.key}" code="${event.code}" metaKey=${event.metaKey} ctrlKey=${event.ctrlKey} shiftKey=${event.shiftKey}`,
-      );
       if (event.code === "KeyV") {
         console.log(
           `[Paste DEBUG] KeyV FALLING THROUGH TO REMOTE — pasteJustHandled=${pasteJustHandled} metaKey=${event.metaKey} ctrlKey=${event.ctrlKey}`,
@@ -4603,11 +4686,6 @@ const DesktopStreamViewer: React.FC<DesktopStreamViewerProps> = ({
         return;
       }
 
-      console.log(
-        "[DesktopStreamViewer] KeyUp captured:",
-        event.key,
-        event.code,
-      );
       getInput()?.onKeyUp(event);
       // Prevent browser default behavior to ensure all keys are passed through
       event.preventDefault();
@@ -4625,7 +4703,7 @@ const DesktopStreamViewer: React.FC<DesktopStreamViewerProps> = ({
 
       const inputEvent = event as InputEvent;
       console.log(
-        `[Paste DEBUG] beforeinput on container: inputType="${inputEvent.inputType}" data="${inputEvent.data}" isComposing=${inputEvent.isComposing}`,
+        `[Paste DEBUG] beforeinput on container: inputType="${inputEvent.inputType}" dataLength=${inputEvent.data?.length ?? 0} isComposing=${inputEvent.isComposing}`,
       );
 
       const input = getInput();
@@ -5075,6 +5153,44 @@ const DesktopStreamViewer: React.FC<DesktopStreamViewerProps> = ({
               <Timeline fontSize={toolbarFontSize as "small" | "medium"} />
             </IconButton>
           </Tooltip>
+          <Tooltip
+            title="Type clipboard into the desktop as keystrokes (Ctrl/Cmd+Alt+V) - for fields that block paste"
+            arrow
+            slotProps={{
+              popper: { disablePortal: true, sx: { zIndex: 10000 } },
+            }}
+          >
+            <IconButton
+              size={toolbarIconSize as "small" | "medium"}
+              onClick={typeClipboard}
+              sx={{ color: "white" }}
+            >
+              <KeyboardIcon fontSize={toolbarFontSize as "small" | "medium"} />
+            </IconButton>
+          </Tooltip>
+          {hostHasPasswordPanel && (
+            <Tooltip
+              title="Fill from Passwords - pick a login from your password manager, then paste it with Cmd+V"
+              arrow
+              slotProps={{
+                popper: { disablePortal: true, sx: { zIndex: 10000 } },
+              }}
+            >
+              <IconButton
+                aria-label="Fill from Passwords"
+                size={toolbarIconSize as "small" | "medium"}
+                onClick={() =>
+                  window.parent.postMessage(
+                    { type: "helix-open-password-panel" },
+                    "*",
+                  )
+                }
+                sx={{ color: "white" }}
+              >
+                <LockIcon fontSize={toolbarFontSize as "small" | "medium"} />
+              </IconButton>
+            </Tooltip>
+          )}
           {/* Quality mode toggle: Video → Screenshots */}
           <Tooltip
             title={

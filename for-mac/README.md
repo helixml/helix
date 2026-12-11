@@ -124,6 +124,24 @@ To re-sign after changing `.env.signing` or the app bundle:
 ./scripts/sign-app.sh --notarize        # Sign + notarize the .app directly
 ```
 
+## Using Your Password Manager
+
+The agent desktop is a video stream, so 1Password, Bitwarden and Apple Passwords can't see login fields inside the VM and won't autofill them. Click the **padlock** in the agent desktop toolbar, or use **Environment › Fill from Passwords…** (Cmd+Opt+P):
+
+1. A small panel opens with the macOS AutoFill popup already showing. It offers your logins from Apple Passwords and from any password manager enabled under System Settings › General › AutoFill & Passwords, such as 1Password or Bitwarden.
+2. Pick a login, then click **Copy password** (or **Copy username**). The copy is hidden from clipboard managers and cleared after 60 seconds.
+3. Click the field in the agent desktop and press **Cmd+V**.
+
+Or copy straight from your password manager:
+
+1. Copy the username or password from your password manager on the Mac.
+2. Click the field in the agent desktop.
+3. Press **Cmd+V**. The clipboard is synced into the VM and pasted.
+
+If a field blocks paste, press **Cmd+Alt+V** (or the keyboard button in the stream toolbar). This types the clipboard text as keystrokes instead.
+
+Helix never types credentials into the VM by itself. You always choose the target field first. Clipboard contents are not logged.
+
 ## Trial and Licensing
 
 The app includes a 24-hour free trial and offline license key validation.

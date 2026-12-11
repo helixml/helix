@@ -118,6 +118,10 @@ func createMenu(app *App) *menu.Menu {
 	envMenu.AddText("SSH Access", nil, func(_ *menu.CallbackData) {
 		log.Printf("SSH command: %s", app.GetSSHCommand())
 	})
+	envMenu.AddSeparator()
+	envMenu.AddText("Fill from Passwords...", keys.Combo("p", keys.CmdOrCtrlKey, keys.OptionOrAltKey), func(_ *menu.CallbackData) {
+		app.ShowPasswordPanel()
+	})
 
 	// View Menu
 	viewMenu := appMenu.AddSubmenu("View")
