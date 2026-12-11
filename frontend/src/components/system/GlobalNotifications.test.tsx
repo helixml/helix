@@ -20,6 +20,7 @@ const mocks = vi.hoisted(() => ({
   fireNotification: vi.fn(),
   navigate: vi.fn(),
   browserNotificationsEnabled: false,
+  extraEvents: [] as unknown[],
 }))
 
 const event = {
@@ -61,7 +62,7 @@ vi.mock('../../hooks/useLightTheme', () => ({
 vi.mock('../../hooks/useNavigationHistory', () => ({ useNavigationHistory: () => [] }))
 vi.mock('../../hooks/useAttentionEvents', () => ({
   useAttentionEvents: () => ({
-    events: [event],
+    events: [event, ...mocks.extraEvents],
     newEvents: [event],
     acknowledge: mocks.acknowledge,
     dismiss: vi.fn(),
@@ -86,6 +87,7 @@ describe('org message notifications', () => {
     mocks.fireNotification.mockReset()
     mocks.navigate.mockReset()
     mocks.browserNotificationsEnabled = false
+    mocks.extraEvents = []
     event.acknowledged_at = undefined
   })
 
@@ -128,5 +130,68 @@ describe('org message notifications', () => {
       org_id: 'acme',
       bot_id: 'bot-two',
     })
+  })
+})
+
+describe('name filter', () => {
+  const taskEvent = (id: string, taskName: string, projectName: string) => ({
+    ...event,
+    id,
+    spec_task_id: `task-${id}`,
+    project_id: 'prj-1',
+    event_type: 'pr_ready' as const,
+    title: 'PR ready',
+    description: undefined,
+    spec_task_name: taskName,
+    project_name: projectName,
+    metadata: {},
+  })
+
+  beforeEach(() => {
+    mocks.browserNotificationsEnabled = false
+    mocks.extraEvents = [
+      taskEvent('t1', 'Add dark mode toggle', 'Frontend'),
+      taskEvent('t2', 'Fix login redirect', 'Auth Service'),
+    ]
+  })
+
+  function openPanel() {
+    renderNotifications()
+    fireEvent.click(screen.getAllByRole('button')[0])
+    return screen.getByRole('textbox', { name: 'Filter alerts by name' })
+  }
+
+  it('filters case-insensitively on all words across task and project name', () => {
+    const input = openPanel()
+    fireEvent.change(input, { target: { value: 'DARK frontend' } })
+
+    expect(screen.getByText('Add dark mode toggle')).toBeInTheDocument()
+    expect(screen.queryByText('Fix login redirect')).not.toBeInTheDocument()
+    expect(screen.queryByText('Message from Agent Two')).not.toBeInTheDocument()
+    // Bell badge and header count both stay unfiltered.
+    expect(screen.getAllByText('3')).toHaveLength(2)
+  })
+
+  it('matches org messages by their body', () => {
+    const input = openPanel()
+    fireEvent.change(input, { target: { value: 'please review' } })
+
+    expect(screen.getByText('Message from Agent Two')).toBeInTheDocument()
+    expect(screen.queryByText('Add dark mode toggle')).not.toBeInTheDocument()
+  })
+
+  it('shows an empty state and clears with the button and Escape', () => {
+    const input = openPanel()
+    fireEvent.change(input, { target: { value: 'nomatch' } })
+    expect(screen.getByText('No alerts match "nomatch"')).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Clear filter' }))
+    expect(screen.getByText('Fix login redirect')).toBeInTheDocument()
+
+    fireEvent.change(input, { target: { value: 'login' } })
+    expect(screen.queryByText('Add dark mode toggle')).not.toBeInTheDocument()
+    fireEvent.keyDown(input, { key: 'Escape' })
+    expect(input).toHaveValue('')
+    expect(screen.getByText('Add dark mode toggle')).toBeInTheDocument()
   })
 })
