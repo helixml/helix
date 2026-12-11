@@ -4086,8 +4086,14 @@ const DesktopStreamViewer: React.FC<DesktopStreamViewerProps> = ({
     // the stream, so the remote keeps Cmd (Super) held. Release every key this
     // viewer still holds whenever a paste finishes, however it finishes. The late
     // real keyup is then ignored because the key is no longer held.
+    // After a paste releases held keys, the user may still be physically holding
+    // a modifier (e.g. Cmd for a following Cmd+Z in Chrome). On the next forwarded
+    // keydown, re-press any modifier the browser reports as held. In WebKit the
+    // user has let go of Cmd to click the Paste button, so nothing is re-pressed.
+    let resyncModifiersAfterPaste = false;
     const releaseAfterPaste = () => {
       getInput()?.releaseAllKeys();
+      resyncModifiersAfterPaste = true;
     };
 
     // Sync clipboard content to remote and forward Ctrl+V keystroke.
@@ -4110,60 +4116,37 @@ const DesktopStreamViewer: React.FC<DesktopStreamViewerProps> = ({
           // - User pressed Ctrl/Cmd+V → send Ctrl+V (for Zed, most GUI apps)
           // - User pressed Ctrl/Cmd+Shift+V → send Ctrl+Shift+V (for terminals)
           //
-          // Send the full key sequence: LeftCtrl down → V down → V up → LeftCtrl up.
+          // Send the full key sequence: LeftCtrl↓ [LeftShift↓] V↓ V↑ [LeftShift↑] LeftCtrl↑.
           // Sending only a synthetic event with ctrlKey:true is not sufficient — the
           // remote backend requires the modifier key to be pressed as a real key event.
           const input = getInput();
           if (input) {
             // Clear the held Cmd first so the remote sees Ctrl+V, not Super+Ctrl+V.
+            // This also releases the user's real Shift, so shift-paste sends its
+            // own Shift edges below: the backend ignores modifier bits and only
+            // honours real key edges.
             input.releaseAllKeys();
-            const ctrlDown = new KeyboardEvent("keydown", {
-              code: "ControlLeft",
-              key: "Control",
-              ctrlKey: true,
-              shiftKey: useShift,
-              altKey: false,
-              metaKey: false,
-              bubbles: true,
-              cancelable: true,
-            });
-            input.onKeyDown(ctrlDown);
-
-            const pasteKeyDown = new KeyboardEvent("keydown", {
-              code: "KeyV",
-              key: useShift ? "V" : "v",
-              ctrlKey: true,
-              shiftKey: useShift,
-              altKey: false,
-              metaKey: false,
-              bubbles: true,
-              cancelable: true,
-            });
-            input.onKeyDown(pasteKeyDown);
-
-            const pasteKeyUp = new KeyboardEvent("keyup", {
-              code: "KeyV",
-              key: useShift ? "V" : "v",
-              ctrlKey: true,
-              shiftKey: useShift,
-              altKey: false,
-              metaKey: false,
-              bubbles: true,
-              cancelable: true,
-            });
-            input.onKeyUp(pasteKeyUp);
-
-            const ctrlUp = new KeyboardEvent("keyup", {
-              code: "ControlLeft",
-              key: "Control",
-              ctrlKey: false,
-              shiftKey: useShift,
-              altKey: false,
-              metaKey: false,
-              bubbles: true,
-              cancelable: true,
-            });
-            input.onKeyUp(ctrlUp);
+            const key = (type: "keydown" | "keyup", code: string, k: string) =>
+              new KeyboardEvent(type, {
+                code,
+                key: k,
+                ctrlKey: type === "keydown" || code !== "ControlLeft",
+                shiftKey: useShift,
+                altKey: false,
+                metaKey: false,
+                bubbles: true,
+                cancelable: true,
+              });
+            const v = useShift ? "V" : "v";
+            input.onKeyDown(key("keydown", "ControlLeft", "Control"));
+            if (useShift) input.onKeyDown(key("keydown", "ShiftLeft", "Shift"));
+            input.onKeyDown(key("keydown", "KeyV", v));
+            input.onKeyUp(key("keyup", "KeyV", v));
+            if (useShift) input.onKeyUp(key("keyup", "ShiftLeft", "Shift"));
+            input.onKeyUp(key("keyup", "ControlLeft", "Control"));
+            // Modifiers the user is still physically holding are re-pressed
+            // on their next keystroke (see pressMissingModifiers).
+            resyncModifiersAfterPaste = true;
 
             console.log(
               `[Paste DEBUG] Ctrl+${useShift ? "Shift+" : ""}V key sequence sent to remote desktop`,
@@ -4562,7 +4545,12 @@ const DesktopStreamViewer: React.FC<DesktopStreamViewerProps> = ({
           `[Paste DEBUG] KeyV FALLING THROUGH TO REMOTE — pasteJustHandled=${pasteJustHandled} metaKey=${event.metaKey} ctrlKey=${event.ctrlKey}`,
         );
       }
-      getInput()?.onKeyDown(event);
+      const forwardInput = getInput();
+      if (forwardInput && resyncModifiersAfterPaste) {
+        resyncModifiersAfterPaste = false;
+        forwardInput.pressMissingModifiers(event);
+      }
+      forwardInput?.onKeyDown(event);
       // Prevent browser default behavior (e.g., Tab moving focus, Ctrl+W closing tab)
       // This ensures all keys are passed through to the remote desktop
       event.preventDefault();
