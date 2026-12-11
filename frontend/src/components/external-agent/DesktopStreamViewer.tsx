@@ -79,6 +79,9 @@ import { PLACEHOLDER_PNG_BASE64 } from "../../utils/clipboardPlaceholder";
  */
 const isInIframe = typeof window !== "undefined" && window.parent !== window;
 
+// Upper bound for "Type clipboard" (one keystroke per character).
+export const TYPE_CLIPBOARD_MAX_CHARS = 1000;
+
 // WebKit (Safari, and every browser on iOS) only honours a clipboard write that
 // is started synchronously inside the user-gesture task, so it needs the
 // deferred ClipboardItem in the copy handler — which forces declaring every MIME
@@ -3312,6 +3315,15 @@ const DesktopStreamViewer: React.FC<DesktopStreamViewerProps> = ({
       .then((result) => {
         if (result.mime !== "text/plain" || !result.text) {
           showClipboardToast("No text on clipboard to type", "error");
+          return;
+        }
+        // One keystroke per character can't be cancelled; a large clipboard
+        // (a copied log) would flood the remote. Passwords are short.
+        if (result.text.length > TYPE_CLIPBOARD_MAX_CHARS) {
+          showClipboardToast(
+            `Clipboard is too long to type (over ${TYPE_CLIPBOARD_MAX_CHARS} characters) - paste with Cmd/Ctrl+V instead`,
+            "error",
+          );
           return;
         }
         // Characters outside printable ASCII may have no key on the remote
