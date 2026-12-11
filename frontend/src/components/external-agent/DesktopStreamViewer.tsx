@@ -19,6 +19,7 @@ import Speed from "@mui/icons-material/Speed";
 import StreamIcon from "@mui/icons-material/Stream";
 import Timeline from "@mui/icons-material/Timeline";
 import KeyboardIcon from "@mui/icons-material/Keyboard";
+import LockIcon from "@mui/icons-material/Lock";
 import CameraAlt from "@mui/icons-material/CameraAlt";
 import TouchApp from "@mui/icons-material/TouchApp";
 import PanTool from "@mui/icons-material/PanTool";
@@ -3342,6 +3343,23 @@ const DesktopStreamViewer: React.FC<DesktopStreamViewerProps> = ({
   const typeClipboardRef = useRef(typeClipboard);
   typeClipboardRef.current = typeClipboard;
 
+  // Helix for Mac hosts this UI in an iframe and can open a native
+  // "Fill from Passwords" panel (macOS AutoFill: Apple Passwords, 1Password…).
+  // Ask the host whether it can; only then show the padlock button.
+  const [hostHasPasswordPanel, setHostHasPasswordPanel] = useState(false);
+  useEffect(() => {
+    if (!isInIframe) return;
+    const handler = (event: MessageEvent) => {
+      if (event.source !== window.parent) return;
+      if (event.data?.type === "helix-host-capabilities") {
+        setHostHasPasswordPanel(event.data.passwordPanel === true);
+      }
+    };
+    window.addEventListener("message", handler);
+    window.parent.postMessage({ type: "helix-host-capabilities-request" }, "*");
+    return () => window.removeEventListener("message", handler);
+  }, []);
+
   // Input event handlers
   const handleMouseDown = useCallback(
     (event: React.MouseEvent) => {
@@ -5138,6 +5156,29 @@ const DesktopStreamViewer: React.FC<DesktopStreamViewerProps> = ({
               <KeyboardIcon fontSize={toolbarFontSize as "small" | "medium"} />
             </IconButton>
           </Tooltip>
+          {hostHasPasswordPanel && (
+            <Tooltip
+              title="Fill from Passwords - pick a login from your password manager, then paste it with Cmd+V"
+              arrow
+              slotProps={{
+                popper: { disablePortal: true, sx: { zIndex: 10000 } },
+              }}
+            >
+              <IconButton
+                aria-label="Fill from Passwords"
+                size={toolbarIconSize as "small" | "medium"}
+                onClick={() =>
+                  window.parent.postMessage(
+                    { type: "helix-open-password-panel" },
+                    "*",
+                  )
+                }
+                sx={{ color: "white" }}
+              >
+                <LockIcon fontSize={toolbarFontSize as "small" | "medium"} />
+              </IconButton>
+            </Tooltip>
+          )}
           {/* Quality mode toggle: Video → Screenshots */}
           <Tooltip
             title={

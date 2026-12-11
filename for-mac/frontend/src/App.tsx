@@ -25,6 +25,7 @@ import {
   StartCombinedUpdate,
   ApplyCombinedUpdate,
   CancelUpdate,
+  ShowPasswordPanel,
 } from "../wailsjs/go/main/App";
 import {
   EventsOn,
@@ -282,6 +283,17 @@ export function App() {
 
     // Listen for messages from the Helix iframe
     const handleMessage = (event: MessageEvent) => {
+      // Password panel bridge: the stream viewer asks which host features exist
+      // (to show its padlock button) and asks us to open the native panel.
+      if (event.data?.type === 'helix-host-capabilities-request' && event.source) {
+        (event.source as Window).postMessage(
+          { type: 'helix-host-capabilities', passwordPanel: true },
+          '*'
+        );
+      }
+      if (event.data?.type === 'helix-open-password-panel') {
+        ShowPasswordPanel();
+      }
       if (event.data?.type === 'open-external-url' && typeof event.data.url === 'string') {
         BrowserOpenURL(event.data.url);
       }
