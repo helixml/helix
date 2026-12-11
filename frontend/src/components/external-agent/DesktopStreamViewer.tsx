@@ -3313,11 +3313,23 @@ const DesktopStreamViewer: React.FC<DesktopStreamViewerProps> = ({
           showClipboardToast("No text on clipboard to type", "error");
           return;
         }
+        // Characters outside printable ASCII may have no key on the remote
+        // keymap and would be dropped silently - a wrong password, unnoticed.
+        if (/[^\x20-\x7e]/.test(result.text)) {
+          showClipboardToast(
+            "Clipboard has characters that can't be typed - paste with Cmd/Ctrl+V instead",
+            "error",
+          );
+          return;
+        }
         const input = getInputHandler();
         if (!input) {
           showClipboardToast("Not connected", "error");
           return;
         }
+        // The shortcut's Ctrl/Alt were already forwarded as held; release
+        // them or every typed character arrives as Ctrl+Alt+<char>.
+        input.releaseAllKeys();
         input.sendTextAsKeysyms(result.text);
         showClipboardToast("Typed clipboard", "success");
       })
