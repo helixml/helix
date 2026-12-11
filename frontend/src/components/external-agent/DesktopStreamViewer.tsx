@@ -18,6 +18,7 @@ import SignalCellularAlt from "@mui/icons-material/SignalCellularAlt";
 import Speed from "@mui/icons-material/Speed";
 import StreamIcon from "@mui/icons-material/Stream";
 import Timeline from "@mui/icons-material/Timeline";
+import KeyboardIcon from "@mui/icons-material/Keyboard";
 import CameraAlt from "@mui/icons-material/CameraAlt";
 import TouchApp from "@mui/icons-material/TouchApp";
 import PanTool from "@mui/icons-material/PanTool";
@@ -3301,6 +3302,34 @@ const DesktopStreamViewer: React.FC<DesktopStreamViewerProps> = ({
     return null;
   }, []);
 
+  // "Type clipboard": types the clipboard text into the remote as keysym taps
+  // instead of pasting. For fields that block paste (some login forms).
+  // Keysyms make it independent of the remote keymap. Never logs the text:
+  // it is often a password.
+  const typeClipboard = useCallback(() => {
+    clipboardReadAny()
+      .then((result) => {
+        if (result.mime !== "text/plain" || !result.text) {
+          showClipboardToast("No text on clipboard to type", "error");
+          return;
+        }
+        const input = getInputHandler();
+        if (!input) {
+          showClipboardToast("Not connected", "error");
+          return;
+        }
+        input.sendTextAsKeysyms(result.text);
+        showClipboardToast("Typed clipboard", "success");
+      })
+      .catch((err) => {
+        const errMsg = err instanceof Error ? err.message : String(err);
+        showClipboardToast(`Type failed: ${errMsg}`, "error");
+      });
+  }, [getInputHandler, showClipboardToast]);
+  // Ref so the keyboard effect can call it without re-subscribing listeners.
+  const typeClipboardRef = useRef(typeClipboard);
+  typeClipboardRef.current = typeClipboard;
+
   // Input event handlers
   const handleMouseDown = useCallback(
     (event: React.MouseEvent) => {
@@ -4474,9 +4503,24 @@ const DesktopStreamViewer: React.FC<DesktopStreamViewerProps> = ({
         return;
       }
 
+      // "Type clipboard": Ctrl/Cmd+Alt+V (see typeClipboard).
+      if (
+        (event.ctrlKey || event.metaKey) &&
+        event.altKey &&
+        !event.shiftKey &&
+        event.code === "KeyV"
+      ) {
+        event.preventDefault();
+        event.stopPropagation();
+        typeClipboardRef.current();
+        return;
+      }
+
       // Intercept paste keystrokes for clipboard sync (cross-platform)
-      const isCtrlV = event.ctrlKey && !event.shiftKey && event.code === "KeyV";
-      const isCmdV = event.metaKey && !event.shiftKey && event.code === "KeyV";
+      const isCtrlV =
+        event.ctrlKey && !event.shiftKey && !event.altKey && event.code === "KeyV";
+      const isCmdV =
+        event.metaKey && !event.shiftKey && !event.altKey && event.code === "KeyV";
       const isCtrlShiftV =
         event.ctrlKey && event.shiftKey && event.code === "KeyV";
       const isCmdShiftV =
@@ -4539,9 +4583,6 @@ const DesktopStreamViewer: React.FC<DesktopStreamViewerProps> = ({
         return; // Don't fall through to default handler
       }
 
-      console.log(
-        `[DesktopStreamViewer] KeyDown captured: key="${event.key}" code="${event.code}" metaKey=${event.metaKey} ctrlKey=${event.ctrlKey} shiftKey=${event.shiftKey}`,
-      );
       if (event.code === "KeyV") {
         console.log(
           `[Paste DEBUG] KeyV FALLING THROUGH TO REMOTE — pasteJustHandled=${pasteJustHandled} metaKey=${event.metaKey} ctrlKey=${event.ctrlKey}`,
@@ -4603,11 +4644,6 @@ const DesktopStreamViewer: React.FC<DesktopStreamViewerProps> = ({
         return;
       }
 
-      console.log(
-        "[DesktopStreamViewer] KeyUp captured:",
-        event.key,
-        event.code,
-      );
       getInput()?.onKeyUp(event);
       // Prevent browser default behavior to ensure all keys are passed through
       event.preventDefault();
@@ -5073,6 +5109,21 @@ const DesktopStreamViewer: React.FC<DesktopStreamViewerProps> = ({
               sx={{ color: showCharts ? "primary.main" : "white" }}
             >
               <Timeline fontSize={toolbarFontSize as "small" | "medium"} />
+            </IconButton>
+          </Tooltip>
+          <Tooltip
+            title="Type clipboard into the desktop as keystrokes (Ctrl/Cmd+Alt+V) - for fields that block paste"
+            arrow
+            slotProps={{
+              popper: { disablePortal: true, sx: { zIndex: 10000 } },
+            }}
+          >
+            <IconButton
+              size={toolbarIconSize as "small" | "medium"}
+              onClick={typeClipboard}
+              sx={{ color: "white" }}
+            >
+              <KeyboardIcon fontSize={toolbarFontSize as "small" | "medium"} />
             </IconButton>
           </Tooltip>
           {/* Quality mode toggle: Video → Screenshots */}
