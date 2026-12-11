@@ -4081,6 +4081,15 @@ const DesktopStreamViewer: React.FC<DesktopStreamViewerProps> = ({
     // bare 'v' keydown that macOS WKWebView fires after consuming the Cmd modifier.
     let pasteJustHandled = false;
 
+    // WebKit (Safari, macOS app) shows a native "Paste" confirmation button when
+    // the clipboard is read. While the user clicks it, the Cmd keyup never reaches
+    // the stream, so the remote keeps Cmd (Super) held. Release every key this
+    // viewer still holds whenever a paste finishes, however it finishes. The late
+    // real keyup is then ignored because the key is no longer held.
+    const releaseAfterPaste = () => {
+      getInput()?.releaseAllKeys();
+    };
+
     // Sync clipboard content to remote and forward Ctrl+V keystroke.
     // Defined at useEffect scope so both handleKeyDown and handlePaste can use it.
     const syncAndPaste = (payload: TypesClipboardData, useShift: boolean) => {
@@ -4106,6 +4115,8 @@ const DesktopStreamViewer: React.FC<DesktopStreamViewerProps> = ({
           // remote backend requires the modifier key to be pressed as a real key event.
           const input = getInput();
           if (input) {
+            // Clear the held Cmd first so the remote sees Ctrl+V, not Super+Ctrl+V.
+            input.releaseAllKeys();
             const ctrlDown = new KeyboardEvent("keydown", {
               code: "ControlLeft",
               key: "Control",
@@ -4164,6 +4175,7 @@ const DesktopStreamViewer: React.FC<DesktopStreamViewerProps> = ({
           }
         })
         .catch((err) => {
+          releaseAfterPaste();
           console.error("[Clipboard] Failed to sync clipboard:", err);
           const errMsg = err instanceof Error ? err.message : String(err);
           showClipboardToast(`Paste failed: ${errMsg}`, "error");
@@ -4499,6 +4511,7 @@ const DesktopStreamViewer: React.FC<DesktopStreamViewerProps> = ({
         if (!navigator.clipboard && !isInIframe) {
           console.warn("[Clipboard] Clipboard API not available");
           showClipboardToast("Clipboard not available", "error");
+          releaseAfterPaste();
           return;
         }
 
@@ -4510,6 +4523,7 @@ const DesktopStreamViewer: React.FC<DesktopStreamViewerProps> = ({
             if (result.mime === "empty") {
               console.warn("[Clipboard] Empty clipboard, ignoring paste");
               showClipboardToast("Clipboard is empty", "error");
+              releaseAfterPaste();
               return;
             }
             if (result.mime === "image/png") {
@@ -4531,6 +4545,7 @@ const DesktopStreamViewer: React.FC<DesktopStreamViewerProps> = ({
             );
           })
           .catch((err) => {
+            releaseAfterPaste();
             console.error("[Clipboard] Failed to read clipboard:", err);
             const errMsg = err instanceof Error ? err.message : String(err);
             showClipboardToast(`Paste failed: ${errMsg}`, "error");
@@ -4696,6 +4711,7 @@ const DesktopStreamViewer: React.FC<DesktopStreamViewerProps> = ({
       clipboardReadAny().then((result) => {
         if (result.mime === "empty") {
           showClipboardToast("Clipboard is empty", "error");
+          releaseAfterPaste();
           return;
         }
         if (result.mime === "image/png") {

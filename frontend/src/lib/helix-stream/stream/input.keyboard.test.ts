@@ -164,6 +164,16 @@ describe('StreamInput caps lock and held keys', () => {
     expect(sent).toEqual([])
   })
 
+  it('drops the late real keyup of a key already released (Cmd after a WebKit paste prompt)', () => {
+    input.onKeyDown(new KeyboardEvent('keydown', { key: 'Meta', code: 'MetaLeft', metaKey: true }))
+    input.releaseAllKeys()
+    sent.length = 0
+
+    input.onKeyUp(new KeyboardEvent('keyup', { key: 'Meta', code: 'MetaLeft' }))
+
+    expect(sent).toEqual([])
+  })
+
   it('drops a keyup for a key that was never sent as down', () => {
     input.onKeyUp(new KeyboardEvent('keyup', { key: 'Control', code: 'ControlLeft' }))
 
