@@ -43,9 +43,9 @@ static const int64_t kClipboardClearSeconds = 60;
 	NSView *content = self.panel.contentView;
 
 	NSTextField *hint = [NSTextField wrappingLabelWithString:
-		@"Click Username, then pick a login from the AutoFill suggestions "
-		 "(or Edit › AutoFill › Passwords…). Copy a value, click the field "
-		 "in the agent desktop and press Cmd+V."];
+		@"Pick a login from the AutoFill suggestions (Apple Passwords, "
+		 "1Password, …). Copy a value, click the field in the agent desktop "
+		 "and press Cmd+V."];
 	hint.frame = NSMakeRect(16, 130, 348, 48);
 	hint.font = [NSFont systemFontOfSize:11];
 	hint.textColor = [NSColor secondaryLabelColor];
@@ -124,7 +124,10 @@ static const int64_t kClipboardClearSeconds = 60;
 	[self.panel center];
 	[NSApp activateIgnoringOtherApps:YES];
 	[self.panel makeKeyAndOrderFront:nil];
-	[self.panel makeFirstResponder:self.usernameField];
+	// Focusing the password field makes macOS show the AutoFill popup
+	// (Apple Passwords plus provider extensions like 1Password) at once.
+	[self.panel makeFirstResponder:nil];
+	[self.panel makeFirstResponder:self.passwordField];
 }
 
 // Don't keep credentials around in a hidden window.
