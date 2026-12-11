@@ -4086,7 +4086,7 @@ const DesktopStreamViewer: React.FC<DesktopStreamViewerProps> = ({
     const syncAndPaste = (payload: TypesClipboardData, useShift: boolean) => {
       const sessionId = sessionIdRef.current;
       console.log(
-        `[Paste DEBUG] syncAndPaste start: sessionId="${sessionId}" payload.type="${payload.type}" payload.data="${(payload.data || "").substring(0, 60)}"`,
+        `[Paste DEBUG] syncAndPaste start: sessionId="${sessionId}" payload.type="${payload.type}" payload.length=${(payload.data || "").length}`,
       );
       const apiClient = helixApi.getApiClient();
       apiClient
@@ -4523,7 +4523,7 @@ const DesktopStreamViewer: React.FC<DesktopStreamViewerProps> = ({
               return;
             }
             console.log(
-              `[Paste DEBUG] text "${result.text?.substring(0, 60)}" (length=${result.text?.length})`,
+              `[Paste DEBUG] text (length=${result.text?.length})`,
             );
             syncAndPaste(
               { type: "text", data: result.text },
@@ -4625,7 +4625,7 @@ const DesktopStreamViewer: React.FC<DesktopStreamViewerProps> = ({
 
       const inputEvent = event as InputEvent;
       console.log(
-        `[Paste DEBUG] beforeinput on container: inputType="${inputEvent.inputType}" data="${inputEvent.data}" isComposing=${inputEvent.isComposing}`,
+        `[Paste DEBUG] beforeinput on container: inputType="${inputEvent.inputType}" dataLength=${inputEvent.data?.length ?? 0} isComposing=${inputEvent.isComposing}`,
       );
 
       const input = getInput();
