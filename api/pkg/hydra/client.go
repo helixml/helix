@@ -119,7 +119,7 @@ func (c *Client) CreateDevContainer(ctx context.Context, req *CreateDevContainer
 
 	if resp.StatusCode != http.StatusCreated && resp.StatusCode != http.StatusOK {
 		respBody, _ := io.ReadAll(resp.Body)
-		return nil, fmt.Errorf("hydra API error (status %d): %s", resp.StatusCode, string(respBody))
+		return nil, createDevContainerError(&APIError{StatusCode: resp.StatusCode, Body: respBody})
 	}
 
 	var result DevContainerResponse
@@ -319,7 +319,7 @@ func (c *RevDialClient) CreateDevContainer(ctx context.Context, req *CreateDevCo
 
 	respBody, err := c.doRequest(ctx, "POST", "/api/v1/dev-containers", body)
 	if err != nil {
-		return nil, err
+		return nil, createDevContainerError(err)
 	}
 
 	var result DevContainerResponse
@@ -676,8 +676,32 @@ func (c *RevDialClient) doRequest(ctx context.Context, method, path string, body
 	}
 
 	if resp.StatusCode >= 400 {
-		return nil, fmt.Errorf("hydra API error (status %d): %s", resp.StatusCode, string(respBody))
+		return nil, &APIError{StatusCode: resp.StatusCode, Body: respBody}
 	}
 
 	return respBody, nil
+}
+
+// APIError is a non-2xx response from hydra.
+type APIError struct {
+	StatusCode int
+	Body       []byte
+}
+
+func (e *APIError) Error() string {
+	return fmt.Sprintf("hydra API error (status %d): %s", e.StatusCode, string(e.Body))
+}
+
+// createDevContainerError turns a failed create into a *BotHomeInUseError when
+// hydra refused it because another session holds the bot home.
+func createDevContainerError(err error) error {
+	var apiErr *APIError
+	if !errors.As(err, &apiErr) || apiErr.StatusCode != http.StatusConflict {
+		return err
+	}
+	var conflict CreateDevContainerConflict
+	if json.Unmarshal(apiErr.Body, &conflict) != nil || conflict.BotHomeHolderSessionID == "" {
+		return err
+	}
+	return &BotHomeInUseError{Key: conflict.BotHomeKey, HolderSessionID: conflict.BotHomeHolderSessionID}
 }

@@ -615,6 +615,20 @@ type DestroyBotHomeResponse struct {
 // ErrBotHomeInUse is returned when a running container still mounts the home.
 var ErrBotHomeInUse = errors.New("bot home is mounted by a running container")
 
+// BotHomeInUseError names the session whose running container holds a bot
+// home that another session asked to bind. errors.Is(err, ErrBotHomeInUse)
+// matches it.
+type BotHomeInUseError struct {
+	Key             string
+	HolderSessionID string
+}
+
+func (e *BotHomeInUseError) Error() string {
+	return fmt.Sprintf("%s: bot home %s is in use by session %s", ErrBotHomeInUse, e.Key, e.HolderSessionID)
+}
+
+func (e *BotHomeInUseError) Unwrap() error { return ErrBotHomeInUse }
+
 // destroyBotHome removes (purge) or retires one bot's home. The root is
 // renamed away first, so the home is either fully present or fully gone; a
 // purge that fails after the rename leaves the data in org-bots-trash, which
@@ -732,7 +746,7 @@ func (dm *DevContainerManager) bindBotHome(ctx context.Context, dockerClient *cl
 	}
 	for _, other := range sessions {
 		if other != req.SessionID {
-			return nil, fmt.Errorf("%w: bot home %s is in use by session %s", ErrBotHomeInUse, key, other)
+			return nil, &BotHomeInUseError{Key: key, HolderSessionID: other}
 		}
 	}
 	// An older container of this session may still point at the legacy
