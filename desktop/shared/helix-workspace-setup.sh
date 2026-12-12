@@ -34,7 +34,7 @@ export GIT_MERGE_AUTOEDIT=no
 
 # Capture all stdout/stderr to a log file in addition to the terminal so the
 # failure sentinel can include a tail of what went wrong. tee writes the same
-# bytes to both, so the user still sees live output in the ghostty window.
+# bytes to both, so the user still sees live output in the setup terminal.
 SETUP_LOG="$HOME/.helix-setup.log"
 : > "$SETUP_LOG" || true
 # Keep the real terminal on fd 3/4. Everything below writes to a pipe instead of
