@@ -11,19 +11,17 @@
 
 HELIX_DESKTOP_NAME="Ubuntu GNOME"
 
-# =========================================
-# Terminal launcher (Ubuntu uses ghostty)
-# =========================================
-
+# Linux counts Ghostty 1.3.1's idle io_uring polls as I/O pressure.
+# Use Kitty for the long-lived setup and ACP log windows.
 launch_terminal() {
     local title="$1"
     local working_dir="$2"
     shift 2
-    # Remaining args are the command
-    # Ghostty options: --title, --working-directory, -e for command
-    # CRITICAL: --gtk-single-instance=false prevents D-Bus activation which loses our -e args
-    # Software rendering for virtio-gpu is handled by the ghostty wrapper (Dockerfile.ubuntu-helix).
-    ghostty --gtk-single-instance=false --title="$title" --working-directory="$working_dir" -e "$@" &
+
+    if [ -e /sys/module/virtio_gpu ]; then
+        local -x LIBGL_ALWAYS_SOFTWARE=1
+    fi
+    kitty --title="$title" --directory="$working_dir" "$@" &
 }
 
 # =========================================

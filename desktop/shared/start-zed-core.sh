@@ -41,7 +41,7 @@ launch_setup_terminal() {
 # Polls every 0.1s: setup usually takes 1-3s and this gate delays Zed's start.
 # The terminal outlives the setup script (it stays open for debugging, and
 # the script keeps it open on failure), so a dead terminal before the signal
-# means the terminal itself crashed — ghostty does when the Wayland compositor
+# means the terminal exited early, e.g. when the Wayland compositor
 # is not ready yet. It is relaunched once.
 wait_for_setup_complete() {
     echo "Waiting for workspace setup to complete..."

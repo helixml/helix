@@ -3,7 +3,6 @@
 
 # CRITICAL: Disable single-instance mode
 # Single-instance mode uses D-Bus activation which drops -e command arguments
-# This breaks launch_terminal() in start-zed-helix.sh which needs to run scripts
 # Memory savings aren't worth losing the ability to launch terminals with commands
 gtk-single-instance = false
 
