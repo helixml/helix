@@ -62,6 +62,7 @@ import useIsPhone from "../hooks/useIsPhone";
 import { isNavigationRouteActive } from "../components/orgs/UserOrgSelector.logic";
 import useApps from "../hooks/useApps";
 import useUserMenuHeight from "../hooks/useUserMenuHeight";
+import useLicenseGate from "../hooks/useLicenseGate";
 import { LIGHT_SIDEBAR_COLORS } from "../styles/themeTokens";
 import { TOOLBAR_HEIGHT } from "../config";
 import { usesFocusedAgentDetails } from "../utils/apps";
@@ -287,9 +288,7 @@ const Layout: FC<{
       dp => !allProviders.some(e => e.name === dp.server_type)
     );
   }, [detectedProviders, allProviders]);
-  const [licenseGracePeriodExpired, setLicenseGracePeriodExpired] =
-    useState(false);
-  const licenseTimerRef = useRef<NodeJS.Timeout | null>(null);
+  const { required: licenseRequired, gracePeriodExpired: licenseGracePeriodExpired } = useLicenseGate();
   const userMenuHeight = useUserMenuHeight();
 
   useEffect(() => {
@@ -367,38 +366,6 @@ const Layout: FC<{
       // Persistence is optional when browser storage is unavailable.
     }
   };
-  // Check if license is required (not mac-desktop AND (invalid license OR unknown deployment))
-  const licenseRequired = useMemo(() => {
-    return (
-      account.serverConfig?.edition !== "mac-desktop" &&
-      ((account.license && !account.license.valid) ||
-        account.serverConfig?.deployment_id === "unknown")
-    );
-  }, [account.serverConfig]);
-
-  // Start 5-minute timer when license is required AND user is logged in
-  // (we don't disable UI until they're logged in, so they have a chance to log in as admin)
-  useEffect(() => {
-    if (licenseRequired && account.user && !licenseGracePeriodExpired) {
-      // Start 5-second grace period timer (for testing - change to 5 * 60 * 1000 for production)
-      licenseTimerRef.current = setTimeout(() => {
-        setLicenseGracePeriodExpired(true);
-      }, 5 * 1000); // 5 seconds for testing
-
-      return () => {
-        if (licenseTimerRef.current) {
-          clearTimeout(licenseTimerRef.current);
-        }
-      };
-    } else if (!licenseRequired) {
-      // License became valid, reset the expired state
-      setLicenseGracePeriodExpired(false);
-      if (licenseTimerRef.current) {
-        clearTimeout(licenseTimerRef.current);
-      }
-    }
-  }, [licenseRequired, account.user, licenseGracePeriodExpired]);
-
   const hasNewVersion = useMemo(() => {
     if (
       !account.serverConfig?.version ||

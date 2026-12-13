@@ -14,20 +14,6 @@ export default defineConfig({
   optimizeDeps: {
     include: ['@react-pdf/renderer', '@uiw/react-md-editor'],
   },
-  build: {
-    rollupOptions: {
-      output: {
-        manualChunks: {
-          mui: ['@mui/material', '@mui/icons-material', '@mui/styles'],
-          'mui-charts': ['@mui/x-charts'],
-          monaco: ['monaco-editor'],
-          mermaid: ['mermaid'],
-          pdf: ['@react-pdf/renderer', '@uiw/react-md-editor'],
-          datagrid: ['@inovua/reactdatagrid-community'],
-        },
-      },
-    },
-  },
   resolve: {
     dedupe: ['react', 'react-dom'],
     alias: {
