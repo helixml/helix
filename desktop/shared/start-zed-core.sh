@@ -336,6 +336,57 @@ launch_acp_log_viewer() {
     fi
 }
 
+# Persisted Zed workspaces remember every editor tab opened by ACP tool calls
+# across restarts. Over long-lived sessions, dozens of scratch files outside
+# the workspace roots accumulate and cause Zed to spawn a separate language
+# server (e.g. basedpyright, ruff, eslint) per directory on every boot.
+# Clearing only Editor items keeps workspaces, panes, and ACP threads intact.
+clear_zed_editor_tabs() {
+    command -v python3 >/dev/null 2>&1 || return 0
+
+    local db_root="$HOME/.local/share/zed/db"
+    [ -d "$db_root" ] || return 0
+
+    python3 - "$db_root" << 'EOF' || true
+import glob
+import os
+import sqlite3
+import sys
+
+db_root = sys.argv[1]
+for db_path in sorted(glob.glob(os.path.join(db_root, "*", "db.sqlite"))):
+    try:
+        con = sqlite3.connect(db_path, timeout=5.0)
+        try:
+            con.execute("PRAGMA foreign_keys = ON")
+            tables = {
+                row[0]
+                for row in con.execute(
+                    "SELECT name FROM sqlite_master WHERE type = 'table'"
+                )
+            }
+            removed_editors = 0
+            removed_items = 0
+            for tbl in ("editor_selections", "editor_folds", "editors"):
+                if tbl in tables:
+                    cur = con.execute(f"DELETE FROM {tbl}")
+                    if tbl == "editors":
+                        removed_editors = cur.rowcount
+            if "items" in tables:
+                cur = con.execute("DELETE FROM items WHERE kind = 'Editor'")
+                removed_items = cur.rowcount
+            con.commit()
+            if removed_editors > 0 or removed_items > 0:
+                print(
+                    f"Cleared {max(removed_editors, removed_items)} persisted Zed editor tab(s) from {db_path}"
+                )
+        finally:
+            con.close()
+    except (sqlite3.Error, OSError) as exc:
+        print(f"Warning: failed to clear Zed editor tabs in {db_path}: {exc}", file=sys.stderr)
+EOF
+}
+
 run_zed_restart_loop() {
     echo "Starting Zed with auto-restart loop..."
 
@@ -348,6 +399,7 @@ run_zed_restart_loop() {
         wait_for_mcp_endpoints
         # Re-read: settings-sync-daemon appends repos hot-plugged mid-session.
         read_zed_folders
+        clear_zed_editor_tabs
         echo "Launching Zed..."
         # Zed's UI stays in the display tier. Zed starts ACP agents, MCP
         # servers, terminals and tasks through $SHELL, which puts them and
