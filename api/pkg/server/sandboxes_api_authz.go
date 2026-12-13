@@ -118,18 +118,11 @@ var errNotSessionContainerUser = errors.New("only the session owner, an org owne
 // agents: a shell, files or input in the container would also hand over the
 // agent's token and the project's credentials, with no transcript.
 func (s *HelixAPIServer) authorizeUserToSessionContainer(ctx context.Context, user *types.User, membership *types.OrganizationMembership, session *types.Session) error {
+	if session.Metadata.SpecTaskID != "" {
+		return s.authorizeUserToSession(ctx, user, session, types.ActionUpdate)
+	}
 	if err := enforceKeySessionScope(user, session); err != nil {
 		return err
-	}
-	if session.Metadata.SpecTaskID != "" {
-		task, err := s.Store.GetSpecTask(ctx, session.Metadata.SpecTaskID)
-		if err != nil {
-			return fmt.Errorf("get task %s: %w", session.Metadata.SpecTaskID, err)
-		}
-		if task == nil {
-			return fmt.Errorf("get task %s: %w", session.Metadata.SpecTaskID, store.ErrNotFound)
-		}
-		return s.authorizeUserToSpecTask(ctx, user, task, types.ActionUpdate)
 	}
 	if callerOwns(user, session.Owner, session.OrganizationID) || membership.Role == types.OrganizationRoleOwner {
 		return nil

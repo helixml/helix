@@ -186,7 +186,7 @@ func (apiServer *HelixAPIServer) authorizeSpecTaskExecutionAs(ctx context.Contex
 		return permanentTaskExecutionDenial(err)
 	}
 	if user == nil {
-		return fmt.Errorf("%w: task execution user not found", services.ErrApprovalExecutionUnauthorized)
+		return fmt.Errorf("%w: task execution user not found", services.ErrTaskExecutionUnauthorized)
 	}
 	if err := user.AccountAccessError(); err != nil {
 		return permanentTaskExecutionDenial(err)
@@ -205,7 +205,7 @@ func permanentTaskExecutionDenial(err error) error {
 		errors.Is(err, errProjectScopedKey) ||
 		errors.Is(err, errNotProjectOwner) ||
 		errors.As(err, &accountDenied) {
-		return fmt.Errorf("%w: %w", services.ErrApprovalExecutionUnauthorized, err)
+		return fmt.Errorf("%w: %w", services.ErrTaskExecutionUnauthorized, err)
 	}
 	return err
 }

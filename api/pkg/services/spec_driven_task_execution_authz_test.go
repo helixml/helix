@@ -22,27 +22,107 @@ func allowApproveSpecsExecution(t *testing.T, service *SpecDrivenTaskService, mo
 	}
 }
 
-func TestStartSpecGeneration_RechecksTaskOwnerAccessBeforeProvisioning(t *testing.T) {
-	ctrl := gomock.NewController(t)
-	mockStore := store.NewMockStore(ctrl)
-	service := NewSpecDrivenTaskService(mockStore, nil, "", nil, nil, nil, nil, nil, NewDisabledKoditService())
-	service.AuthorizeTaskExecution = func(_ context.Context, _ *types.SpecTask, userID string) error {
-		require.Equal(t, "usr_creator", userID)
-		return errors.New("project write access revoked")
+func TestTaskLaunch_TransientAuthorizationFailureReturnsTaskToBacklog(t *testing.T) {
+	tests := []struct {
+		name     string
+		justDoIt bool
+		start    func(*SpecDrivenTaskService, *types.SpecTask)
+	}{
+		{
+			name: "planning",
+			start: func(service *SpecDrivenTaskService, task *types.SpecTask) {
+				service.StartSpecGeneration(context.Background(), task)
+			},
+		},
+		{
+			name:     "just do it",
+			justDoIt: true,
+			start: func(service *SpecDrivenTaskService, task *types.SpecTask) {
+				service.StartJustDoItMode(context.Background(), task)
+			},
+		},
 	}
-	mockStore.EXPECT().UpdateSpecTask(gomock.Any(), gomock.Any()).DoAndReturn(
-		func(_ context.Context, task *types.SpecTask) error {
-			require.Equal(t, types.TaskStatusBacklog, task.Status)
-			require.Contains(t, task.Metadata["error"], "project write access revoked")
-			return nil
-		})
 
-	service.StartSpecGeneration(context.Background(), &types.SpecTask{
-		ID:        "spt_1",
-		ProjectID: "prj_1",
-		CreatedBy: "usr_creator",
-		Status:    types.TaskStatusQueuedSpecGeneration,
-	})
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			ctrl := gomock.NewController(t)
+			mockStore := store.NewMockStore(ctrl)
+			service := NewSpecDrivenTaskService(mockStore, nil, "", nil, nil, nil, nil, nil, NewDisabledKoditService())
+			service.AuthorizeTaskExecution = func(_ context.Context, _ *types.SpecTask, userID string) error {
+				require.Equal(t, "usr_creator", userID)
+				return errors.New("authorization store unavailable")
+			}
+			mockStore.EXPECT().UpdateSpecTask(gomock.Any(), gomock.Any()).DoAndReturn(
+				func(_ context.Context, task *types.SpecTask) error {
+					require.Equal(t, types.TaskStatusBacklog, task.Status)
+					require.Contains(t, task.Metadata["error"], "authorization store unavailable")
+					return nil
+				})
+
+			task := &types.SpecTask{
+				ID:           "spt_1",
+				ProjectID:    "prj_1",
+				CreatedBy:    "usr_creator",
+				Status:       types.TaskStatusQueuedSpecGeneration,
+				JustDoItMode: tt.justDoIt,
+			}
+			tt.start(service, task)
+		})
+	}
+}
+
+func TestTaskLaunch_PermanentAuthorizationFailureIsTerminal(t *testing.T) {
+	tests := []struct {
+		name           string
+		justDoIt       bool
+		expectedStatus types.SpecTaskStatus
+		start          func(*SpecDrivenTaskService, *types.SpecTask)
+	}{
+		{
+			name:           "planning",
+			expectedStatus: types.TaskStatusSpecFailed,
+			start: func(service *SpecDrivenTaskService, task *types.SpecTask) {
+				service.StartSpecGeneration(context.Background(), task)
+			},
+		},
+		{
+			name:           "just do it",
+			justDoIt:       true,
+			expectedStatus: types.TaskStatusImplementationFailed,
+			start: func(service *SpecDrivenTaskService, task *types.SpecTask) {
+				service.StartJustDoItMode(context.Background(), task)
+			},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			ctrl := gomock.NewController(t)
+			mockStore := store.NewMockStore(ctrl)
+			service := NewSpecDrivenTaskService(mockStore, nil, "", nil, nil, nil, nil, nil, NewDisabledKoditService())
+			service.AuthorizeTaskExecution = func(_ context.Context, _ *types.SpecTask, userID string) error {
+				require.Equal(t, "usr_creator", userID)
+				return errors.Join(ErrTaskExecutionUnauthorized, errors.New("project write access revoked"))
+			}
+			mockStore.EXPECT().UpdateSpecTask(gomock.Any(), gomock.Any()).DoAndReturn(
+				func(_ context.Context, task *types.SpecTask) error {
+					require.Equal(t, tt.expectedStatus, task.Status)
+					require.Contains(t, task.Metadata["error"], "project write access revoked")
+					return nil
+				})
+
+			task := &types.SpecTask{
+				ID:           "spt_1",
+				ProjectID:    "prj_1",
+				CreatedBy:    "usr_creator",
+				Status:       types.TaskStatusQueuedSpecGeneration,
+				JustDoItMode: tt.justDoIt,
+			}
+			tt.start(service, task)
+			require.True(t, isTaskInactive(task))
+			require.NoError(t, (&SpecTaskOrchestrator{}).processTask(context.Background(), task))
+		})
+	}
 }
 
 func TestTaskExecutionAuthorization_FailsClosedWhenUnconfigured(t *testing.T) {
@@ -107,5 +187,29 @@ func TestApproveSpecs_PlanningSessionLookupFailureDoesNotFallbackToCreator(t *te
 
 	err := service.ApproveSpecs(context.Background(), &types.SpecTask{ID: task.ID})
 
-	require.ErrorContains(t, err, "failed to get planning session")
+	require.ErrorIs(t, err, ErrApprovalNoPlanningSession)
+	require.ErrorContains(t, err, "ses_missing")
+}
+
+func TestApproveSpecs_TransientPlanningSessionLookupFailureRemainsRetryable(t *testing.T) {
+	ctrl := gomock.NewController(t)
+	mockStore := store.NewMockStore(ctrl)
+	service := NewSpecDrivenTaskService(mockStore, nil, "", nil, nil, nil, nil, nil, NewDisabledKoditService())
+	task := &types.SpecTask{
+		ID:                "spt_transient_session",
+		PlanningSessionID: "ses_unavailable",
+		Status:            types.TaskStatusSpecApproved,
+		SpecApproval:      &types.SpecApprovalResponse{Approved: true},
+	}
+	mockStore.EXPECT().GetSpecTask(gomock.Any(), task.ID).Return(task, nil)
+	mockStore.EXPECT().GetSession(gomock.Any(), task.PlanningSessionID).Return(nil, errors.New("database unavailable"))
+	service.AuthorizeTaskExecution = func(context.Context, *types.SpecTask, string) error {
+		t.Fatal("a failed planning session lookup must not fall back to the task creator")
+		return nil
+	}
+
+	err := service.ApproveSpecs(context.Background(), &types.SpecTask{ID: task.ID})
+
+	require.ErrorContains(t, err, "database unavailable")
+	require.False(t, IsPermanentApprovalError(err))
 }

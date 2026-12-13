@@ -1550,7 +1550,7 @@ func (s *SpecTaskOrchestratorTestSuite) TestIsPermanentApprovalError_MatchesWrap
 		fmt.Errorf("failed to approve specs: %w", ErrApprovalNoDefaultBranch),
 	))
 	assert.True(s.T(), IsPermanentApprovalError(
-		fmt.Errorf("task implementation authorization failed: %w", ErrApprovalExecutionUnauthorized),
+		fmt.Errorf("task implementation authorization failed: %w", ErrTaskExecutionUnauthorized),
 	))
 
 	assert.False(s.T(), IsPermanentApprovalError(store.ErrNotFound))
@@ -1566,7 +1566,7 @@ func (s *SpecTaskOrchestratorTestSuite) TestHandleSpecApproved_ExecutionDenialFa
 		Status:    types.TaskStatusSpecApproved,
 	}
 	s.orchestrator.specTaskService = &stubApprovalWorkflowService{
-		err: fmt.Errorf("task implementation authorization failed: %w", ErrApprovalExecutionUnauthorized),
+		err: fmt.Errorf("task implementation authorization failed: %w", ErrTaskExecutionUnauthorized),
 	}
 	s.store.EXPECT().TransitionSpecTaskStatus(
 		ctx,
@@ -1655,7 +1655,7 @@ func (s *SpecTaskOrchestratorTestSuite) TestHandleImplementationQueued_Execution
 	}
 
 	s.orchestrator.specTaskService = &stubApprovalWorkflowService{
-		err: fmt.Errorf("task implementation authorization failed: %w", ErrApprovalExecutionUnauthorized),
+		err: fmt.Errorf("task implementation authorization failed: %w", ErrTaskExecutionUnauthorized),
 	}
 
 	s.store.EXPECT().TransitionSpecTaskStatus(
@@ -1671,6 +1671,52 @@ func (s *SpecTaskOrchestratorTestSuite) TestHandleImplementationQueued_Execution
 	})
 
 	s.Require().NoError(s.orchestrator.handleImplementationQueued(ctx, task))
+}
+
+func (s *SpecTaskOrchestratorTestSuite) TestMissingPlanningSessionFailsApprovalHandoffFromEveryRetryState() {
+	tests := []struct {
+		name   string
+		status types.SpecTaskStatus
+		handle func(context.Context, *types.SpecTask) error
+	}{
+		{
+			name:   "spec approved",
+			status: types.TaskStatusSpecApproved,
+			handle: s.orchestrator.handleSpecApproved,
+		},
+		{
+			name:   "implementation queued",
+			status: types.TaskStatusImplementationQueued,
+			handle: s.orchestrator.handleImplementationQueued,
+		},
+	}
+
+	for _, tt := range tests {
+		s.Run(tt.name, func() {
+			ctx := context.Background()
+			task := &types.SpecTask{
+				ID:        "task-missing-session-" + string(tt.status),
+				ProjectID: "project-1",
+				Status:    tt.status,
+			}
+			s.orchestrator.specTaskService = &stubApprovalWorkflowService{
+				err: fmt.Errorf("%w: planning session ses_deleted not found", ErrApprovalNoPlanningSession),
+			}
+			s.store.EXPECT().TransitionSpecTaskStatus(
+				ctx,
+				task.ID,
+				[]types.SpecTaskStatus{types.TaskStatusSpecApproved, types.TaskStatusImplementationQueued},
+				types.TaskStatusImplementationFailed,
+				gomock.Any(),
+			).DoAndReturn(func(_ context.Context, _ string, _ []types.SpecTaskStatus, _ types.SpecTaskStatus, extra map[string]any) (bool, error) {
+				metadata := extra["metadata"].(map[string]interface{})
+				assert.Contains(s.T(), fmt.Sprint(metadata["error"]), "ses_deleted")
+				return true, nil
+			})
+
+			s.Require().NoError(tt.handle(ctx, task))
+		})
+	}
 }
 
 func (s *SpecTaskOrchestratorTestSuite) TestApproveSpecs_MissingPlanningSessionFailsBeforeClaim() {

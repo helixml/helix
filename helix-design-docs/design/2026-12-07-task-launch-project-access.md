@@ -57,13 +57,20 @@ service](../../api/pkg/services/spec_driven_task_service.go).
 
 Sessions can outlive a deleted task. When that happens, a surviving session
 uses its persisted project ID and the ordinary project access check; the
-session owner shortcut is not restored. A missing project ID or any other lookup
-failure still fails closed. Background wake, fork and resume paths remain
-task-dependent and refuse to provision when the task no longer exists.
+session owner shortcut is not restored. Task desktop container controls use
+that same session Update authorization, so they do not regain owner or admin
+shortcuts or the OrgMembersAccess read downgrade. A missing project ID or any
+other lookup failure still fails closed. Background wake, fork and resume paths
+remain task-dependent and refuse to provision when the task no longer exists.
 
 Implementation handoffs treat a confirmed account or project access denial as
-terminal and record the failure so the task leaves the retry loop. Store and
-other transient failures remain retryable.
+terminal and record the failure so the task leaves the retry loop. The same
+rule applies when planning or Just Do It launch authorization fails: planning
+tasks become `spec_failed`, and Just Do It tasks become
+`implementation_failed`, with the authorization error visible in task
+metadata. Transient launch authorization failures remain in backlog and
+retryable; a confirmed missing planning session is also permanent, while
+transient implementation handoff failures remain retryable.
 
 Reference repositories remain project attachments governed by the existing
 repository and project permissions. Adding an attachment does not implicitly

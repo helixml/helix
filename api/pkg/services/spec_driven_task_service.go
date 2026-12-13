@@ -30,15 +30,15 @@ const (
 
 var ErrImplementationHandoffAlreadyClaimed = errors.New("implementation handoff is already being started")
 
-// Approval-handoff errors that require a configuration or access correction
-// before the owner creates a new task.
+// Task launch and approval-handoff errors that require a configuration or
+// access correction before the owner creates a new task.
 var (
-	ErrApprovalNoCodeAgentConfig     = errors.New("task has no implementation code-agent configuration")
-	ErrApprovalNoDefaultRepo         = errors.New("default repository not set for project")
-	ErrApprovalDefaultRepoNotFound   = errors.New("default repository not found")
-	ErrApprovalNoDefaultBranch       = errors.New("default branch not set for repository, please set it")
-	ErrApprovalNoPlanningSession     = errors.New("task has no planning session for implementation handoff")
-	ErrApprovalExecutionUnauthorized = errors.New("task execution user no longer has project access")
+	ErrApprovalNoCodeAgentConfig   = errors.New("task has no implementation code-agent configuration")
+	ErrApprovalNoDefaultRepo       = errors.New("default repository not set for project")
+	ErrApprovalDefaultRepoNotFound = errors.New("default repository not found")
+	ErrApprovalNoDefaultBranch     = errors.New("default branch not set for repository, please set it")
+	ErrApprovalNoPlanningSession   = errors.New("task has no planning session for implementation handoff")
+	ErrTaskExecutionUnauthorized   = errors.New("task execution user no longer has project access")
 )
 
 // IsPermanentApprovalError reports whether retrying an ApproveSpecs error
@@ -49,7 +49,7 @@ func IsPermanentApprovalError(err error) bool {
 		errors.Is(err, ErrApprovalDefaultRepoNotFound) ||
 		errors.Is(err, ErrApprovalNoDefaultBranch) ||
 		errors.Is(err, ErrApprovalNoPlanningSession) ||
-		errors.Is(err, ErrApprovalExecutionUnauthorized)
+		errors.Is(err, ErrTaskExecutionUnauthorized)
 }
 
 // RequestMappingRegistrar is a function type for registering request-to-session mappings
@@ -487,7 +487,7 @@ func (s *SpecDrivenTaskService) StartSpecGeneration(ctx context.Context, task *t
 
 	log.Debug().Str("task_id", task.ID).Msg("StartSpecGeneration entered")
 	if err := s.authorizeTaskExecution(ctx, task, task.CreatedBy); err != nil {
-		s.markTaskFailed(ctx, task, fmt.Sprintf("task launch authorization failed: %v", err))
+		s.markTaskFailedWithCause(ctx, task, fmt.Sprintf("task launch authorization failed: %v", err), err)
 		return
 	}
 
@@ -857,7 +857,7 @@ func (s *SpecDrivenTaskService) StartJustDoItMode(ctx context.Context, task *typ
 		}
 	}()
 	if err := s.authorizeTaskExecution(ctx, task, task.CreatedBy); err != nil {
-		s.markTaskFailed(ctx, task, fmt.Sprintf("task launch authorization failed: %v", err))
+		s.markTaskFailedWithCause(ctx, task, fmt.Sprintf("task launch authorization failed: %v", err), err)
 		return
 	}
 
@@ -1379,6 +1379,9 @@ func (s *SpecDrivenTaskService) ApproveSpecs(ctx context.Context, task *types.Sp
 	if task.PlanningSessionID != "" {
 		planningSession, sessionErr := s.store.GetSession(ctx, task.PlanningSessionID)
 		if sessionErr != nil {
+			if errors.Is(sessionErr, store.ErrNotFound) {
+				return fmt.Errorf("%w: planning session %s not found", ErrApprovalNoPlanningSession, task.PlanningSessionID)
+			}
 			return fmt.Errorf("failed to get planning session: %w", sessionErr)
 		}
 		executionUserID = planningSession.Owner
@@ -1931,9 +1934,14 @@ func (s *SpecDrivenTaskService) markTaskFailedErr(ctx context.Context, task *typ
 }
 
 func (s *SpecDrivenTaskService) markTaskFailedWithCause(ctx context.Context, task *types.SpecTask, errorMessage string, cause error) {
-	// Keep task in backlog status but set error metadata
 	now := time.Now()
 	task.Status = types.TaskStatusBacklog
+	if errors.Is(cause, ErrTaskExecutionUnauthorized) {
+		task.Status = types.TaskStatusSpecFailed
+		if task.JustDoItMode {
+			task.Status = types.TaskStatusImplementationFailed
+		}
+	}
 	task.StatusUpdatedAt = &now
 	task.UpdatedAt = now
 

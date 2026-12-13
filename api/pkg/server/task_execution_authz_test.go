@@ -445,7 +445,7 @@ func TestTaskExecutionAuthorization_InactiveOwnerCannotLaunchInBackground(t *tes
 			err := server.authorizeSpecTaskExecutionAs(context.Background(), &types.SpecTask{
 				ID: taskExecutionTask, ProjectID: taskExecutionProject,
 			}, user.ID)
-			require.ErrorIs(t, err, services.ErrApprovalExecutionUnauthorized)
+			require.ErrorIs(t, err, services.ErrTaskExecutionUnauthorized)
 		})
 	}
 }
@@ -462,7 +462,7 @@ func TestTaskExecutionAuthorization_ProjectDenialIsPermanent(t *testing.T) {
 		ID: taskExecutionTask, ProjectID: taskExecutionProject,
 	}, user.ID)
 
-	require.ErrorIs(t, err, services.ErrApprovalExecutionUnauthorized)
+	require.ErrorIs(t, err, services.ErrTaskExecutionUnauthorized)
 }
 
 func TestTaskExecutionAuthorization_StoreFailureRemainsTransient(t *testing.T) {
@@ -478,5 +478,5 @@ func TestTaskExecutionAuthorization_StoreFailureRemainsTransient(t *testing.T) {
 	}, user.ID)
 
 	require.ErrorIs(t, err, storeFailure)
-	require.NotErrorIs(t, err, services.ErrApprovalExecutionUnauthorized)
+	require.NotErrorIs(t, err, services.ErrTaskExecutionUnauthorized)
 }
