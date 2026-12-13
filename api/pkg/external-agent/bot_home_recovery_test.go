@@ -56,6 +56,7 @@ func TestReleaseBotHome(t *testing.T) {
 		holder       *types.Session
 		lookupErr    error
 		createErr    error
+		sandboxID    string
 		wantRetry    bool
 		wantErr      string
 		wantRequests []string
@@ -67,6 +68,10 @@ func TestReleaseBotHome(t *testing.T) {
 			wantRequests: []string{"POST /api/v1/dev-containers/ses_old/destroy"}},
 		{name: "live holder is stopped", holder: &types.Session{ID: "ses_old", SandboxID: "runner", Metadata: types.SessionMetadata{ExternalAgentStatus: "running"}},
 			createErr: inUse, wantRetry: true, wantRequests: []string{"DELETE /api/v1/dev-containers/ses_old"}, wantStopped: true},
+		{name: "live legacy local holder is stopped", holder: &types.Session{ID: "ses_old", Metadata: types.SessionMetadata{ExternalAgentStatus: "running"}},
+			sandboxID: "local", createErr: inUse, wantRetry: true, wantRequests: []string{"DELETE /api/v1/dev-containers/ses_old"}, wantStopped: true},
+		{name: "live legacy local holder is not touched from another runner", holder: &types.Session{ID: "ses_old"}, createErr: inUse,
+			wantErr: `bot home is in use by session ses_old, which is recorded on runner "local", not "runner"; stop it first`},
 		{name: "live holder on another runner is not touched", holder: &types.Session{ID: "ses_old", SandboxID: "other"}, createErr: inUse,
 			wantErr: `bot home is in use by session ses_old, which is recorded on runner "other", not "runner"; stop it first`},
 		{name: "lookup fails", lookupErr: errors.New("db down"), createErr: inUse,
@@ -74,6 +79,10 @@ func TestReleaseBotHome(t *testing.T) {
 		{name: "other error", createErr: errors.New("boom"), wantErr: "boom"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			sandboxID := tc.sandboxID
+			if sandboxID == "" {
+				sandboxID = "runner"
+			}
 			mockStore := store.NewMockStore(gomock.NewController(t))
 			stored := tc.holder
 			if errors.As(tc.createErr, new(*hydra.BotHomeInUseError)) {
@@ -95,7 +104,7 @@ func TestReleaseBotHome(t *testing.T) {
 			h.connman = connman
 			h.workspaceBasePathForCloning = t.TempDir()
 
-			retry, err := h.releaseBotHome(context.Background(), hydra.NewRevDialClient(connman, "hydra-runner"), "runner", "ses_new", tc.createErr)
+			retry, err := h.releaseBotHome(context.Background(), hydra.NewRevDialClient(connman, "hydra-"+sandboxID), sandboxID, "ses_new", tc.createErr)
 
 			require.Equal(t, tc.wantRetry, retry)
 			if tc.wantErr == "" {

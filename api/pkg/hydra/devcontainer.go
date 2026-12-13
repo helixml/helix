@@ -99,11 +99,12 @@ type DevContainerManager struct {
 	creatingContainers map[string]chan struct{}
 	maxSandboxes       int
 
-	// fenceMu guards inflightCreates and destroyedSessions, which stop a
+	// fenceMu guards inflightCreates, activeDestroys, and destroyedSessions, which stop a
 	// create that is still running when its session is destroyed from
 	// starting a container afterwards (see create_fence.go).
 	fenceMu           sync.Mutex
 	inflightCreates   map[string]map[*inflightCreate]struct{}
+	activeDestroys    map[string]int
 	destroyedSessions map[string]time.Time
 
 	// Golden build results, keyed by projectID. Persists after container deletion
@@ -818,7 +819,7 @@ func (dm *DevContainerManager) CreateDevContainer(ctx context.Context, req *Crea
 			}
 		}
 
-		if err := dm.abortIfDestroyed(dockerClient, req.SessionID, ""); err != nil {
+		if err := dm.abortIfDestroyed(ctx, dockerClient, req.SessionID, ""); err != nil {
 			return nil, err
 		}
 		if err := dockerClient.ContainerStart(dockerCtx, existingContainer.ID, container.StartOptions{}); err != nil {
@@ -828,7 +829,7 @@ func (dm *DevContainerManager) CreateDevContainer(ctx context.Context, req *Crea
 				Msg("Failed to start existing container, removing and creating new")
 			dockerClient.ContainerRemove(dockerCtx, existingContainer.ID, container.RemoveOptions{Force: true})
 		} else {
-			if err := dm.abortIfDestroyed(dockerClient, req.SessionID, existingContainer.ID); err != nil {
+			if err := dm.abortIfDestroyed(ctx, dockerClient, req.SessionID, existingContainer.ID); err != nil {
 				return nil, err
 			}
 			// Started successfully - get updated info and return
@@ -931,7 +932,7 @@ func (dm *DevContainerManager) CreateDevContainer(ctx context.Context, req *Crea
 
 	// A destroy may have run while this create was in flight; never start a
 	// container for a destroyed session.
-	if err := dm.abortIfDestroyed(dockerClient, req.SessionID, resp.ID); err != nil {
+	if err := dm.abortIfDestroyed(ctx, dockerClient, req.SessionID, resp.ID); err != nil {
 		return nil, err
 	}
 	// Start container
@@ -940,7 +941,7 @@ func (dm *DevContainerManager) CreateDevContainer(ctx context.Context, req *Crea
 		dockerClient.ContainerRemove(dockerCtx, resp.ID, container.RemoveOptions{Force: true})
 		return nil, fmt.Errorf("failed to start container: %w", err)
 	}
-	if err := dm.abortIfDestroyed(dockerClient, req.SessionID, resp.ID); err != nil {
+	if err := dm.abortIfDestroyed(ctx, dockerClient, req.SessionID, resp.ID); err != nil {
 		return nil, err
 	}
 

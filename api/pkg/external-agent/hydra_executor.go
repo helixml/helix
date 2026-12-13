@@ -1599,11 +1599,15 @@ func (h *HydraExecutor) releaseBotHome(ctx context.Context, hydraClient *hydra.R
 		logger.Error().Err(err).Msg("Bot home is in use; cannot look up the holding session")
 		return false, fmt.Errorf("bot home is in use by session %s; looking it up failed: %w", inUse.HolderSessionID, err)
 	case !holder.DeletedAt.Valid:
+		holderSandboxID := holder.SandboxID
+		if holderSandboxID == "" {
+			holderSandboxID = "local"
+		}
 		// StopDesktop picks the runner from the holder's record; it must be
 		// the runner whose container holds the home.
-		if holder.SandboxID != sandboxID {
-			logger.Error().Str("holder_sandbox_id", holder.SandboxID).Msg("Bot home is in use by a live session recorded on another runner")
-			return false, fmt.Errorf("bot home is in use by session %s, which is recorded on runner %q, not %q; stop it first", inUse.HolderSessionID, holder.SandboxID, sandboxID)
+		if holderSandboxID != sandboxID {
+			logger.Error().Str("holder_sandbox_id", holderSandboxID).Msg("Bot home is in use by a live session recorded on another runner")
+			return false, fmt.Errorf("bot home is in use by session %s, which is recorded on runner %q, not %q; stop it first", inUse.HolderSessionID, holderSandboxID, sandboxID)
 		}
 		logger.Warn().Msg("Bot home is in use by another live session of the bot; stopping it so the latest start wins")
 		if err := h.StopDesktop(ctx, inUse.HolderSessionID); err != nil {

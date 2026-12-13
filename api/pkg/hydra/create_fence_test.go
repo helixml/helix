@@ -120,6 +120,93 @@ func TestCreateOfDestroyedSessionIsRefused(t *testing.T) {
 	require.NoError(t, err)
 }
 
+func TestFailedDestroyAllowsCreateRetry(t *testing.T) {
+	useTempWorkspaces(t)
+	isolateDestroy(t)
+	fd, socket := newFakeDocker(t)
+	dm := newReservationManager(t, socket)
+
+	req := botHomeRequest(t, "ses_retry", socket, BotHomeExpectNew)
+	_, err := dm.CreateDevContainer(context.Background(), req)
+	require.NoError(t, err)
+
+	fd.failRemove = true
+	_, err = dm.DestroyDevContainer(context.Background(), req.SessionID, "")
+	require.ErrorContains(t, err, "device or resource busy")
+
+	fd.failRemove = false
+	_, err = dm.CreateDevContainer(context.Background(), req)
+	require.NoError(t, err, "a failed destroy must not block the session's next create")
+}
+
+func TestOverlappingDestroyKeepsFenceUntilAllAttemptsFinish(t *testing.T) {
+	dm := &DevContainerManager{}
+
+	failed := dm.fenceCreates(context.Background(), "ses_overlap")
+	succeeded := dm.fenceCreates(context.Background(), "ses_overlap")
+	failed(false)
+
+	_, _, err := dm.beginCreate(context.Background(), "ses_overlap")
+	require.ErrorIs(t, err, ErrSessionDestroyed, "the other active destroy must keep the provisional fence")
+
+	succeeded(true)
+	_, _, err = dm.beginCreate(context.Background(), "ses_overlap")
+	require.ErrorIs(t, err, ErrSessionDestroyed, "a successful overlapping destroy must commit the fence")
+
+	succeededFirst := dm.fenceCreates(context.Background(), "ses_success_first")
+	failedSecond := dm.fenceCreates(context.Background(), "ses_success_first")
+	succeededFirst(true)
+	failedSecond(false)
+	_, _, err = dm.beginCreate(context.Background(), "ses_success_first")
+	require.ErrorIs(t, err, ErrSessionDestroyed, "a later failure must not clear an earlier successful destroy's fence")
+}
+
+func TestFailedDestroyDoesNotReviveCanceledCreate(t *testing.T) {
+	fd, socket := newFakeDocker(t)
+	dm := newReservationManager(t, socket)
+	createCtx, endCreate, err := dm.beginCreate(context.Background(), "ses_stale")
+	require.NoError(t, err)
+
+	finishCh := make(chan func(bool), 1)
+	go func() {
+		finishCh <- dm.fenceCreates(context.Background(), "ses_stale")
+	}()
+	require.Eventually(t, func() bool { return createCtx.Err() != nil }, time.Second, 10*time.Millisecond)
+	endCreate()
+	finish := <-finishCh
+	finish(false)
+
+	fd.containers["stale"] = &fakeContainer{name: "stale", running: true}
+	dockerClient, err := client.NewClientWithOpts(client.WithHost("unix://"+socket), client.WithAPIVersionNegotiation())
+	require.NoError(t, err)
+	defer dockerClient.Close()
+
+	err = dm.abortIfDestroyed(createCtx, dockerClient, "ses_stale", "stale")
+	require.ErrorIs(t, err, context.Canceled)
+	fd.mu.Lock()
+	_, exists := fd.containers["stale"]
+	fd.mu.Unlock()
+	require.False(t, exists, "a fenced create must remove its container after a failed destroy rolls back the session fence")
+}
+
+func TestFenceCancelsAllCreatesWhenDestroyContextIsDone(t *testing.T) {
+	dm := &DevContainerManager{}
+	firstCtx, endFirst, err := dm.beginCreate(context.Background(), "ses_cancel_all")
+	require.NoError(t, err)
+	defer endFirst()
+	secondCtx, endSecond, err := dm.beginCreate(context.Background(), "ses_cancel_all")
+	require.NoError(t, err)
+	defer endSecond()
+
+	destroyCtx, cancelDestroy := context.WithCancel(context.Background())
+	cancelDestroy()
+	finish := dm.fenceCreates(destroyCtx, "ses_cancel_all")
+	finish(false)
+
+	require.ErrorIs(t, firstCtx.Err(), context.Canceled)
+	require.ErrorIs(t, secondCtx.Err(), context.Canceled)
+}
+
 // Hydra answers a bot home conflict with 409 and the holding session, and the
 // client turns that back into a *BotHomeInUseError.
 func TestCreateBotHomeConflictRoundTrip(t *testing.T) {

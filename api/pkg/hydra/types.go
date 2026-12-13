@@ -199,7 +199,6 @@ type CreateDevContainerRequest struct {
 	BotHome *BotHomeSpec `json:"bot_home,omitempty"`
 }
 
-// DevContainerResponse is the response after creating/querying a dev container
 // CreateDevContainerConflict is the 409 body of a create refused because
 // another session's running container holds the requested bot home.
 type CreateDevContainerConflict struct {
@@ -208,6 +207,7 @@ type CreateDevContainerConflict struct {
 	BotHomeHolderSessionID string `json:"bot_home_holder_session_id"`
 }
 
+// DevContainerResponse is the response after creating/querying a dev container.
 type DevContainerResponse struct {
 	SessionID     string             `json:"session_id"`
 	ContainerID   string             `json:"container_id"`

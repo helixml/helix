@@ -34,12 +34,14 @@ func (dm *DevContainerManager) DestroyDevContainer(ctx context.Context, sessionI
 
 	// First stop any create of this session that is still running, so it
 	// cannot start a container after the cleanup below.
-	dm.fenceCreates(ctx, sessionID)
+	finishFence := dm.fenceCreates(ctx, sessionID)
 
 	resp, err := dm.DeleteDevContainer(ctx, sessionID)
 	if err != nil {
+		finishFence(false)
 		return nil, err
 	}
+	finishFence(true)
 
 	dockerClient, err := dm.getDockerClient("")
 	if err != nil {
