@@ -490,6 +490,35 @@ describe('CodeAgentConfigPicker', () => {
     }, 'auto'))
   })
 
+  it('selects GPT-6.1 Sol from a Codex subscription and preserves medium effort', () => {
+    harnessState.harnesses = harnessState.harnesses.map((harness) =>
+      harness.runtime === TypesCodeAgentRuntime.CodeAgentRuntimeCodexCLI
+        ? { ...harness, viewer_has_subscription: true, subscription_enabled: true }
+        : harness)
+    const onChange = vi.fn()
+    renderPicker(<CodeAgentConfigPicker
+      value={{
+        runtime: TypesCodeAgentRuntime.CodeAgentRuntimeCodexCLI,
+        credential_type: TypesCodeAgentCredentialType.CodeAgentCredentialTypeSubscription,
+        model: 'gpt-6-sol',
+        reasoning_effort: 'medium',
+      }}
+      onChange={onChange}
+    />)
+
+    fireEvent.click(screen.getByRole('button', { name: 'Change coding agent' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Codex' }))
+    fireEvent.click(screen.getByText('GPT-6.1 Sol'))
+
+    expect(onChange).toHaveBeenCalledWith(expect.objectContaining({
+      runtime: TypesCodeAgentRuntime.CodeAgentRuntimeCodexCLI,
+      credential_type: TypesCodeAgentCredentialType.CodeAgentCredentialTypeSubscription,
+      provider_ref: undefined,
+      model: 'gpt-6.1-sol',
+      reasoning_effort: 'medium',
+    }), 'user')
+  })
+
   it('defaults a new task to Claude Opus from a connected Anthropic provider', async () => {
     harnessState.harnesses = harnessState.harnesses.map((harness) => ({
       ...harness,

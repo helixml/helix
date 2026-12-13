@@ -12,6 +12,10 @@ export const testCodeAgentModels = {
   ],
   [TypesCodeAgentRuntime.CodeAgentRuntimeCodexCLI]: [
     { id: 'gpt-6-sol', name: 'GPT-6 Sol', current: true },
+    { id: 'gpt-6.3-astra', name: 'GPT-6.3 Astra', current: true },
+    { id: 'gpt-6.2-astra', name: 'GPT-6.2 Astra', current: true },
+    { id: 'gpt-6.2-sol', name: 'GPT-6.2 Sol', current: true },
+    { id: 'gpt-6.1-sol', name: 'GPT-6.1 Sol', current: true },
     { id: 'gpt-6-astra', name: 'GPT-6 Astra', current: true },
     { id: 'gpt-6-luna', name: 'GPT-6 Luna', current: true },
     { id: 'gpt-5.6-sol', name: 'GPT-5.6 Sol', current: true },
