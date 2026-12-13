@@ -3,65 +3,66 @@ import createRouter, { Route } from 'router5'
 import { useRoute } from 'react-router5'
 import browserPlugin from 'router5-plugin-browser'
 
-import Session from './pages/Session'
-import AdminRunnerLogsPage from './pages/AdminRunnerLogsPage'
-import Apps from './pages/Apps'
-import Providers from './pages/Providers'
-import ProviderDetail from './pages/ProviderDetail'
-import Orgs from './pages/Orgs'
-import OrgSettings from './pages/OrgSettings'
-import OrgTeams from './pages/OrgTeams'
-import OrgPeople from './pages/OrgPeople'
-import TeamPeople from './pages/TeamPeople'
-import OrgApiKeys from './pages/OrgApiKeys'
-import OrgBilling from './components/orgs/OrgBilling'
-import OrgUsage from './components/orgs/OrgUsage'
-import App from './pages/App'
-import Create from './pages/Create'
-import Home from './pages/Home'
-import OpenAPI from './pages/OpenAPI'
-import Secrets from './pages/Secrets'
-// NewAgent wizard removed - now creating blank agent and going directly to App settings
-// import NewAgent from './pages/NewAgent'
-import ImportAgent from './pages/ImportAgent'
-import Tasks from './pages/Tasks'
-import Jobs from './pages/Jobs'
-import SpecTasksPage from './pages/SpecTasksPage'
-import Artifacts from './pages/Artifacts'
-import ArtifactViewer from './pages/ArtifactViewer'
-import SpecTaskDetailPage from './pages/SpecTaskDetailPage'
-import SpecTaskReviewPage from './pages/SpecTaskReviewPage'
-import TeamDesktopPage from './pages/TeamDesktopPage'
-import EmbedTaskPage from './pages/EmbedTaskPage'
-import EmbedSessionPage from './pages/EmbedSessionPage'
-import EmbedProjectPage from './pages/EmbedProjectPage'
-import Projects from './pages/Projects'
-import Sandboxes from './pages/Sandboxes'
-import SandboxDetail from './pages/SandboxDetail'
-import OrgWebSearchUsage from './components/websearch/OrgWebSearchUsage'
-import { FilestoreContextProvider } from './contexts/filestore'
-import Files from './pages/Files'
-import GitRepoDetail from './pages/GitRepoDetail'
-import PasswordReset from './pages/PasswordReset'
-import PasswordResetComplete from './pages/PasswordResetComplete'
-import DesignDocPage from './pages/DesignDocPage'
-import Onboarding from './pages/Onboarding'
-import OrgBotSessionResolver from './pages/OrgBotSessionResolver'
-import Waitlist from './pages/Waitlist'
 import Login from './pages/Login'
-import NotFound from './pages/NotFound'
-import HelixOrgChart from './pages/HelixOrgChart'
-import HelixOrgBots from './pages/HelixOrgBots'
-import HelixOrgBotDetail from './pages/HelixOrgBotDetail'
-import HelixOrgTriggers from './pages/HelixOrgTriggers'
-import HelixOrgAssets from './pages/HelixOrgAssets'
-import HelixOrgTriggerDetail from './pages/HelixOrgTriggerDetail'
-import HelixOrgTopicsRetired from './pages/HelixOrgTopicsRetired'
-import HelixOrgProcessorDetail from './pages/HelixOrgProcessorDetail'
 import useRouter from './hooks/useRouter'
 import { recordNavRoute } from './lib/navHistory'
 import { orgLandingParams, orgLandingRoute } from './utils/organizations'
 import { getSelectedOrg } from './utils/localStorage'
+
+const Session = React.lazy(() => import('./pages/Session'))
+const AdminRunnerLogsPage = React.lazy(() => import('./pages/AdminRunnerLogsPage'))
+const Apps = React.lazy(() => import('./pages/Apps'))
+const Providers = React.lazy(() => import('./pages/Providers'))
+const ProviderDetail = React.lazy(() => import('./pages/ProviderDetail'))
+const Orgs = React.lazy(() => import('./pages/Orgs'))
+const OrgSettings = React.lazy(() => import('./pages/OrgSettings'))
+const OrgTeams = React.lazy(() => import('./pages/OrgTeams'))
+const OrgPeople = React.lazy(() => import('./pages/OrgPeople'))
+const TeamPeople = React.lazy(() => import('./pages/TeamPeople'))
+const OrgApiKeys = React.lazy(() => import('./pages/OrgApiKeys'))
+const OrgBilling = React.lazy(() => import('./components/orgs/OrgBilling'))
+const OrgUsage = React.lazy(() => import('./components/orgs/OrgUsage'))
+const App = React.lazy(() => import('./pages/App'))
+const Create = React.lazy(() => import('./pages/Create'))
+const Home = React.lazy(() => import('./pages/Home'))
+const OpenAPI = React.lazy(() => import('./pages/OpenAPI'))
+const Secrets = React.lazy(() => import('./pages/Secrets'))
+const ImportAgent = React.lazy(() => import('./pages/ImportAgent'))
+const Tasks = React.lazy(() => import('./pages/Tasks'))
+const Jobs = React.lazy(() => import('./pages/Jobs'))
+const SpecTasksPage = React.lazy(() => import('./pages/SpecTasksPage'))
+const Artifacts = React.lazy(() => import('./pages/Artifacts'))
+const ArtifactViewer = React.lazy(() => import('./pages/ArtifactViewer'))
+const SpecTaskDetailPage = React.lazy(() => import('./pages/SpecTaskDetailPage'))
+const SpecTaskReviewPage = React.lazy(() => import('./pages/SpecTaskReviewPage'))
+const TeamDesktopPage = React.lazy(() => import('./pages/TeamDesktopPage'))
+const EmbedTaskPage = React.lazy(() => import('./pages/EmbedTaskPage'))
+const EmbedSessionPage = React.lazy(() => import('./pages/EmbedSessionPage'))
+const EmbedProjectPage = React.lazy(() => import('./pages/EmbedProjectPage'))
+const Projects = React.lazy(() => import('./pages/Projects'))
+const Sandboxes = React.lazy(() => import('./pages/Sandboxes'))
+const SandboxDetail = React.lazy(() => import('./pages/SandboxDetail'))
+const OrgWebSearchUsage = React.lazy(() => import('./components/websearch/OrgWebSearchUsage'))
+const FilestoreContextProvider = React.lazy(() => import('./contexts/filestore').then((module) => ({
+  default: module.FilestoreContextProvider,
+})))
+const Files = React.lazy(() => import('./pages/Files'))
+const GitRepoDetail = React.lazy(() => import('./pages/GitRepoDetail'))
+const PasswordReset = React.lazy(() => import('./pages/PasswordReset'))
+const PasswordResetComplete = React.lazy(() => import('./pages/PasswordResetComplete'))
+const DesignDocPage = React.lazy(() => import('./pages/DesignDocPage'))
+const Onboarding = React.lazy(() => import('./pages/Onboarding'))
+const OrgBotSessionResolver = React.lazy(() => import('./pages/OrgBotSessionResolver'))
+const Waitlist = React.lazy(() => import('./pages/Waitlist'))
+const NotFound = React.lazy(() => import('./pages/NotFound'))
+const HelixOrgChart = React.lazy(() => import('./pages/HelixOrgChart'))
+const HelixOrgBots = React.lazy(() => import('./pages/HelixOrgBots'))
+const HelixOrgBotDetail = React.lazy(() => import('./pages/HelixOrgBotDetail'))
+const HelixOrgTriggers = React.lazy(() => import('./pages/HelixOrgTriggers'))
+const HelixOrgAssets = React.lazy(() => import('./pages/HelixOrgAssets'))
+const HelixOrgTriggerDetail = React.lazy(() => import('./pages/HelixOrgTriggerDetail'))
+const HelixOrgTopicsRetired = React.lazy(() => import('./pages/HelixOrgTopicsRetired'))
+const HelixOrgProcessorDetail = React.lazy(() => import('./pages/HelixOrgProcessorDetail'))
 
 // extend the base router5 route to add metadata and self rendering
 export interface IApplicationRoute extends Route {
@@ -564,6 +565,7 @@ const routes: IApplicationRoute[] = [
   name: 'password-reset',
   path: '/password-reset',
   meta: {
+    auth: true,
     drawer: false,
     title: 'Reset Password',
   },
@@ -572,6 +574,7 @@ const routes: IApplicationRoute[] = [
   name: 'password-reset-complete',
   path: '/password-reset-complete',
   meta: {
+    auth: true,
     drawer: false,
     title: 'Set New Password',
   },
@@ -633,6 +636,7 @@ const routes: IApplicationRoute[] = [
   name: 'login',
   path: '/login',
   meta: {
+    auth: true,
     drawer: false,
     fullscreen: true,
     title: 'Login',

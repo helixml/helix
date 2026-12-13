@@ -1,13 +1,14 @@
-import React from 'react'
+import React, { Suspense } from 'react'
 import { RouterProvider } from 'react-router5'
-import AllContextProvider from './contexts/all'
-import Layout from './pages/Layout'
 import router, { useApplicationRoute } from './router'
 import {
   QueryClient,
   QueryClientProvider,
 } from '@tanstack/react-query'
+import AuthShell from './components/system/AuthShell'
 import useAnalyticsInit from './hooks/useAnalyticsInit'
+
+const AppShell = React.lazy(() => import('./components/system/AppShell'))
 
 // Create a client
 const queryClient = new QueryClient()
@@ -25,11 +26,25 @@ function ApplicationRoute() {
   const appRoute = useApplicationRoute()
 
   return (
-    <AllContextProvider appRoute={appRoute}>
-      <Layout>
-        {appRoute.render()}
-      </Layout>
-    </AllContextProvider>
+    <Suspense fallback={<RouteLoading />}>
+      {appRoute.meta.auth
+        ? <AuthShell appRoute={appRoute} />
+        : <AppShell appRoute={appRoute} />}
+    </Suspense>
+  )
+}
+
+function RouteLoading() {
+  return (
+    <div
+      role="status"
+      aria-label="Loading"
+      style={{
+        position: 'fixed',
+        inset: 0,
+        background: 'inherit',
+      }}
+    />
   )
 }
 
