@@ -173,7 +173,7 @@ const SpecTaskDetailPage: FC = () => {
             taskId={taskId}
             onClose={handleBack}
             onTaskArchived={isChatView ? handleTaskArchived : undefined}
-            allowContentCollapse={isChatView}
+            allowContentCollapse
             padContent
           />
         </Box>

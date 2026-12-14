@@ -54,6 +54,19 @@ describe("SpecTaskDetailPage", () => {
     mocks.task.project_id = "project-1";
   });
 
+  it.each(["org_project-task-detail", "org_chat-task"])(
+    "gives the %s route the same workspace layout control",
+    (routeName) => {
+      mocks.routeName = routeName;
+
+      render(<SpecTaskDetailPage />);
+
+      expect(mocks.detailContent.mock.lastCall?.[0]).toMatchObject({
+        allowContentCollapse: true,
+      });
+    },
+  );
+
   it("keeps review auto-open enabled in the Chat task view", () => {
     mocks.routeName = "org_chat-task";
 

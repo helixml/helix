@@ -11,11 +11,8 @@
 import { FC, lazy, ReactNode, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import Box from '@mui/material/Box'
 import Alert from '@mui/material/Alert'
-import IconButton from '@mui/material/IconButton'
 import Button from '@mui/material/Button'
-import Tooltip from '@mui/material/Tooltip'
 import Typography from '@mui/material/Typography'
-import { PanelLeft, PanelRight } from 'lucide-react'
 import {
   Group as PanelGroup,
   Panel,
@@ -40,8 +37,8 @@ import ExternalAgentDesktopViewer from '../external-agent/ExternalAgentDesktopVi
 import SubagentsPanel from '../session/SubagentsPanel'
 import DiffViewer from '../tasks/DiffViewer'
 import SandboxBrowser from '../tasks/SandboxBrowser'
-import { SandboxIndicatorState } from '../tasks/SandboxStatusIndicator'
-import SpecTaskViewToolbar, { TaskView, toolbarIconButtonSx } from '../tasks/SpecTaskViewToolbar'
+import SandboxStatusIndicator, { SandboxIndicatorState } from '../tasks/SandboxStatusIndicator'
+import SpecTaskViewToolbar, { TaskView, WorkspaceLayout } from '../tasks/SpecTaskViewToolbar'
 import TaskSessionPlaceholder from '../tasks/TaskSessionPlaceholder'
 import OrgAgentSettingsPane from './OrgAgentSettingsPane'
 import SessionUsagePanel from '../usage/SessionUsagePanel'
@@ -249,8 +246,31 @@ const OrgAgentSessionWorkspaceContent: FC<OrgAgentSessionWorkspaceProps> = ({
     updateContentCollapsed(false)
   }, [updateContentCollapsed])
 
-  const toolbar = (singlePanel: boolean) => (
+  // Same three modes, same control, as the task workspace.
+  const workspaceLayout: WorkspaceLayout = contentCollapsed ? 'chat' : chatCollapsed ? 'task' : 'split'
+  const handleWorkspaceLayoutChange = (layout: WorkspaceLayout) => {
+    if (layout === workspaceLayout) return
+    if (layout === 'chat') {
+      collapseContentPanel()
+      return
+    }
+    if (layout === 'task') {
+      collapseContentAfterSplitRef.current = false
+      updateContentCollapsed(false)
+      updateChatCollapsed(true)
+      if (view === 'chat') handleViewChange(defaultView)
+      return
+    }
+    if (chatCollapsed) {
+      updateChatCollapsed(false)
+      return
+    }
+    showContentPanel()
+  }
+
+  const toolbar = (headerOnly = false) => (
     <SpecTaskViewToolbar
+      headerOnly={headerOnly}
       currentView={view}
       onViewChange={handleViewChange}
       hasSession={!!sessionId}
@@ -273,8 +293,11 @@ const OrgAgentSessionWorkspaceContent: FC<OrgAgentSessionWorkspaceProps> = ({
       keepAliveBusy={setKeepAlive.isPending}
       showUsage
       detailsLabel="Settings"
-      onRestoreSplit={singlePanel ? () => updateChatCollapsed(false) : undefined}
-      onCollapsePanel={isBigScreen ? collapseContentPanel : undefined}
+      // A bot's profile header already shows its status beside the chat.
+      statusIndicator={hasLifecycle && (!bot || chatCollapsed || (!isBigScreen && view !== 'chat'))
+        ? <SandboxStatusIndicator state={indicatorState} />
+        : undefined}
+      {...(isBigScreen ? { workspaceLayout, onWorkspaceLayoutChange: handleWorkspaceLayoutChange } : {})}
     />
   )
 
@@ -395,9 +418,12 @@ const OrgAgentSessionWorkspaceContent: FC<OrgAgentSessionWorkspaceProps> = ({
           <BotProfile bot={bot} expanded={expandedBotProfile} />
         </Box>
       )}
-      <Box sx={{ flexShrink: 0, borderBottom: `1px solid ${dividerColor}` }}>
-        {toolbar(singlePanel)}
-      </Box>
+      {/* A collapsed workspace hands its header to the chat pane. */}
+      {!(isBigScreen && contentCollapsed && !singlePanel) && (
+        <Box sx={{ flexShrink: 0, borderBottom: `1px solid ${dividerColor}` }}>
+          {toolbar()}
+        </Box>
+      )}
       <Box
         sx={{
           flex: 1,
@@ -416,50 +442,35 @@ const OrgAgentSessionWorkspaceContent: FC<OrgAgentSessionWorkspaceProps> = ({
 
   const chat = (
     <Box sx={{ height: '100%', minHeight: 0, minWidth: 0, display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
-      <Box
-        sx={{
-          minHeight: bot ? undefined : 53,
-          px: bot ? 0 : 1,
-          pt: bot ? 0 : 1,
-          pb: bot ? 0 : 0.5,
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'space-between',
-          gap: 0.25,
-          position: 'relative',
-          flexShrink: 0,
-          borderBottom: `1px solid ${dividerColor}`,
-          backgroundColor: 'background.paper',
-          boxSizing: 'border-box',
-        }}
-      >
-        {bot ? <BotProfile bot={bot} expanded={expandedBotProfile} /> : <Box />}
-        <Box sx={{ position: bot ? 'absolute' : 'static', top: 8, right: 8, display: 'flex', alignItems: 'center', gap: bot ? 0 : 1, flexShrink: 0 }}>
-          {contentCollapsed ? (
-            <Tooltip title={bot ? 'Show workspace' : 'Show task panel'}>
-              <IconButton
-                size="small"
-                aria-label={bot ? 'Show workspace' : 'Show task panel'}
-                onClick={showContentPanel}
-                sx={toolbarIconButtonSx('comfortable')}
-              >
-                <PanelRight size={18} />
-              </IconButton>
-            </Tooltip>
-          ) : (
-            <Tooltip title="Collapse chat panel">
-              <IconButton
-                size="small"
-                aria-label="Collapse chat panel"
-                onClick={() => updateChatCollapsed(true)}
-                sx={toolbarIconButtonSx('comfortable')}
-              >
-                <PanelLeft size={18} />
-              </IconButton>
-            </Tooltip>
+      {(bot || contentCollapsed) && (
+        <Box
+          sx={{
+            minHeight: bot ? undefined : 53,
+            px: bot ? 0 : 1,
+            pt: bot ? 0 : 1,
+            pb: bot ? 0 : 0.5,
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: 1,
+            position: 'relative',
+            flexShrink: 0,
+            borderBottom: `1px solid ${dividerColor}`,
+            backgroundColor: 'background.paper',
+            boxSizing: 'border-box',
+          }}
+        >
+          {bot ? <BotProfile bot={bot} expanded={expandedBotProfile} /> : <Box />}
+          {/* Chat only: the workspace header is hidden, so its status,
+              desktop controls, overflow menu and layout control come here,
+              as on a task. */}
+          {contentCollapsed && (
+            <Box sx={{ position: bot ? 'absolute' : 'static', top: 8, right: 8, display: 'flex', alignItems: 'center', gap: 1, flexShrink: 0 }}>
+              {toolbar(true)}
+            </Box>
           )}
         </Box>
-      </Box>
+      )}
       {prProposalCards}
       <Box sx={{ flex: 1, minHeight: 0, minWidth: 0, overflow: 'hidden' }}>
         {children}

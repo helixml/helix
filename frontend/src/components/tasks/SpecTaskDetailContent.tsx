@@ -1607,6 +1607,12 @@ const SpecTaskDetailContent: FC<SpecTaskDetailContentProps> = ({
     }
   }, [task?.id, isUnarchiving, api, snackbar, queryClient]);
 
+  // In pull-request status the agent's completion request card already offers
+  // Mark done with the full decision context, so the header does not repeat it.
+  const completionRequestPendingInPR =
+    task?.status === TypesSpecTaskStatus.TaskStatusPullRequest
+    && !!completionRequestKey(task, hideControls);
+
   const renderTaskActions = (
     variant: "inline" | "stacked",
     density: ToolbarDensity = "comfortable",
@@ -1635,6 +1641,7 @@ const SpecTaskDetailContent: FC<SpecTaskDetailContentProps> = ({
           sandbox_state: task.sandbox_state,
         }}
         variant={variant}
+        completionRequestPending={completionRequestPendingInPR}
         onStartPlanning={handleStartPlanning}
         hasExternalRepo={projectRepositories.some(
           (repository) =>
@@ -2693,10 +2700,9 @@ const SpecTaskDetailContent: FC<SpecTaskDetailContentProps> = ({
       </>
     ) : undefined;
 
-  // Project, repo and branch are reference, not controls, and on a phone they
-  // cost a whole row directly under the composer — where the space is worth
-  // more to the message being written. They stay one tap away in Details.
-  const taskChatMetadata = task?.project_id && !isPhone ? (
+  // Project, repo and branch are reference, not controls: one button in the
+  // composer's utility row rather than a permanent strip under it.
+  const taskChatMetadata = task?.project_id ? (
     <TaskChatMetadata
       projectName={project?.name}
       onOpenProject={() => account.orgNavigate("project-specs", { id: task.project_id })}
@@ -2738,7 +2744,7 @@ const SpecTaskDetailContent: FC<SpecTaskDetailContentProps> = ({
         </MenuItem>,
       );
     }
-    if (task && canMarkDone(task)) {
+    if (task && canMarkDone(task) && !completionRequestPendingInPR) {
       items.push(
         <MenuItem
           key="mark-done"
@@ -2793,6 +2799,48 @@ const SpecTaskDetailContent: FC<SpecTaskDetailContentProps> = ({
     );
   }
 
+  const workspaceLayoutProps = allowContentCollapse && isBigScreen
+    ? { workspaceLayout, onWorkspaceLayoutChange: handleWorkspaceLayoutChange }
+    : {};
+  const taskStatusIndicator = <SandboxStatusIndicator state={sandboxIndicatorState} />;
+  const renderWorkspaceToolbar = (headerOnly = false) => (
+    <SpecTaskViewToolbar
+      headerOnly={headerOnly}
+      currentView={currentView}
+      onViewChange={handleViewChange}
+      hasSession
+      showChatTab={!isBigScreen}
+      showPlan={planningWorkspace || !!latestDesignReview?.id}
+      showDesktop={!isHeadless}
+      showBrowser={!planningWorkspace}
+      showUsage
+      renderActions={(density) => renderTaskActions("inline", density)}
+      onToggleTerminal={toggleTerminalDrawer}
+      terminalOpen={terminalDrawerState.open}
+      showStart={effectiveIsDesktopPaused}
+      onStart={handleStartSession}
+      startBusy={isStarting || isDesktopStarting}
+      showStop={isDesktopRunning}
+      onStop={() => setStopConfirmOpen(true)}
+      stopBusy={isStopping}
+      showRestart={isDesktopRunning}
+      onRestart={() => setRestartConfirmOpen(true)}
+      restartBusy={isRestarting || isDesktopStarting}
+      showKeepAlive={isDesktopRunning}
+      keepAlive={task.keep_alive}
+      onToggleKeepAlive={handleToggleKeepAlive}
+      keepAliveBusy={updateSpecTask.isPending}
+      showUpload={isDesktopRunning}
+      onUpload={handleUploadClick}
+      uploadBusy={isUploading}
+      renderMenuItems={renderTaskMenuItems}
+      statusIndicator={taskStatusIndicator}
+      {...workspaceLayoutProps}
+      onClosePanel={allowContentCollapse && isBigScreen ? undefined : onClose}
+      {...(hideControls ? embedControlOverrides : {})}
+    />
+  );
+
   return (
     <Box
       sx={{
@@ -2823,46 +2871,6 @@ const SpecTaskDetailContent: FC<SpecTaskDetailContentProps> = ({
           px: padContent ? { xs: 0, sm: 3 } : 0,
         }}
       >
-        {/* Desktop layout: left panel (chat always visible) + right panel (content toggleable) */}
-        {/* When chatCollapsed is true, use mobile-style tab layout even on desktop */}
-        {!launchPhase && activeSessionId && isBigScreen && (
-          <SpecTaskViewToolbar
-            currentView={currentView}
-            onViewChange={handleViewChange}
-            hasSession
-            showPlan={planningWorkspace || !!latestDesignReview?.id}
-            showDesktop={!isHeadless}
-            showBrowser={!planningWorkspace}
-            showUsage
-            renderActions={(density) => renderTaskActions("inline", density)}
-            onToggleTerminal={toggleTerminalDrawer}
-            terminalOpen={terminalDrawerState.open}
-            showStart={effectiveIsDesktopPaused}
-            onStart={handleStartSession}
-            startBusy={isStarting || isDesktopStarting}
-            showStop={isDesktopRunning}
-            onStop={() => setStopConfirmOpen(true)}
-            stopBusy={isStopping}
-            showRestart={isDesktopRunning}
-            onRestart={() => setRestartConfirmOpen(true)}
-            restartBusy={isRestarting || isDesktopStarting}
-            showKeepAlive={isDesktopRunning}
-            keepAlive={task.keep_alive}
-            onToggleKeepAlive={handleToggleKeepAlive}
-            keepAliveBusy={updateSpecTask.isPending}
-            showUpload={isDesktopRunning}
-            onUpload={handleUploadClick}
-            uploadBusy={isUploading}
-            renderMenuItems={renderTaskMenuItems}
-            workspaceLayout={allowContentCollapse ? workspaceLayout : undefined}
-            onWorkspaceLayoutChange={
-              allowContentCollapse ? handleWorkspaceLayoutChange : undefined
-            }
-            statusIndicator={<SandboxStatusIndicator state={sandboxIndicatorState} />}
-            onClosePanel={allowContentCollapse ? undefined : onClose}
-            {...(hideControls ? embedControlOverrides : {})}
-          />
-        )}
         {launchPhase ? (
           <SpecTaskLaunchWindow
             phase={launchPhase}
@@ -2915,13 +2923,17 @@ const SpecTaskDetailContent: FC<SpecTaskDetailContentProps> = ({
                   minHeight: 0,
                 }}
               >
-                {hasExtraThreads && (
+                {(hasExtraThreads || contentCollapsed) && (
                   <Box sx={{
                     display: "flex",
                     alignItems: "center",
                     justifyContent: "space-between",
+                    gap: 1,
                     px: 1,
-                    minHeight: 48,
+                    pt: 1,
+                    pb: 0.5,
+                    minHeight: 53,
+                    boxSizing: "border-box",
                     borderBottom: "1px solid",
                     borderColor: "divider",
                     backgroundColor: "background.paper",
@@ -2977,6 +2989,10 @@ const SpecTaskDetailContent: FC<SpecTaskDetailContentProps> = ({
                       );
                     })()}
                   </Box>
+                  {/* Chat only: the workspace header is hidden, so its status,
+                      task actions, desktop controls, overflow menu and layout
+                      control come here. */}
+                  {contentCollapsed && renderWorkspaceToolbar(true)}
                   </Box>
                 )}
                 <AgentChat
@@ -2987,6 +3003,7 @@ const SpecTaskDetailContent: FC<SpecTaskDetailContentProps> = ({
                   enableInteractionDebugCopy
                   onWillSend={handleWillSend}
                   leadingActions={(
+                    <>
                     <CodeAgentExecutionControls
                       value={currentExecutionConfig?.code_agent_config || task.code_agent_config}
                       interactiveEmbedTaskId={hideControls ? task.id : undefined}
@@ -2999,8 +3016,9 @@ const SpecTaskDetailContent: FC<SpecTaskDetailContentProps> = ({
                       disabled={updateExecutionConfig.isPending}
                       compact
                     />
+                    {taskChatMetadata}
+                    </>
                   )}
-                  footerContent={taskChatMetadata}
                   actionCards={prProposalHeader}
                   placeholder={
                     sessionData?.config?.paused
@@ -3058,6 +3076,7 @@ const SpecTaskDetailContent: FC<SpecTaskDetailContentProps> = ({
                   overflow: "hidden",
                 }}
               >
+                {!contentCollapsed && renderWorkspaceToolbar()}
                 {/* In split-view layout, "chat" falls through to desktop since chat
                     is already visible in the left panel */}
                 {currentView === "agents" && (
@@ -3184,54 +3203,7 @@ const SpecTaskDetailContent: FC<SpecTaskDetailContentProps> = ({
           <>
             {/* Mobile layout OR no active session: single view at a time */}
             {/* A toolbar is useful only when there are multiple session views. */}
-            {activeSessionId && !isBigScreen && (
-              <SpecTaskViewToolbar
-                currentView={currentView}
-                onViewChange={handleViewChange}
-                hasSession
-                showChatTab
-                showPlan={planningWorkspace || !!latestDesignReview?.id}
-                showDesktop={!isHeadless}
-                showBrowser={!planningWorkspace}
-                showUsage
-                renderActions={(density) =>
-                  renderTaskActions("inline", density)
-                }
-                onToggleTerminal={toggleTerminalDrawer}
-                terminalOpen={terminalDrawerState.open}
-                showStart={effectiveIsDesktopPaused}
-                onStart={handleStartSession}
-                startBusy={isStarting || isDesktopStarting}
-                showStop={isDesktopRunning}
-                onStop={() => setStopConfirmOpen(true)}
-                stopBusy={isStopping}
-                showRestart={isDesktopRunning}
-                onRestart={() => setRestartConfirmOpen(true)}
-                restartBusy={isRestarting || isDesktopStarting}
-                showKeepAlive={isDesktopRunning}
-                keepAlive={task.keep_alive}
-                onToggleKeepAlive={handleToggleKeepAlive}
-                keepAliveBusy={updateSpecTask.isPending}
-                showUpload={isDesktopRunning}
-                onUpload={handleUploadClick}
-                uploadBusy={isUploading}
-                renderMenuItems={renderTaskMenuItems}
-                onRestoreSplit={
-                  isBigScreen && chatCollapsed
-                    ? () => setChatCollapsed(false)
-                    : undefined
-                }
-                onCollapsePanel={
-                  allowContentCollapse && isBigScreen
-                    ? collapseContentPanel
-                    : undefined
-                }
-                onClosePanel={
-                  allowContentCollapse && isBigScreen ? undefined : onClose
-                }
-                {...(hideControls ? embedControlOverrides : {})}
-              />
-            )}
+            {activeSessionId && renderWorkspaceToolbar()}
 
             {/* Chat View - mobile only */}
             {activeSessionId && currentView === "chat" && (
@@ -3306,6 +3278,7 @@ const SpecTaskDetailContent: FC<SpecTaskDetailContentProps> = ({
                   enableInteractionDebugCopy
                   onWillSend={handleWillSend}
                   leadingActions={(
+                    <>
                     <CodeAgentExecutionControls
                       value={currentExecutionConfig?.code_agent_config || task.code_agent_config}
                       interactiveEmbedTaskId={hideControls ? task.id : undefined}
@@ -3318,8 +3291,9 @@ const SpecTaskDetailContent: FC<SpecTaskDetailContentProps> = ({
                       disabled={updateExecutionConfig.isPending}
                       compact
                     />
+                    {taskChatMetadata}
+                    </>
                   )}
-                  footerContent={taskChatMetadata}
                   actionCards={prProposalHeader}
                   placeholder={
                     sessionData?.config?.paused

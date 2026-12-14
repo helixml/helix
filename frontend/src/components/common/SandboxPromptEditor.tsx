@@ -224,7 +224,8 @@ const SandboxPromptEditor = forwardRef<HTMLDivElement, SandboxPromptEditorProps>
         whiteSpace: 'pre-wrap',
         overflowWrap: 'anywhere',
         p: 0,
-        minHeight: 70,
+        // Two lines, then autogrow up to maxHeight as the draft grows.
+        minHeight: 44,
         maxHeight,
         overflowY: 'auto',
         cursor: disabled ? 'not-allowed' : 'text',

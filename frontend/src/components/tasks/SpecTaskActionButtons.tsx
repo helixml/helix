@@ -32,6 +32,7 @@ import CIStatusIcon from "./CIStatusIcon";
 import MarkDoneDialog from "./MarkDoneDialog";
 import { openPullRequestCount } from "../../services/specTaskCompletionService";
 import type { ToolbarDensity } from "./SpecTaskViewToolbar";
+import { TYPOGRAPHY } from "../../styles/typography";
 
 export interface RepoPR {
   repository_id?: string;
@@ -179,6 +180,12 @@ interface SpecTaskActionButtonsProps {
   variant?: "inline" | "stacked";
   /** How much room the host toolbar has. Only applies to the inline variant. */
   density?: ToolbarDensity;
+  /**
+   * The agent has asked to finish and its completion card (with the full
+   * decision context) is on screen, so the header's own Mark done would only
+   * duplicate it with less information.
+   */
+  completionRequestPending?: boolean;
   /** Called when Start Planning is clicked */
   onStartPlanning?: () => Promise<void>;
   /** Ref for the Start Planning button (for focus management) */
@@ -214,16 +221,24 @@ interface SpecTaskActionButtonsProps {
   blockedReason?: string;
 }
 
+// A merged PR is history, not a call to action: a quiet link that still opens it.
+const QUIET_LINK_SX = {
+  color: "text.secondary",
+  "&:hover": { color: "text.primary", backgroundColor: "action.hover" },
+} as const;
+
 export const SANDBOX_STOPPED_TOOLTIP =
   "Nothing has been pushed yet and the sandbox is stopped, so there is nothing to merge. Start the sandbox so the agent can commit and push.";
 
+// Labeled actions are 40px high; once the toolbar is too narrow for captions
+// they become 30×30 icon buttons. Text and icons never shrink.
 const COMPACT_BUTTON_METRICS: Record<
   ToolbarDensity,
-  { minWidth: number; height: number; icon: number; showLabel: boolean }
+  { minWidth: number; height: number; showLabel: boolean }
 > = {
-  comfortable: { minWidth: 72, height: 40, icon: 18, showLabel: true },
-  compact: { minWidth: 56, height: 36, icon: 16, showLabel: true },
-  tight: { minWidth: 34, height: 32, icon: 17, showLabel: false },
+  comfortable: { minWidth: 64, height: 40, showLabel: true },
+  compact: { minWidth: 64, height: 40, showLabel: true },
+  tight: { minWidth: 30, height: 30, showLabel: false },
 };
 
 interface CompactActionButtonProps {
@@ -286,8 +301,8 @@ function CompactActionButton({
           sx={{
             minWidth: metrics.minWidth,
             height: metrics.height,
-            px: metrics.showLabel ? 1 : 0.5,
-            py: 0.4,
+            px: metrics.showLabel ? 1 : 0,
+            py: 0,
             lineHeight: 1,
             textTransform: "none",
             flexShrink: 0,
@@ -302,8 +317,8 @@ function CompactActionButton({
               gap: 0.2,
               lineHeight: 0,
               "& > svg": {
-                width: metrics.icon,
-                height: metrics.icon,
+                width: 18,
+                height: 18,
               },
             }}
           >
@@ -311,8 +326,8 @@ function CompactActionButton({
             {metrics.showLabel && (
               <Typography
                 sx={{
-                  fontSize: density === "comfortable" ? "0.65rem" : "0.6rem",
-                  lineHeight: 1,
+                  fontSize: TYPOGRAPHY.toolbar.labelFontSize,
+                  lineHeight: TYPOGRAPHY.toolbar.labelLineHeight,
                   fontWeight: 400,
                   textTransform: "none",
                   whiteSpace: "nowrap",
@@ -337,10 +352,10 @@ function CompactActionButton({
  * own when PRs merge, because the agent may still have follow-up work.
  */
 export default function SpecTaskActionButtons(props: SpecTaskActionButtonsProps) {
-  const { task, variant = "stacked", density = "comfortable" } = props;
+  const { task, variant = "stacked", density = "comfortable", completionRequestPending } = props;
   const [markDoneOpen, setMarkDoneOpen] = useState(false);
   const statusButtons = <StatusActionButtons {...props} />;
-  if (task.status !== "pull_request" || task.archived) {
+  if (task.status !== "pull_request" || task.archived || completionRequestPending) {
     return statusButtons;
   }
   const isInline = variant === "inline";
@@ -981,14 +996,16 @@ function StatusActionButtons({
             ? `PR: #${onlyPR.pr_number}`
             : "Pull Request";
 
+      const isMerged = normalizePRState(onlyPR.pr_state) === "merged";
       if (isInline) {
         return (
           <Box sx={inlineRowSx}>
             <CompactActionButton
               density={density}
-              tooltip={isArchived ? "Task is archived" : ""}
-              variant="contained"
-              color="secondary"
+              tooltip={isArchived ? "Task is archived" : isMerged ? "Open the merged pull request" : ""}
+              variant={isMerged ? "text" : "contained"}
+              color={isMerged ? "inherit" : "secondary"}
+              sx={isMerged ? QUIET_LINK_SX : undefined}
               disabled={isArchived}
               icon={<LaunchIcon size={18} />}
               label={prLabel}
@@ -1010,8 +1027,8 @@ function StatusActionButtons({
             <span style={{ width: isInline ? "auto" : "100%", display: "block" }}>
               <Button
                 size={buttonSize}
-                variant="contained"
-                color="secondary"
+                variant={isMerged ? "text" : "contained"}
+                color={isMerged ? "inherit" : "secondary"}
                 startIcon={<LaunchIcon size={18} />}
                 component="a"
                 href={prUrl}
@@ -1039,8 +1056,9 @@ function StatusActionButtons({
             <CompactActionButton
               density={density}
               tooltip={isArchived ? "Task is archived" : `${pullRequests.length} Pull Requests`}
-              variant="contained"
-              color="secondary"
+              variant={allPRsMerged ? "text" : "contained"}
+              color={allPRsMerged ? "inherit" : "secondary"}
+              sx={allPRsMerged ? QUIET_LINK_SX : undefined}
               disabled={isArchived}
               icon={<LaunchIcon size={18} />}
               label={
@@ -1078,8 +1096,8 @@ function StatusActionButtons({
             <span style={{ width: isInline ? "auto" : "100%", display: "block" }}>
               <Button
                 size={buttonSize}
-                variant="contained"
-                color="secondary"
+                variant={allPRsMerged ? "text" : "contained"}
+                color={allPRsMerged ? "inherit" : "secondary"}
                 startIcon={<LaunchIcon size={18} />}
                 onClick={(e) => {
                   e.stopPropagation();

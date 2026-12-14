@@ -94,6 +94,16 @@ export const TYPOGRAPHY = {
   },
 
   /**
+   * Workspace toolbars: the caption under a 40px labeled view or action
+   * button. One size at every width — narrow toolbars fold items into an
+   * overflow menu instead of shrinking this.
+   */
+  toolbar: {
+    labelFontSize: '0.6875rem',
+    labelLineHeight: 1,
+  },
+
+  /**
    * Grayscale antialiasing (thinner strokes) instead of the heavier platform
    * default. Only macOS engines honour it. `false` restores stem darkening.
    */
