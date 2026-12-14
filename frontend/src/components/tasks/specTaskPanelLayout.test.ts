@@ -37,14 +37,14 @@ describe("resolveSpecTaskChatDefaultLayout", () => {
     });
   });
 
-  it("defaults an unseen task to closed and remembers visibility per task", () => {
+  it("distinguishes an unseen task from a saved closed task", () => {
     const storage = memoryStorage();
 
-    expect(loadSpecTaskContentPanelOpen("spt_one", storage)).toBe(false);
+    expect(loadSpecTaskContentPanelOpen("spt_one", storage)).toBeNull();
 
     saveSpecTaskContentPanelOpen("spt_one", true, storage);
     expect(loadSpecTaskContentPanelOpen("spt_one", storage)).toBe(true);
-    expect(loadSpecTaskContentPanelOpen("spt_two", storage)).toBe(false);
+    expect(loadSpecTaskContentPanelOpen("spt_two", storage)).toBeNull();
 
     saveSpecTaskContentPanelOpen("spt_one", false, storage);
     expect(loadSpecTaskContentPanelOpen("spt_one", storage)).toBe(false);
@@ -60,7 +60,7 @@ describe("shouldStartSpecTaskContentPanelCollapsed", () => {
       collapseAfterSplit: true,
       isHeadless: true,
       isPlanningWorkspace: true,
-      headlessPreferenceOpen: false,
+      preferenceOpen: null,
     })).toBe(false);
   });
 
@@ -70,7 +70,51 @@ describe("shouldStartSpecTaskContentPanelCollapsed", () => {
       collapseAfterSplit: false,
       isHeadless: true,
       isPlanningWorkspace: false,
-      headlessPreferenceOpen: false,
+      preferenceOpen: null,
     })).toBe(true);
+  });
+
+  it("opens an unseen desktop task", () => {
+    expect(shouldStartSpecTaskContentPanelCollapsed({
+      allowContentCollapse: true,
+      collapseAfterSplit: false,
+      isHeadless: false,
+      isPlanningWorkspace: false,
+      preferenceOpen: null,
+    })).toBe(false);
+  });
+
+  it("honors an explicit closed preference for every task type", () => {
+    for (const isHeadless of [false, true]) {
+      for (const isPlanningWorkspace of [false, true]) {
+        expect(shouldStartSpecTaskContentPanelCollapsed({
+          allowContentCollapse: true,
+          collapseAfterSplit: false,
+          isHeadless,
+          isPlanningWorkspace,
+          preferenceOpen: false,
+        })).toBe(true);
+      }
+    }
+  });
+
+  it("honors an explicit open preference for a headless implementation task", () => {
+    expect(shouldStartSpecTaskContentPanelCollapsed({
+      allowContentCollapse: true,
+      collapseAfterSplit: false,
+      isHeadless: true,
+      isPlanningWorkspace: false,
+      preferenceOpen: true,
+    })).toBe(false);
+  });
+
+  it("does not collapse when the task view cannot be collapsed", () => {
+    expect(shouldStartSpecTaskContentPanelCollapsed({
+      allowContentCollapse: false,
+      collapseAfterSplit: true,
+      isHeadless: false,
+      isPlanningWorkspace: false,
+      preferenceOpen: false,
+    })).toBe(false);
   });
 });
