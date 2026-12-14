@@ -15,7 +15,8 @@ const mocks = vi.hoisted(() => ({
 vi.mock('../../hooks/useIsBigScreen', () => ({ default: () => mocks.isBigScreen }))
 vi.mock('../../hooks/useLightTheme', () => ({ default: () => ({ isLight: true }) }))
 vi.mock('../../hooks/useIsPhone', () => ({ default: () => false }))
-vi.mock('../../hooks/useElementWidth', () => ({ useElementWidth: () => [{ current: null }, 900] }))
+// Unmeasured (0): every primary view stays inline.
+vi.mock('../../hooks/useElementWidth', () => ({ useElementWidth: () => [() => undefined, 0] }))
 vi.mock('../external-agent/ExternalAgentDesktopViewer', () => ({
   default: ({ sessionId }: { sessionId: string }) => <div>Desktop for {sessionId}</div>,
 }))
@@ -86,6 +87,16 @@ const runningBot = {
   portrait_index: 5,
   effective_sandbox_runtime: 'ubuntu-desktop',
 } as const
+
+const chooseLayout = (label: string) => {
+  fireEvent.click(screen.getByRole('button', { name: /^Layout: / }))
+  fireEvent.click(screen.getByRole('menuitemradio', { name: label }))
+}
+
+const openMoreView = (label: string) => {
+  fireEvent.click(screen.getByRole('button', { name: /^More views/ }))
+  fireEvent.click(screen.getByRole('menuitem', { name: label }))
+}
 
 describe('OrgAgentSessionWorkspace', () => {
   beforeEach(() => {
@@ -244,9 +255,8 @@ describe('OrgAgentSessionWorkspace', () => {
       expect(screen.queryByRole('alert')).toBeNull()
       expect(screen.getByText('Friendly session error')).toBeInTheDocument()
 
-      fireEvent.click(screen.getByRole('button', {
-        name: isBigScreen ? 'Collapse chat panel' : 'Desktop view',
-      }))
+      if (isBigScreen) chooseLayout('Workspace only')
+      else fireEvent.click(screen.getByRole('button', { name: 'Desktop view' }))
       expect(screen.getByRole('alert')).toHaveTextContent('insufficient balance')
       view.unmount()
     }
@@ -276,17 +286,17 @@ describe('OrgAgentSessionWorkspace', () => {
       </OrgAgentSessionWorkspace>,
     )
 
-    fireEvent.click(screen.getByRole('button', { name: 'Collapse task panel' }))
-    expect(screen.getByRole('button', { name: 'Show task panel' })).toBeInTheDocument()
+    chooseLayout('Chat only')
+    expect(screen.getByRole('button', { name: 'Layout: Chat only' })).toBeInTheDocument()
 
-    fireEvent.click(screen.getByRole('button', { name: 'Show task panel' }))
-    expect(screen.getByRole('button', { name: 'Collapse chat panel' })).toBeInTheDocument()
+    chooseLayout('Side-by-side')
+    expect(screen.getByRole('button', { name: 'Layout: Side-by-side' })).toBeInTheDocument()
 
-    fireEvent.click(screen.getByRole('button', { name: 'Collapse chat panel' }))
+    chooseLayout('Workspace only')
     expect(screen.queryByText('Session chat')).not.toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Restore split view' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Layout: Workspace only' })).toBeInTheDocument()
 
-    fireEvent.click(screen.getByRole('button', { name: 'Restore split view' }))
+    chooseLayout('Side-by-side')
     expect(screen.getByText('Session chat')).toBeInTheDocument()
   })
 
@@ -300,7 +310,7 @@ describe('OrgAgentSessionWorkspace', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Simulate split resize' }))
     expect(JSON.parse(localStorage.getItem('helix.orgAgentSession.layout.acme') || '{}'))
       .toEqual({ 'org-agent-session-chat': 45, 'org-agent-session-desktop': 55 })
-    fireEvent.click(screen.getByRole('button', { name: 'Collapse task panel' }))
+    chooseLayout('Chat only')
     expect(localStorage.getItem('helix.orgAgentSession.contentCollapsed.acme')).toBe('true')
     first.unmount()
 
@@ -314,8 +324,8 @@ describe('OrgAgentSessionWorkspace', () => {
       'org-agent-session-chat': 100,
       'org-agent-session-desktop': 0,
     }))
-    expect(screen.getByRole('button', { name: 'Show task panel' })).toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: 'Show task panel' }))
+    expect(screen.getByRole('button', { name: 'Layout: Chat only' })).toBeInTheDocument()
+    chooseLayout('Side-by-side')
     expect(mocks.resizedTo).toHaveBeenLastCalledWith('55%')
     expect(localStorage.getItem('helix.orgAgentSession.contentCollapsed.acme')).toBe('false')
   })
@@ -327,7 +337,7 @@ describe('OrgAgentSessionWorkspace', () => {
       </OrgAgentSessionWorkspace>,
     )
     fireEvent.click(screen.getByRole('button', { name: /terminal/i }))
-    fireEvent.click(screen.getByRole('button', { name: 'Collapse chat panel' }))
+    chooseLayout('Workspace only')
     first.unmount()
 
     render(
@@ -336,9 +346,9 @@ describe('OrgAgentSessionWorkspace', () => {
       </OrgAgentSessionWorkspace>,
     )
 
-    expect(screen.getByRole('button', { name: 'Restore split view' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Layout: Workspace only' })).toBeInTheDocument()
     expect(await screen.findByText('Terminal for session-two')).toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: 'Restore split view' }))
+    chooseLayout('Side-by-side')
     expect(screen.getByText('Second chat')).toBeInTheDocument()
     expect(localStorage.getItem('helix.orgAgentSession.chatCollapsed.acme')).toBe('false')
   })
@@ -386,16 +396,16 @@ describe('OrgAgentSessionWorkspace', () => {
       </OrgAgentSessionWorkspace>,
     )
 
-    fireEvent.click(screen.getByRole('button', { name: /diff view/i }))
+    fireEvent.click(screen.getByRole('button', { name: 'Changes view' }))
     expect(screen.getByText('changes for session-three')).toBeInTheDocument()
 
-    fireEvent.click(screen.getByRole('button', { name: /files view/i }))
+    openMoreView('Files')
     expect(screen.getByText('files for session-three')).toBeInTheDocument()
 
     fireEvent.click(screen.getByRole('button', { name: /browser view/i }))
     expect(screen.getByText('Browser for session-three')).toBeInTheDocument()
 
-    fireEvent.click(screen.getByRole('button', { name: /settings view/i }))
+    openMoreView('Settings')
     expect(screen.getByText('Settings for session-three of b-eng')).toBeInTheDocument()
   })
 
@@ -411,7 +421,7 @@ describe('OrgAgentSessionWorkspace', () => {
       </OrgAgentSessionWorkspace>,
     )
 
-    fireEvent.click(screen.getByRole('button', { name: /agents view/i }))
+    openMoreView('Agents')
     expect(screen.getByText('Subagents from 2 interactions')).toBeInTheDocument()
     expect(screen.queryByText('Desktop for session-agents')).toBeNull()
   })
@@ -430,7 +440,7 @@ describe('OrgAgentSessionWorkspace', () => {
       </OrgAgentSessionWorkspace>,
     )
 
-    fireEvent.click(screen.getByRole('button', { name: /settings view/i }))
+    openMoreView('Settings')
     expect(screen.getByText('Settings for session-instance of b-eng as instance (headless-ubuntu)')).toBeInTheDocument()
   })
 

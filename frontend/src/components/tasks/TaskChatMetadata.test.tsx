@@ -4,6 +4,8 @@ import { describe, expect, it, vi } from 'vitest'
 
 import TaskChatMetadata from './TaskChatMetadata'
 
+vi.mock('../../hooks/useSnackbar', () => ({ default: () => ({ success: vi.fn(), error: vi.fn() }) }))
+
 const renderMetadata = (onOpenProject = vi.fn()) => {
   render(
     <ThemeProvider theme={createTheme({ palette: { mode: 'dark' } })}>
@@ -46,23 +48,33 @@ const renderMetadata = (onOpenProject = vi.fn()) => {
 }
 
 describe('TaskChatMetadata', () => {
+  it('collapses project, repository and branch context into one menu button', () => {
+    renderMetadata()
+
+    const trigger = screen.getByRole('button', {
+      name: 'Task context: Software Developer @ unmanned-org · keel · feature/project-chat-sidebar',
+    })
+    expect(screen.queryByText('feature/project-chat-sidebar')).not.toBeInTheDocument()
+    fireEvent.click(trigger)
+    expect(screen.getByRole('menu', { name: 'Task context' })).toBeInTheDocument()
+  })
+
   it('links project, primary repository, and open pull request context', () => {
     const onOpenProject = renderMetadata()
+    fireEvent.click(screen.getByRole('button', { name: /^Task context:/ }))
 
-    const projectButton = screen.getByRole('button', {
+    const projectItem = screen.getByRole('menuitem', {
       name: 'Open Software Developer @ unmanned-org specs',
     })
-    expect(projectButton.querySelector('.lucide-kanban')).toBeInTheDocument()
-    fireEvent.click(projectButton)
+    expect(projectItem.querySelector('.lucide-kanban')).toBeInTheDocument()
+    fireEvent.click(projectItem)
     expect(onOpenProject).toHaveBeenCalledOnce()
 
-    expect(screen.getByRole('link', {
+    fireEvent.click(screen.getByRole('button', { name: /^Task context:/ }))
+    expect(screen.getByRole('menuitem', {
       name: 'Primary repository · https://github.com/keel-hq/keel.git',
-    })).toHaveAttribute(
-      'href',
-      'https://github.com/keel-hq/keel.git',
-    )
-    expect(screen.getByRole('link', { name: 'Open pull request #2948 · keel' })).toHaveAttribute(
+    })).toHaveAttribute('href', 'https://github.com/keel-hq/keel.git')
+    expect(screen.getByRole('menuitem', { name: 'Open pull request #2948 · keel' })).toHaveAttribute(
       'href',
       'https://github.com/keel-hq/keel/pull/2948',
     )
@@ -70,10 +82,11 @@ describe('TaskChatMetadata', () => {
     expect(screen.queryByText('#22')).not.toBeInTheDocument()
   })
 
-  it('uses the branching icon for the working branch', () => {
+  it('shows the working branch with the branching icon', () => {
     renderMetadata()
+    fireEvent.click(screen.getByRole('button', { name: /^Task context:/ }))
 
-    const branch = screen.getByText('feature/project-chat-sidebar').parentElement!
+    const branch = screen.getByRole('menuitem', { name: 'Copy working branch feature/project-chat-sidebar' })
     expect(within(branch).getByText('feature/project-chat-sidebar')).toBeInTheDocument()
     expect(branch.querySelector('.lucide-git-branch')).toBeInTheDocument()
   })

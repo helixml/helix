@@ -68,3 +68,24 @@ describe('RobustPromptInput sandbox file tokens', () => {
     expect(editor).not.toHaveTextContent('[e2e-k3s.sh]')
   })
 })
+
+describe('RobustPromptInput composer height', () => {
+  it('starts short and grows with the draft up to its cap', async () => {
+    render(<RobustPromptInput sessionId="ses_grow" onSend={vi.fn()} enableSandboxCompletions />)
+    const editor = screen.getByRole('textbox')
+
+    // Two lines by default rather than a tall empty box.
+    expect(getComputedStyle(editor).minHeight).toBe('44px')
+
+    let scrollHeight = 96
+    Object.defineProperty(editor, 'scrollHeight', { configurable: true, get: () => scrollHeight })
+    editor.textContent = 'line one\nline two\nline three\nline four'
+    fireEvent.input(editor)
+    await waitFor(() => expect(editor.style.height).toBe('96px'))
+
+    scrollHeight = 900
+    editor.textContent += '\nmore'
+    fireEvent.input(editor)
+    await waitFor(() => expect(editor.style.height).toBe('200px'))
+  })
+})

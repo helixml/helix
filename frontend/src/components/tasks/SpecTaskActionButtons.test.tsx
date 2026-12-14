@@ -293,4 +293,54 @@ describe("SpecTaskActionButtons mark done", () => {
     );
     expect(screen.queryByRole("button", { name: "Mark done" })).not.toBeInTheDocument();
   });
+
+  it("leaves Mark done to the pending completion card in pull-request status", () => {
+    const prTask = implementationTask({
+      status: "pull_request",
+      repo_pull_requests: [{ pr_number: 7, pr_url: "https://github.com/a/b/pull/7", pr_state: "open" }],
+    });
+    const { rerender } = render(
+      <SpecTaskActionButtons task={prTask} variant="inline" completionRequestPending />,
+    );
+    expect(screen.queryByRole("button", { name: "Mark done" })).not.toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "PR: #7" })).toBeInTheDocument();
+
+    // No pending request: the manual fallback is back.
+    rerender(<SpecTaskActionButtons task={prTask} variant="inline" />);
+    fireEvent.click(screen.getByRole("button", { name: "Mark done" }));
+    expect(screen.getByRole("dialog")).toBeInTheDocument();
+  });
+});
+
+describe("SpecTaskActionButtons merged pull request", () => {
+  it("is a quiet link until the task is done", () => {
+    render(
+      <SpecTaskActionButtons
+        task={implementationTask({
+          status: "pull_request",
+          repo_pull_requests: [{ pr_number: 9, pr_url: "https://github.com/a/b/pull/9", pr_state: "merged" }],
+        })}
+        variant="inline"
+      />,
+    );
+
+    const merged = screen.getByRole("link", { name: "Merged" });
+    expect(merged).toHaveAttribute("href", "https://github.com/a/b/pull/9");
+    expect(merged).toHaveClass("MuiButton-text");
+    expect(merged).not.toHaveClass("MuiButton-contained");
+  });
+
+  it("stays a prominent button while the pull request is open", () => {
+    render(
+      <SpecTaskActionButtons
+        task={implementationTask({
+          status: "pull_request",
+          repo_pull_requests: [{ pr_number: 9, pr_url: "https://github.com/a/b/pull/9", pr_state: "open" }],
+        })}
+        variant="inline"
+      />,
+    );
+
+    expect(screen.getByRole("link", { name: "PR: #9" })).toHaveClass("MuiButton-contained");
+  });
 });

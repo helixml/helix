@@ -1,6 +1,7 @@
 import React, { ReactNode, useState } from "react";
 import Box from "@mui/material/Box";
 import CircularProgress from "@mui/material/CircularProgress";
+import Divider from "@mui/material/Divider";
 import IconButton from "@mui/material/IconButton";
 import ListItemIcon from "@mui/material/ListItemIcon";
 import ListItemText from "@mui/material/ListItemText";
@@ -13,8 +14,8 @@ import Typography from "@mui/material/Typography";
 import {
   BarChart3,
   Bot,
+  ChevronDown,
   CloudUpload,
-  Columns2,
   EllipsisVertical,
   Files,
   FileText,
@@ -25,7 +26,6 @@ import {
   MessageSquare,
   MonitorPlay,
   PanelBottom,
-  PanelLeft,
   PanelRight,
   GitCompare,
   Play,
@@ -36,6 +36,13 @@ import {
 } from "lucide-react";
 import { useElementWidth } from "../../hooks/useElementWidth";
 import useIsPhone from "../../hooks/useIsPhone";
+import { TYPOGRAPHY } from "../../styles/typography";
+import WorkspaceLayoutMenu, {
+  WorkspaceLayout,
+  workspaceIconButtonSx,
+} from "./WorkspaceLayoutMenu";
+
+export type { WorkspaceLayout } from "./WorkspaceLayoutMenu";
 
 export type TaskView =
   | "chat"
@@ -48,64 +55,37 @@ export type TaskView =
   | "usage"
   | "details";
 
-export type WorkspaceLayout = "chat" | "split" | "task";
-
 /**
  * How much room the toolbar has. Derived from the toolbar's own measured width
  * (not the viewport) because in split view the toolbar only occupies the right
  * panel — a wide window can still leave it very narrow.
+ *
+ * Density never shrinks text or icons: it only decides which secondary
+ * controls stay inline and whether task actions keep their captions.
  */
 export type ToolbarDensity = "comfortable" | "compact" | "tight";
 
 const COMPACT_BELOW = 900;
-const TIGHT_BELOW = 700;
+const TIGHT_BELOW = 560;
 
 export function toolbarDensityForWidth(width: number): ToolbarDensity {
-  // Before the first measurement assume the roomiest layout; wrapping covers
-  // the single frame before the ResizeObserver reports.
+  // Before the first measurement assume the roomiest layout.
   if (width === 0) return "comfortable";
   if (width < TIGHT_BELOW) return "tight";
   if (width < COMPACT_BELOW) return "compact";
   return "comfortable";
 }
 
-const TAB_METRICS: Record<
-  ToolbarDensity,
-  { width: number; height: number; icon: number; showLabel: boolean }
-> = {
-  comfortable: { width: 56, height: 40, icon: 18, showLabel: true },
-  compact: { width: 46, height: 36, icon: 16, showLabel: true },
-  tight: { width: 32, height: 32, icon: 16, showLabel: false },
-};
+/** Labeled view tab: 18px glyph over an 11px caption in a 40px-high button. */
+const TAB_WIDTH = 60;
+const TAB_HEIGHT = 40;
+const TAB_GAP = 2;
+const TOOLBAR_PADDING_X = 16;
+const CLUSTER_GAP = 8;
 
-const ICON_BUTTON_METRICS: Record<
-  ToolbarDensity,
-  { size: number; icon: number }
-> = {
-  comfortable: { size: 30, icon: 18 },
-  compact: { size: 28, icon: 16 },
-  tight: { size: 28, icon: 16 },
-};
-
-export function toolbarIconButtonSx(density: ToolbarDensity) {
-  const { size, icon } = ICON_BUTTON_METRICS[density];
-  return {
-    width: size,
-    height: size,
-    minWidth: size,
-    minHeight: size,
-    p: 0.5,
-    flexShrink: 0,
-    color: "text.secondary",
-    "& svg": { width: icon, height: icon },
-    "&:hover": {
-      color: "text.primary",
-      backgroundColor: "action.hover",
-    },
-    '&[aria-pressed="true"]': {
-      backgroundColor: "action.selected",
-    },
-  } as const;
+/** Shared 30×30 / 18px icon-button geometry for every workspace toolbar. */
+export function toolbarIconButtonSx(_density?: ToolbarDensity) {
+  return workspaceIconButtonSx;
 }
 
 interface ViewTab {
@@ -114,39 +94,78 @@ interface ViewTab {
   icon: LucideIcon;
   /** Only meaningful while the task has a session (desktop, diff, files, …). */
   sessionOnly: boolean;
-  /** Chat is a tab only when chat has no panel of its own. */
-  chatOnly?: boolean;
-  /**
-   * Folded into the overflow menu on a phone. Six tabs plus the lifecycle
-   * controls do not fit across 390px, and these views are the ones you visit
-   * deliberately rather than flick between.
-   */
-  foldOnPhone?: boolean;
+  /** Primary views sit inline; secondary views live under More. */
+  primary: boolean;
 }
 
 const VIEW_TABS: ViewTab[] = [
-  {
-    value: "chat",
-    label: "Chat",
-    icon: MessageSquare,
-    sessionOnly: true,
-    chatOnly: true,
-  },
-  { value: "plan", label: "Plan", icon: FileText, sessionOnly: true },
-  { value: "desktop", label: "Desktop", icon: MonitorPlay, sessionOnly: true, foldOnPhone: true },
-  { value: "browser", label: "Browser", icon: Globe2, sessionOnly: true },
-  { value: "changes", label: "Diff", icon: GitCompare, sessionOnly: true },
-  { value: "files", label: "Files", icon: Files, sessionOnly: true, foldOnPhone: true },
-  { value: "agents", label: "Agents", icon: Bot, sessionOnly: true, foldOnPhone: true },
-  { value: "usage", label: "Usage", icon: BarChart3, sessionOnly: true, foldOnPhone: true },
-  {
-    value: "details",
-    label: "Details",
-    icon: SlidersHorizontal,
-    sessionOnly: false,
-    foldOnPhone: true,
-  },
+  { value: "chat", label: "Chat", icon: MessageSquare, sessionOnly: true, primary: true },
+  { value: "plan", label: "Plan", icon: FileText, sessionOnly: true, primary: true },
+  { value: "desktop", label: "Desktop", icon: MonitorPlay, sessionOnly: true, primary: true },
+  { value: "browser", label: "Browser", icon: Globe2, sessionOnly: true, primary: true },
+  { value: "changes", label: "Changes", icon: GitCompare, sessionOnly: true, primary: true },
+  { value: "files", label: "Files", icon: Files, sessionOnly: true, primary: false },
+  { value: "agents", label: "Agents", icon: Bot, sessionOnly: true, primary: false },
+  { value: "usage", label: "Usage", icon: BarChart3, sessionOnly: true, primary: false },
+  { value: "details", label: "Details", icon: SlidersHorizontal, sessionOnly: false, primary: false },
 ];
+
+/**
+ * Which primary tabs fit inline. Keeps the order, always keeps Chat and the
+ * active tab, and folds the rest into More from the end. `room` of 0 means
+ * "not measured yet": everything stays inline for that first frame.
+ */
+export function fitPrimaryTabs<T extends { value: TaskView }>(
+  tabs: T[],
+  currentView: TaskView,
+  room: number,
+): { inline: T[]; folded: T[] } {
+  if (room <= 0) return { inline: tabs, folded: [] };
+  const capacity = Math.max(1, Math.floor((room + TAB_GAP) / (TAB_WIDTH + TAB_GAP)));
+  if (tabs.length <= capacity) return { inline: tabs, folded: [] };
+  const keep = new Set<TaskView>();
+  for (const tab of tabs) {
+    if (tab.value === "chat" || tab.value === currentView) keep.add(tab.value);
+  }
+  for (const tab of tabs) {
+    if (keep.size >= capacity) break;
+    keep.add(tab.value);
+  }
+  return {
+    inline: tabs.filter((tab) => keep.has(tab.value)),
+    folded: tabs.filter((tab) => !keep.has(tab.value)),
+  };
+}
+
+const tabLabelSx = {
+  fontSize: TYPOGRAPHY.toolbar.labelFontSize,
+  lineHeight: TYPOGRAPHY.toolbar.labelLineHeight,
+  fontWeight: 400,
+  textTransform: "none",
+  whiteSpace: "nowrap",
+} as const;
+
+const tabButtonSx = {
+  width: TAB_WIDTH,
+  minWidth: TAB_WIDTH,
+  height: TAB_HEIGHT,
+  p: 0,
+  border: "none",
+  borderRadius: "4px !important",
+  textTransform: "none",
+  display: "flex",
+  flexDirection: "column",
+  alignItems: "center",
+  justifyContent: "center",
+  gap: 0.25,
+  color: "text.secondary",
+  "& svg": { width: 18, height: 18 },
+  "&:hover": { color: "text.primary", backgroundColor: "action.hover" },
+  "&.Mui-selected, &.Mui-selected:hover": {
+    color: "text.primary",
+    backgroundColor: "action.selected",
+  },
+} as const;
 
 /** A secondary control: an icon button while there is room, a menu item otherwise. */
 interface SecondaryControl {
@@ -204,9 +223,6 @@ export interface SpecTaskViewToolbarProps {
   onUpload?: () => void;
   uploadBusy?: boolean;
 
-  /** Restore a collapsed chat panel (split-view layouts only). */
-  onRestoreSplit?: () => void;
-
   workspaceLayout?: WorkspaceLayout;
   onWorkspaceLayoutChange?: (layout: WorkspaceLayout) => void;
   statusIndicator?: ReactNode;
@@ -223,10 +239,11 @@ export interface SpecTaskViewToolbarProps {
 }
 
 /**
- * The view-switcher toolbar shown above the task content, in both the split
- * view (right panel) and the single-column layout. Everything shrinks as the
- * toolbar narrows, and secondary controls fold into the overflow menu so the
- * row never wraps on tablet-width panels.
+ * The workspace header: view tabs on the left (Plan, Desktop, Browser,
+ * Changes, then More for Files, Agents, Usage and Details), global task status,
+ * task actions and the layout control on the right. It lives inside the
+ * workspace pane only. When the toolbar narrows, tabs and secondary controls
+ * fold into menus — text and icons never shrink.
  */
 const SpecTaskViewToolbar: React.FC<SpecTaskViewToolbarProps> = ({
   currentView,
@@ -256,7 +273,6 @@ const SpecTaskViewToolbar: React.FC<SpecTaskViewToolbarProps> = ({
   showUpload,
   onUpload,
   uploadBusy,
-  onRestoreSplit,
   workspaceLayout,
   onWorkspaceLayoutChange,
   statusIndicator,
@@ -266,47 +282,47 @@ const SpecTaskViewToolbar: React.FC<SpecTaskViewToolbarProps> = ({
   detailsLabel,
 }) => {
   const [menuAnchorEl, setMenuAnchorEl] = useState<null | HTMLElement>(null);
+  const [moreAnchorEl, setMoreAnchorEl] = useState<null | HTMLElement>(null);
   const closeMenu = () => setMenuAnchorEl(null);
+  const closeMore = () => setMoreAnchorEl(null);
 
-  // Density comes from the toolbar's own width, not the viewport: in split view
-  // the toolbar lives in the right panel, which is far narrower than the window.
   const isPhone = useIsPhone();
   const [toolbarRef, toolbarWidth] = useElementWidth<HTMLDivElement>();
+  const [trailingRef, trailingWidth] = useElementWidth<HTMLDivElement>();
   const density = toolbarDensityForWidth(toolbarWidth);
 
-  const tab = TAB_METRICS[density];
-  const iconButtonSx = toolbarIconButtonSx(density);
-  const controlIconSize = ICON_BUTTON_METRICS[density].icon;
+  const availableTabs = VIEW_TABS
+    .map((t) => (t.value === "details" && detailsLabel ? { ...t, label: detailsLabel } : t))
+    .filter(
+      (t) => (!t.sessionOnly || hasSession)
+        && (t.value !== "chat" || showChatTab)
+        && (t.value !== "plan" || showPlan)
+        && (t.value !== "desktop" || showDesktop)
+        && (t.value !== "browser" || showBrowser)
+        && (t.value !== "usage" || showUsage),
+    );
+  const primaryTabs = availableTabs.filter((t) => t.primary);
+  const secondaryTabs = availableTabs.filter((t) => !t.primary);
 
-  const availableViewTabs = VIEW_TABS.filter((tab) => tab.value !== "plan" || showPlan);
-  const viewTabs = detailsLabel
-    ? availableViewTabs.map((t) => (t.value === "details" ? { ...t, label: detailsLabel } : t))
-    : availableViewTabs;
-  const availableTabs = viewTabs.filter(
-    (t) => (!t.sessionOnly || hasSession)
-      && (!t.chatOnly || showChatTab)
-      && (t.value !== "desktop" || showDesktop)
-      && (t.value !== "browser" || showBrowser)
-      && (t.value !== "usage" || showUsage),
+  const moreWidth = secondaryTabs.length > 0 ? TAB_WIDTH + TAB_GAP : 0;
+  const room = toolbarWidth > 0
+    ? toolbarWidth - TOOLBAR_PADDING_X - trailingWidth - CLUSTER_GAP - moreWidth
+    : 0;
+  const { inline: inlineTabs, folded: foldedPrimaryTabs } = fitPrimaryTabs(
+    primaryTabs,
+    currentView,
+    room,
   );
-  const tabs = availableTabs.filter((t) => !(isPhone && t.foldOnPhone));
-  const foldedTabs = availableTabs.filter((t) => isPhone && t.foldOnPhone);
+  const moreTabs = [...foldedPrimaryTabs, ...secondaryTabs];
+  const activeMoreTab = moreTabs.find((t) => t.value === currentView);
 
   const controls: SecondaryControl[] = [];
-  if (onRestoreSplit) {
-    controls.push({
-      key: "restore-split",
-      label: "Restore split view",
-      icon: <PanelLeft size={controlIconSize} />,
-      onClick: onRestoreSplit,
-    });
-  }
   if (onToggleTerminal) {
     controls.push({
       key: "terminal",
       label: "Terminal",
       tooltip: "Toggle terminal drawer (Ctrl/Cmd+J)",
-      icon: <PanelBottom size={controlIconSize} />,
+      icon: <PanelBottom size={18} />,
       onClick: onToggleTerminal,
       pressed: terminalOpen,
     });
@@ -315,7 +331,7 @@ const SpecTaskViewToolbar: React.FC<SpecTaskViewToolbarProps> = ({
     controls.push({
       key: "start",
       label: "Start desktop",
-      icon: <Play size={controlIconSize} />,
+      icon: <Play size={18} />,
       onClick: onStart,
       disabled: startBusy,
       busy: startBusy,
@@ -326,7 +342,7 @@ const SpecTaskViewToolbar: React.FC<SpecTaskViewToolbarProps> = ({
     controls.push({
       key: "stop",
       label: "Stop desktop",
-      icon: <Square size={controlIconSize} fill="currentColor" />,
+      icon: <Square size={18} fill="currentColor" />,
       onClick: onStop,
       disabled: stopBusy,
       busy: stopBusy,
@@ -337,7 +353,7 @@ const SpecTaskViewToolbar: React.FC<SpecTaskViewToolbarProps> = ({
     controls.push({
       key: "restart",
       label: "Restart agent session",
-      icon: <RotateCw size={controlIconSize} />,
+      icon: <RotateCw size={18} />,
       onClick: onRestart,
       disabled: restartBusy,
       busy: restartBusy,
@@ -350,11 +366,7 @@ const SpecTaskViewToolbar: React.FC<SpecTaskViewToolbarProps> = ({
       tooltip: keepAlive
         ? "Keep Alive ON — won't auto-sleep"
         : "Keep Alive OFF — will auto-sleep when idle",
-      icon: keepAlive ? (
-        <Lock size={controlIconSize} />
-      ) : (
-        <LockOpen size={controlIconSize} />
-      ),
+      icon: keepAlive ? <Lock size={18} /> : <LockOpen size={18} />,
       onClick: onToggleKeepAlive,
       disabled: keepAliveBusy,
       pressed: keepAlive,
@@ -364,7 +376,7 @@ const SpecTaskViewToolbar: React.FC<SpecTaskViewToolbarProps> = ({
     controls.push({
       key: "upload",
       label: "Upload files to sandbox",
-      icon: <CloudUpload size={controlIconSize} />,
+      icon: <CloudUpload size={18} />,
       onClick: onUpload,
       disabled: uploadBusy,
       busy: uploadBusy,
@@ -378,11 +390,14 @@ const SpecTaskViewToolbar: React.FC<SpecTaskViewToolbarProps> = ({
   const overflow = controls.filter((c) => !keepInline.includes(c));
 
   const extraMenuItems = renderMenuItems?.(closeMenu);
-  const hasMenu = overflow.length > 0 || foldedTabs.length > 0 || !!extraMenuItems;
+  const hasMenu = overflow.length > 0 || !!extraMenuItems;
+  const ActiveMoreIcon = activeMoreTab?.icon;
 
   return (
     <Box
       ref={toolbarRef}
+      role="toolbar"
+      aria-label="Workspace"
       sx={{
         display: "flex",
         alignItems: "center",
@@ -392,198 +407,142 @@ const SpecTaskViewToolbar: React.FC<SpecTaskViewToolbarProps> = ({
         px: 1,
         pt: 1,
         pb: 0.5,
-        minHeight: density === "comfortable" ? 53 : 45,
+        minHeight: 53,
         flexShrink: 0,
         boxSizing: "border-box",
         borderBottom: "1px solid",
         borderColor: "divider",
         backgroundColor: "background.paper",
-        gap: 0.5,
+        gap: 1,
       }}
     >
-      <ToggleButtonGroup
-        value={currentView}
-        exclusive
-        onChange={(_, newView) => onViewChange(newView as TaskView | null)}
-        size="small"
-        sx={{
-          flexShrink: 0,
-          "& .MuiToggleButton-root": {
-            width: tab.width,
-            height: tab.height,
-            minWidth: tab.width,
-            p: 0,
-            border: "none",
-            borderRadius: "4px !important",
-            textTransform: "none",
-            display: "flex",
-            flexDirection: "column",
-            alignItems: "center",
-            gap: 0.2,
-            "&.Mui-selected": {
-              backgroundColor: "action.selected",
-            },
-          },
-        }}
-      >
-        {tabs.map(({ value, label, icon: Icon }) => (
-          <ToggleButton
-            key={value}
-            value={value}
-            aria-label={`${label} view`}
-            // Tooltips only earn their keep once the label is gone.
-            title={tab.showLabel ? undefined : label}
-          >
-            <Icon size={tab.icon} />
-            {tab.showLabel && (
-              <Typography
-                sx={{
-                  fontSize: density === "comfortable" ? "0.65rem" : "0.6rem",
-                  lineHeight: 1,
-                  fontWeight: 400,
-                  textTransform: "none",
-                }}
-              >
-                {label}
+      <Box sx={{ display: "flex", alignItems: "center", gap: 0.25, minWidth: 0, flexShrink: 1 }}>
+        <ToggleButtonGroup
+          value={currentView}
+          exclusive
+          onChange={(_, newView) => onViewChange(newView as TaskView | null)}
+          size="small"
+          aria-label="Workspace views"
+          sx={{ flexShrink: 0, gap: 0.25, "& .MuiToggleButton-root": tabButtonSx }}
+        >
+          {inlineTabs.map(({ value, label, icon: Icon }) => (
+            <ToggleButton key={value} value={value} aria-label={`${label} view`}>
+              <Icon size={18} />
+              <Typography component="span" sx={tabLabelSx}>{label}</Typography>
+            </ToggleButton>
+          ))}
+        </ToggleButtonGroup>
+
+        {moreTabs.length > 0 && (
+          <Tooltip title={activeMoreTab ? `${activeMoreTab.label} (more views)` : "More views"}>
+            <ToggleButton
+              value="more"
+              selected={!!activeMoreTab}
+              aria-label={activeMoreTab ? `More views, ${activeMoreTab.label} selected` : "More views"}
+              aria-haspopup="menu"
+              aria-expanded={Boolean(moreAnchorEl)}
+              onChange={(event) => setMoreAnchorEl(event.currentTarget as HTMLElement)}
+              size="small"
+              sx={{ ...tabButtonSx, flexShrink: 0 }}
+            >
+              {ActiveMoreIcon ? <ActiveMoreIcon size={18} /> : <ChevronDown size={18} />}
+              <Typography component="span" sx={tabLabelSx}>
+                {activeMoreTab?.label ?? "More"}
               </Typography>
-            )}
-          </ToggleButton>
-        ))}
-      </ToggleButtonGroup>
-
-      {renderActions?.(density)}
-
-      <Box sx={{ flex: 1, minWidth: 0 }} />
+            </ToggleButton>
+          </Tooltip>
+        )}
+      </Box>
 
       <Box
-        sx={{
-          display: "flex",
-          gap: 0.25,
-          alignItems: "center",
-          flexShrink: 0,
-        }}
+        ref={trailingRef}
+        sx={{ display: "flex", alignItems: "center", gap: 1, flexShrink: 0 }}
       >
-        {statusIndicator}
-        {workspaceLayout && onWorkspaceLayoutChange && (
-          <ToggleButtonGroup
-            value={workspaceLayout}
-            exclusive
-            size="small"
-            aria-label="Workspace layout"
-            onChange={(_, layout) => {
-              if (layout) onWorkspaceLayoutChange(layout as WorkspaceLayout);
-            }}
-            sx={{
-              mr: 0.5,
-              flexShrink: 0,
-              "& .MuiToggleButton-root": {
-                width: density === "comfortable" ? 52 : 30,
-                height: 30,
-                minWidth: density === "comfortable" ? 52 : 30,
-                p: 0,
-                gap: 0.5,
-                borderColor: "divider",
-                color: "text.secondary",
-                textTransform: "none",
-                "&.Mui-selected": {
-                  color: "text.primary",
-                  backgroundColor: "action.selected",
-                },
-              },
-            }}
-          >
-            {([
-              { value: "chat", label: "Chat", icon: MessageSquare },
-              { value: "split", label: "Split", icon: Columns2 },
-              { value: "task", label: "Task", icon: PanelRight },
-            ] as const).map(({ value, label, icon: Icon }) => (
-              <ToggleButton
-                key={value}
-                value={value}
-                aria-label={value === "split" ? "Split view" : `${label} only`}
-                title={density === "comfortable" ? undefined : label}
-              >
-                <Icon size={controlIconSize} />
-                {density === "comfortable" && (
-                  <Typography sx={{ fontSize: "0.65rem", lineHeight: 1 }}>
-                    {label}
-                  </Typography>
-                )}
-              </ToggleButton>
-            ))}
-          </ToggleButtonGroup>
+        {(statusIndicator || renderActions) && (
+          <Box sx={{ display: "flex", alignItems: "center", gap: 0.75 }}>
+            {statusIndicator}
+            {renderActions?.(density)}
+          </Box>
         )}
 
-        {keepInline.map((control) => (
-          <Tooltip key={control.key} title={control.tooltip ?? control.label}>
-            <span style={{ display: "inline-flex" }}>
+        <Box sx={{ display: "flex", gap: 0.25, alignItems: "center" }}>
+          {keepInline.map((control) => (
+            <Tooltip key={control.key} title={control.tooltip ?? control.label}>
+              <span style={{ display: "inline-flex" }}>
+                <IconButton
+                  size="small"
+                  aria-label={control.label}
+                  aria-pressed={control.pressed}
+                  onClick={control.onClick}
+                  disabled={control.disabled}
+                  sx={workspaceIconButtonSx}
+                >
+                  {control.busy ? <CircularProgress size={18} /> : control.icon}
+                </IconButton>
+              </span>
+            </Tooltip>
+          ))}
+
+          {hasMenu && (
+            <Tooltip title="More actions">
               <IconButton
                 size="small"
-                aria-label={control.label}
-                aria-pressed={control.pressed}
-                onClick={control.onClick}
-                disabled={control.disabled}
-                sx={iconButtonSx}
+                aria-label="More actions"
+                aria-haspopup="menu"
+                aria-expanded={Boolean(menuAnchorEl)}
+                onClick={(event) => setMenuAnchorEl(event.currentTarget)}
+                sx={workspaceIconButtonSx}
               >
-                {control.busy ? (
-                  <CircularProgress size={controlIconSize} />
-                ) : (
-                  control.icon
-                )}
+                <EllipsisVertical size={18} />
               </IconButton>
-            </span>
-          </Tooltip>
-        ))}
+            </Tooltip>
+          )}
 
-        {hasMenu && (
-          <Tooltip title="More actions">
-            <IconButton
-              size="small"
-              aria-label="More actions"
-              onClick={(event) => setMenuAnchorEl(event.currentTarget)}
-              sx={iconButtonSx}
-            >
-              <EllipsisVertical size={controlIconSize} />
-            </IconButton>
-          </Tooltip>
-        )}
+          {workspaceLayout && onWorkspaceLayoutChange && (
+            <WorkspaceLayoutMenu value={workspaceLayout} onChange={onWorkspaceLayoutChange} />
+          )}
 
-        {onCollapsePanel ? (
-          <Tooltip title="Collapse task panel">
-            <IconButton
-              size="small"
-              aria-label="Collapse task panel"
-              onClick={onCollapsePanel}
-              sx={iconButtonSx}
-            >
-              <PanelRight size={controlIconSize} />
-            </IconButton>
-          </Tooltip>
-        ) : onClosePanel && !isPhone ? (
-          <Tooltip title="Close">
-            <IconButton
-              size="small"
-              aria-label="Close"
-              onClick={onClosePanel}
-              sx={iconButtonSx}
-            >
-              <X size={controlIconSize} />
-            </IconButton>
-          </Tooltip>
-        ) : null}
+          {onCollapsePanel ? (
+            <Tooltip title="Collapse workspace">
+              <IconButton
+                size="small"
+                aria-label="Collapse workspace"
+                onClick={onCollapsePanel}
+                sx={workspaceIconButtonSx}
+              >
+                <PanelRight size={18} />
+              </IconButton>
+            </Tooltip>
+          ) : onClosePanel && !isPhone ? (
+            <Tooltip title="Close">
+              <IconButton
+                size="small"
+                aria-label="Close"
+                onClick={onClosePanel}
+                sx={workspaceIconButtonSx}
+              >
+                <X size={18} />
+              </IconButton>
+            </Tooltip>
+          ) : null}
+        </Box>
       </Box>
 
       <Menu
-        anchorEl={menuAnchorEl}
-        open={Boolean(menuAnchorEl)}
-        onClose={closeMenu}
+        anchorEl={moreAnchorEl}
+        open={Boolean(moreAnchorEl)}
+        onClose={closeMore}
+        MenuListProps={{ "aria-label": "More views" }}
       >
-        {foldedTabs.map(({ value, label, icon: Icon }) => (
+        {moreTabs.map(({ value, label, icon: Icon }, index) => [
+          index === foldedPrimaryTabs.length && index > 0 ? (
+            <Divider key="more-divider" />
+          ) : null,
           <MenuItem
             key={`view-${value}`}
             selected={currentView === value}
             onClick={() => {
-              closeMenu();
+              closeMore();
               onViewChange(value);
             }}
           >
@@ -591,8 +550,15 @@ const SpecTaskViewToolbar: React.FC<SpecTaskViewToolbarProps> = ({
               <Icon size={18} />
             </ListItemIcon>
             <ListItemText>{label}</ListItemText>
-          </MenuItem>
-        ))}
+          </MenuItem>,
+        ])}
+      </Menu>
+
+      <Menu
+        anchorEl={menuAnchorEl}
+        open={Boolean(menuAnchorEl)}
+        onClose={closeMenu}
+      >
         {overflow.map((control) => (
           <MenuItem
             key={control.key}

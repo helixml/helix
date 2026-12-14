@@ -39,7 +39,6 @@ interface AgentChatProps {
   onWillSend?: () => void
   appendText?: string
   leadingActions?: ReactNode
-  footerContent?: ReactNode
   /** Requests shown after the last message (e.g. PR proposals awaiting approval). */
   actionCards?: ReactNode
   reviewComments?: readonly WorkspaceReviewComment[]
@@ -95,7 +94,6 @@ const AgentChatContent: FC<AgentChatProps> = ({
   onWillSend,
   appendText,
   leadingActions,
-  footerContent,
   actionCards,
   reviewComments,
   onRemoveReviewComment,
@@ -501,31 +499,6 @@ const AgentChatContent: FC<AgentChatProps> = ({
             )}
             {composer}
           </Box>
-          {footerContent && (
-            <Box
-              data-chat-context-bar="true"
-              sx={{
-                position: 'relative',
-                zIndex: 0,
-                minWidth: 0,
-                minHeight: 34,
-                mt: -1,
-                mx: { xs: 1.25, sm: 2.5 },
-                px: 1.5,
-                pt: 1.75,
-                pb: 0.625,
-                bgcolor: (theme) => getChatColors(theme).composerSurface,
-                border: '1px solid',
-                borderColor: (theme) => getChatColors(theme).border,
-                borderRadius: '0 0 14px 14px',
-                boxShadow: (theme) => theme.palette.mode === 'light'
-                  ? '0 8px 18px -16px rgba(0,0,0,0.45)'
-                  : 'inset 0 1px rgba(255,255,255,0.02)',
-              }}
-            >
-              {footerContent}
-            </Box>
-          )}
         </Box>
       </Box>
     </Box>

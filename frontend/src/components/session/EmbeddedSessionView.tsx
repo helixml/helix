@@ -679,14 +679,22 @@ const EmbeddedSessionView = forwardRef<
       <Box
         sx={{
           flex: 1,
+          minHeight: 0,
           display: "flex",
-          alignItems: "center",
-          justifyContent: "center",
+          flexDirection: "column",
+          overflowY: "auto",
+          p: 2,
+          gap: 2,
         }}
       >
-        <Typography variant="body2" color="text.secondary">
-          No messages yet. Send a message to start the conversation.
-        </Typography>
+        <Box sx={{ flex: 1, display: "flex", alignItems: "center", justifyContent: "center" }}>
+          <Typography variant="body2" color="text.secondary">
+            No messages yet. Send a message to start the conversation.
+          </Typography>
+        </Box>
+        {/* Action cards (pending PR proposals, a completion request) are
+            decisions, not history: they show even before the first message. */}
+        {trailingContent}
       </Box>
     );
   }

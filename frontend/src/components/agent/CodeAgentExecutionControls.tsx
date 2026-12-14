@@ -9,7 +9,7 @@ import MenuItem from '@mui/material/MenuItem';
 import Stack from '@mui/material/Stack';
 import Tooltip from '@mui/material/Tooltip';
 import Typography from '@mui/material/Typography';
-import { ChevronDown, Cpu, Monitor } from 'lucide-react'
+import { ChevronDown, Cpu, Monitor, SlidersHorizontal } from 'lucide-react'
 
 import {
   TypesCodeAgentExecutionConfig,
@@ -95,6 +95,12 @@ const CodeAgentExecutionControls: FC<CodeAgentExecutionControlsProps> = ({
   const snackbar = useSnackbar()
   const [settingsAnchor, setSettingsAnchor] = useState<HTMLElement | null>(null)
   const [cpuAnchor, setCpuAnchor] = useState<HTMLElement | null>(null)
+  const [agentSettingsAnchor, setAgentSettingsAnchor] = useState<HTMLElement | null>(null)
+  const closeMenus = () => {
+    setSettingsAnchor(null)
+    setCpuAnchor(null)
+    setAgentSettingsAnchor(null)
+  }
   const [isSaving, setIsSaving] = useState(false)
 
   const runtime = value?.runtime || TypesCodeAgentRuntime.CodeAgentRuntimeZedAgent
@@ -171,6 +177,142 @@ const CodeAgentExecutionControls: FC<CodeAgentExecutionControlsProps> = ({
       </Box>
     </Tooltip>
   ) : null
+  const showReasoning = !interactiveEmbedTaskId && !!value?.model && !unconfigured
+  const reasoningItems = [
+    <ListSubheader key="reasoning-heading" disableSticky>Reasoning</ListSubheader>,
+    ...effortOptions.map((option) => (
+      <MenuItem
+        key={`effort-${option.value}`}
+        selected={option.value === effort}
+        disabled={controlsDisabled}
+        onClick={() => {
+          closeMenus()
+          if (!value) return
+          void save({
+            ...value,
+            reasoning_effort: option.value === 'default' ? undefined : option.value,
+          }, 'user')
+        }}
+      >
+        <Typography variant="body2">{option.label}</Typography>
+      </MenuItem>
+    )),
+    ...(runtime === TypesCodeAgentRuntime.CodeAgentRuntimeCodexCLI ? [
+      <Divider key="service-divider" sx={{ my: 0.5 }} />,
+      <ListSubheader key="service-heading" disableSticky>Service tier</ListSubheader>,
+      ...[
+        { value: undefined, label: 'Standard' },
+        { value: 'fast', label: 'Fast' },
+      ].map((option) => (
+        <MenuItem
+          key={`tier-${option.label}`}
+          selected={value?.service_tier === option.value}
+          disabled={controlsDisabled}
+          onClick={() => {
+            closeMenus()
+            if (value) void save({ ...value, service_tier: option.value }, 'user')
+          }}
+        >
+          <Typography variant="body2">{option.label}</Typography>
+        </MenuItem>
+      )),
+    ] : []),
+  ]
+
+  const computeItems = [
+    <ListSubheader key="compute-heading" disableSticky>Sandbox size</ListSubheader>,
+    ...sandboxPresets.map((preset) => (
+      <MenuItem
+        key={`preset-${preset.vcpus}`}
+        selected={preset.vcpus === resources.vcpus}
+        disabled={controlsDisabled}
+        onClick={() => {
+          closeMenus()
+          void onSandboxResourceOverridesChange?.({ vcpus: preset.vcpus, memory_mb: preset.memory_mb })
+        }}
+        sx={{ columnGap: 2 }}
+      >
+        <Typography variant="body2" sx={{ flex: 1 }}>{preset.vcpus} vCPU</Typography>
+        <Typography variant="caption" color="text.secondary">
+          {preset.description}{preset.vcpus === defaultSandboxPreset.vcpus ? ' · Default' : ''}
+        </Typography>
+      </MenuItem>
+    )),
+    ...(showSandboxRuntime ? [
+      <Divider key="runtime-divider" sx={{ my: 0.5 }} />,
+      <ListSubheader key="runtime-heading" disableSticky>Sandbox runtime</ListSubheader>,
+      ...[
+        { value: TypesSandboxRuntime.SandboxRuntimeUbuntuDesktop, label: 'Full Desktop' },
+        { value: TypesSandboxRuntime.SandboxRuntimeHeadlessUbuntu, label: 'Headless' },
+      ].map((option) => (
+        <MenuItem
+          key={`runtime-${option.value}`}
+          selected={option.value === runtimeEnvironment}
+          disabled={controlsDisabled || sandboxRuntimeLocked}
+          onClick={() => {
+            closeMenus()
+            void onSandboxRuntimeChange?.(option.value)
+          }}
+        >
+          <Typography variant="body2">{option.label}</Typography>
+        </MenuItem>
+      )),
+    ] : []),
+    ...(showSandboxDisplay ? [
+      <Divider key="display-divider" sx={{ my: 0.5 }} />,
+      <ListSubheader key="display-heading" disableSticky>Display resolution</ListSubheader>,
+      ...sandboxResolutions(nativeDisplay).map((option) => (
+        <MenuItem
+          key={`display-${option.value}`}
+          selected={option.value === resolution}
+          disabled={controlsDisabled}
+          onClick={() => {
+            closeMenus()
+            if (option.value !== resolution) void onSandboxDisplayChange?.({ resolution: option.value })
+          }}
+          sx={{ columnGap: 2 }}
+        >
+          <Typography variant="body2" sx={{ flex: 1 }}>{option.label}</Typography>
+          <Typography variant="caption" color="text.secondary">
+            {option.description}{option.value === defaultResolution ? ' · Default' : ''}
+          </Typography>
+        </MenuItem>
+      )),
+    ] : []),
+  ]
+  const showCompute = !!onSandboxResourceOverridesChange
+
+  // The composer keeps the model visible and folds every other execution
+  // setting — reasoning, service tier, sandbox size, runtime and display —
+  // into one Agent settings menu, each as its own section.
+  const useSettingsMenu = compact && !grouped && !computeOnly
+  const settingsSummary = [
+    showReasoning ? settingsLabel : null,
+    showCompute ? computeLabel : null,
+  ].filter(Boolean).join(' · ')
+  const agentSettingsControl = useSettingsMenu && (showReasoning || showCompute) ? (
+    <Tooltip title={`Agent settings${settingsSummary ? ` (${settingsSummary})` : ''}`}>
+      <Box component="span" sx={{ display: 'inline-flex' }}>
+        <Button
+          size="small"
+          disabled={controlsDisabled}
+          aria-label={`Agent settings${settingsSummary ? `, ${settingsSummary}` : ''}`}
+          aria-haspopup="menu"
+          onClick={(event) => setAgentSettingsAnchor(event.currentTarget)}
+          startIcon={<SlidersHorizontal size={18} />}
+          endIcon={isPhone ? undefined : <ChevronDown size={14} />}
+          sx={{
+            ...compactButtonSx,
+            height: 30,
+            ...(isPhone && { minWidth: 30, px: 0.5, '& .MuiButton-startIcon': { m: 0 } }),
+          }}
+        >
+          {isPhone ? null : showReasoning ? settingsLabel : computeLabel}
+        </Button>
+      </Box>
+    </Tooltip>
+  ) : null
+
   // A phone's composer row has no width to spare, and the vCPU count is a
   // setting you check rarely and change rarer. The chip alone still says which
   // control this is, and the popover still says what it is set to.
@@ -254,8 +396,12 @@ const CodeAgentExecutionControls: FC<CodeAgentExecutionControlsProps> = ({
           }}
         >
           {!computeOnly && agentControl}
-          {!computeOnly && reasoningControl}
-          {computeControl}
+          {useSettingsMenu ? agentSettingsControl : (
+            <>
+              {!computeOnly && reasoningControl}
+              {computeControl}
+            </>
+          )}
         </Stack>
       )}
 
@@ -267,42 +413,7 @@ const CodeAgentExecutionControls: FC<CodeAgentExecutionControlsProps> = ({
         transformOrigin={{ vertical: 'bottom', horizontal: 'left' }}
         slotProps={{ paper: { sx: { minWidth: 190 } } }}
       >
-        <ListSubheader disableSticky>Reasoning</ListSubheader>
-        {effortOptions.map((option) => (
-          <MenuItem
-            key={option.value}
-            selected={option.value === effort}
-            onClick={() => {
-              setSettingsAnchor(null)
-              if (!value) return
-              void save({
-                ...value,
-                reasoning_effort: option.value === 'default' ? undefined : option.value,
-              }, 'user')
-            }}
-          >
-            <Typography variant="body2">{option.label}</Typography>
-          </MenuItem>
-        ))}
-        {runtime === TypesCodeAgentRuntime.CodeAgentRuntimeCodexCLI && [
-          <Divider key="service-divider" sx={{ my: 0.5 }} />,
-          <ListSubheader key="service-heading" disableSticky>Service tier</ListSubheader>,
-          ...[
-            { value: undefined, label: 'Standard' },
-            { value: 'fast', label: 'Fast' },
-          ].map((option) => (
-            <MenuItem
-              key={option.label}
-              selected={value?.service_tier === option.value}
-              onClick={() => {
-                setSettingsAnchor(null)
-                if (value) void save({ ...value, service_tier: option.value }, 'user')
-              }}
-            >
-              <Typography variant="body2">{option.label}</Typography>
-            </MenuItem>
-          )),
-        ]}
+        {reasoningItems}
       </Menu>
 
       <Menu
@@ -312,65 +423,21 @@ const CodeAgentExecutionControls: FC<CodeAgentExecutionControlsProps> = ({
         anchorOrigin={{ vertical: 'top', horizontal: 'left' }}
         transformOrigin={{ vertical: 'bottom', horizontal: 'left' }}
       >
-        <ListSubheader disableSticky>Compute</ListSubheader>
-        {sandboxPresets.map((preset) => (
-          <MenuItem
-            key={preset.vcpus}
-            selected={preset.vcpus === resources.vcpus}
-            disabled={controlsDisabled}
-            onClick={() => {
-              setCpuAnchor(null)
-              void onSandboxResourceOverridesChange?.({ vcpus: preset.vcpus, memory_mb: preset.memory_mb })
-            }}
-            sx={{ columnGap: 2 }}
-          >
-            <Typography variant="body2" sx={{ flex: 1 }}>{preset.vcpus} vCPU</Typography>
-            <Typography variant="caption" color="text.secondary">
-              {preset.description}{preset.vcpus === defaultSandboxPreset.vcpus ? ' · Default' : ''}
-            </Typography>
-          </MenuItem>
-        ))}
-        {showSandboxRuntime && [
-          <Divider key="runtime-divider" sx={{ my: 0.5 }} />,
-          <ListSubheader key="runtime-heading" disableSticky>Environment</ListSubheader>,
-          ...[
-            { value: TypesSandboxRuntime.SandboxRuntimeUbuntuDesktop, label: 'Full Desktop' },
-            { value: TypesSandboxRuntime.SandboxRuntimeHeadlessUbuntu, label: 'Headless' },
-          ].map((option) => (
-            <MenuItem
-              key={option.value}
-              selected={option.value === runtimeEnvironment}
-              disabled={controlsDisabled || sandboxRuntimeLocked}
-              onClick={() => {
-                setCpuAnchor(null)
-                void onSandboxRuntimeChange?.(option.value)
-              }}
-            >
-              <Typography variant="body2">{option.label}</Typography>
-            </MenuItem>
-          )),
-        ]}
-        {showSandboxDisplay && [
-          <Divider key="display-divider" sx={{ my: 0.5 }} />,
-          <ListSubheader key="display-heading" disableSticky>Display</ListSubheader>,
-          ...sandboxResolutions(nativeDisplay).map((option) => (
-            <MenuItem
-              key={option.value}
-              selected={option.value === resolution}
-              disabled={controlsDisabled}
-              onClick={() => {
-                setCpuAnchor(null)
-                if (option.value !== resolution) void onSandboxDisplayChange?.({ resolution: option.value })
-              }}
-              sx={{ columnGap: 2 }}
-            >
-              <Typography variant="body2" sx={{ flex: 1 }}>{option.label}</Typography>
-              <Typography variant="caption" color="text.secondary">
-                {option.description}{option.value === defaultResolution ? ' · Default' : ''}
-              </Typography>
-            </MenuItem>
-          )),
-        ]}
+        {computeItems}
+      </Menu>
+
+      <Menu
+        anchorEl={agentSettingsAnchor}
+        open={!!agentSettingsAnchor}
+        onClose={() => setAgentSettingsAnchor(null)}
+        anchorOrigin={{ vertical: 'top', horizontal: 'left' }}
+        transformOrigin={{ vertical: 'bottom', horizontal: 'left' }}
+        MenuListProps={{ 'aria-label': 'Agent settings', dense: true }}
+        slotProps={{ paper: { sx: { minWidth: 240, maxHeight: '70vh' } } }}
+      >
+        {showReasoning && reasoningItems}
+        {showReasoning && showCompute && <Divider sx={{ my: 0.5 }} />}
+        {showCompute && computeItems}
       </Menu>
     </>
   )

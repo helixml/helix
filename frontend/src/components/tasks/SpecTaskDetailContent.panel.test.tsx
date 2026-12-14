@@ -15,6 +15,7 @@ const mocks = vi.hoisted(() => ({
     status: "pull_request",
     keep_alive: false,
     repo_pull_requests: [],
+    completion_requested_at: undefined as string | undefined,
   },
   setCurrentSessionId: vi.fn(),
   desktopSessionEffects: [] as string[],
@@ -41,30 +42,6 @@ vi.mock("react-resizable-panels", () => ({
   },
 }));
 
-vi.mock("./SpecTaskViewToolbar", () => ({
-  default: ({
-    workspaceLayout,
-    onWorkspaceLayoutChange,
-  }: {
-    workspaceLayout?: "chat" | "split" | "task";
-    onWorkspaceLayoutChange?: (layout: "chat" | "split" | "task") => void;
-  }) => (
-    <>
-      <button
-        aria-pressed={workspaceLayout === "chat"}
-        onClick={() => onWorkspaceLayoutChange?.("chat")}
-      >
-        Chat only
-      </button>
-      <button
-        aria-pressed={workspaceLayout === "split"}
-        onClick={() => onWorkspaceLayoutChange?.("split")}
-      >
-        Split view
-      </button>
-    </>
-  ),
-}));
 vi.mock("../external-agent/ExternalAgentDesktopViewer", () => ({
   default: ({ sessionId }: { sessionId: string }) => {
     useEffect(() => {
@@ -81,11 +58,17 @@ vi.mock("../external-agent/useSandboxState", () => ({
     hasDesktopLifecycleState: true,
   }),
 }));
-vi.mock("../session/AgentChat", () => ({ default: () => <div>Agent chat</div> }));
+vi.mock("../session/AgentChat", () => ({
+  default: ({ actionCards }: { actionCards?: React.ReactNode }) => <div>Agent chat{actionCards}</div>,
+}));
 vi.mock("../agent/CodeAgentExecutionControls", () => ({ default: () => null }));
 vi.mock("./SandboxStatusIndicator", () => ({ default: () => <div>Running</div> }));
 vi.mock("./TaskChatMetadata", () => ({ default: () => null }));
-vi.mock("./SpecTaskActionButtons", () => ({ default: () => null }));
+vi.mock("./SpecTaskActionButtons", () => ({
+  default: ({ completionRequestPending }: { completionRequestPending?: boolean }) => (
+    <div data-testid="task-actions" data-completion-pending={String(!!completionRequestPending)} />
+  ),
+}));
 vi.mock("./DiffViewer", () => ({ default: () => null }));
 vi.mock("./SandboxBrowser", () => ({ default: () => null }));
 vi.mock("../session/SubagentsPanel", () => ({ default: () => null }));
@@ -95,7 +78,9 @@ vi.mock("../tools/AgentToolsPicker", () => ({ default: () => null }));
 vi.mock("./TaskAttachmentsPanel", () => ({ default: () => null }));
 vi.mock("./SharePreviewSection", () => ({ default: () => null }));
 vi.mock("./PRProposalCard", () => ({ default: () => null }));
-vi.mock("./CompletionRequestCard", () => ({ default: () => null }));
+vi.mock("./CompletionRequestCard", () => ({
+  default: () => <div data-testid="completion-card" />,
+}));
 vi.mock("../specTask/CloneTaskDialog", () => ({ default: () => null }));
 vi.mock("./SpecTaskShareDialog", () => ({ default: () => null }));
 vi.mock("./MarkDoneDialog", () => ({ default: () => null }));
@@ -180,11 +165,17 @@ vi.mock("@tanstack/react-query", () => ({
   useMutation: () => ({ mutate: vi.fn(), mutateAsync: vi.fn(), isPending: false }),
 }));
 
+const chooseLayout = (label: string) => {
+  fireEvent.click(screen.getByRole("button", { name: /^Layout: / }));
+  fireEvent.click(screen.getByRole("menuitemradio", { name: label }));
+};
+
 describe("SpecTaskDetailContent panel lifecycle", () => {
   beforeEach(() => {
     window.localStorage.clear();
     mocks.setCurrentSessionId.mockClear();
     mocks.desktopSessionEffects.length = 0;
+    mocks.task.completion_requested_at = undefined;
     Object.defineProperty(window, "matchMedia", {
       configurable: true,
       value: () => ({ matches: false, addEventListener() {}, removeEventListener() {} }),
@@ -195,12 +186,12 @@ describe("SpecTaskDetailContent panel lifecycle", () => {
     render(<SpecTaskDetailContent taskId={mocks.task.id} allowContentCollapse />);
     expect(await screen.findByTestId("desktop-stream")).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole("button", { name: "Chat only" }));
+    chooseLayout("Chat only");
     await waitFor(() => expect(screen.queryByTestId("desktop-stream")).not.toBeInTheDocument());
     expect(window.localStorage.getItem(specTaskContentPanelStorageKey(mocks.task.id)))
       .toBe("closed");
 
-    fireEvent.click(screen.getByRole("button", { name: "Split view" }));
+    chooseLayout("Side-by-side");
     expect(await screen.findByTestId("desktop-stream")).toBeInTheDocument();
     expect(window.localStorage.getItem(specTaskContentPanelStorageKey(mocks.task.id)))
       .toBe("open");
@@ -211,7 +202,7 @@ describe("SpecTaskDetailContent panel lifecycle", () => {
 
     render(<SpecTaskDetailContent taskId={mocks.task.id} allowContentCollapse />);
 
-    expect(await screen.findByRole("button", { name: "Chat only", pressed: true }))
+    expect(await screen.findByRole("button", { name: "Layout: Chat only" }))
       .toBeInTheDocument();
     expect(screen.queryByTestId("desktop-stream")).not.toBeInTheDocument();
   });
@@ -232,9 +223,45 @@ describe("SpecTaskDetailContent panel lifecycle", () => {
       <SpecTaskDetailContent taskId={closedTaskId} allowContentCollapse />,
     );
 
-    expect(await screen.findByRole("button", { name: "Chat only", pressed: true }))
+    expect(await screen.findByRole("button", { name: "Layout: Chat only" }))
       .toBeInTheDocument();
     expect(screen.queryByTestId("desktop-stream")).not.toBeInTheDocument();
     expect(mocks.desktopSessionEffects).not.toContain(`ses_${closedTaskId}`);
+  });
+
+  it("leaves Mark done to the pending completion card in pull-request status", async () => {
+    mocks.task.completion_requested_at = "2026-12-14T10:00:00Z";
+    render(<SpecTaskDetailContent taskId={mocks.task.id} allowContentCollapse />);
+
+    expect(await screen.findByTestId("completion-card")).toBeInTheDocument();
+    for (const actions of screen.getAllByTestId("task-actions")) {
+      expect(actions).toHaveAttribute("data-completion-pending", "true");
+    }
+    // Mark done was the only overflow item, so the overflow menu is gone too.
+    expect(screen.queryByRole("button", { name: "More actions" })).not.toBeInTheDocument();
+  });
+
+  it("keeps the manual Mark done fallback without a pending request", async () => {
+    render(<SpecTaskDetailContent taskId={mocks.task.id} allowContentCollapse />);
+
+    expect(await screen.findByTestId("desktop-stream")).toBeInTheDocument();
+    expect(screen.queryByTestId("completion-card")).not.toBeInTheDocument();
+    expect(screen.getByTestId("task-actions")).toHaveAttribute("data-completion-pending", "false");
+    fireEvent.click(screen.getByRole("button", { name: "More actions" }));
+    expect(screen.getByRole("menuitem", { name: "Mark done" })).toBeInTheDocument();
+  });
+
+  it("confines view tabs to the workspace pane and moves the header to chat when chat only", async () => {
+    render(<SpecTaskDetailContent taskId={mocks.task.id} allowContentCollapse />);
+    expect(await screen.findByTestId("desktop-stream")).toBeInTheDocument();
+    expect(screen.getAllByRole("toolbar", { name: "Workspace" })).toHaveLength(1);
+    expect(screen.getByRole("button", { name: "Layout: Side-by-side" })).toBeInTheDocument();
+
+    chooseLayout("Chat only");
+    await waitFor(() =>
+      expect(screen.queryByRole("toolbar", { name: "Workspace" })).not.toBeInTheDocument(),
+    );
+    expect(screen.getByRole("button", { name: "Layout: Chat only" })).toBeInTheDocument();
+    expect(screen.getByTestId("task-actions")).toBeInTheDocument();
   });
 });

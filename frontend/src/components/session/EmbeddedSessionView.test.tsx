@@ -7,7 +7,7 @@ import EmbeddedSessionView from './EmbeddedSessionView'
 const resizeCallbacks = new Map<Element, ResizeObserverCallback>()
 
 // Who is viewing, and the latest turn's state; tests that care set them.
-const viewer = vi.hoisted(() => ({ userId: 'user-1', interactionState: 'complete' }))
+const viewer = vi.hoisted(() => ({ userId: 'user-1', interactionState: 'complete', empty: false }))
 
 vi.mock('@tanstack/react-query', () => ({
   useQueryClient: () => ({ removeQueries: vi.fn() }),
@@ -40,14 +40,14 @@ vi.mock('../../services/sessionService', () => ({
   useListInteractions: () => ({
     data: {
       data: {
-        interactions: [{
+        interactions: viewer.empty ? [] : [{
           id: 'interaction-1',
           state: viewer.interactionState,
           prompt_message: 'Hello',
           response_message: 'Hi',
         }],
         totalPages: 1,
-        totalCount: 1,
+        totalCount: viewer.empty ? 0 : 1,
       },
     },
   }),
@@ -310,5 +310,22 @@ describe('EmbeddedSessionView live reply for every viewer', () => {
     viewer.userId = 'user-2'
     renderView()
     expect(screen.queryByTestId('live-stream')).not.toBeInTheDocument()
+  })
+})
+
+describe('EmbeddedSessionView empty session', () => {
+  afterEach(() => {
+    viewer.empty = false
+  })
+
+  it('still shows action cards before the first message', () => {
+    viewer.empty = true
+    render(
+      <ThemeProvider theme={createTheme({ palette: { mode: 'dark' } })}>
+        <EmbeddedSessionView sessionId="session-1" trailingContent={<div data-testid="completion-card" />} />
+      </ThemeProvider>,
+    )
+    expect(screen.getByText(/No messages yet/)).toBeInTheDocument()
+    expect(screen.getByTestId('completion-card')).toBeInTheDocument()
   })
 })

@@ -1902,7 +1902,7 @@ const RobustPromptInput: FC<RobustPromptInputProps> = ({
                     fontSize: '1.0625rem',
                     overscrollBehavior: 'contain',
                   }
-                : { minHeight: 70, maxHeight }),
+                : { minHeight: 44, maxHeight }),
               overflowY: 'auto',
               '&::placeholder': {
                 color: isDraggingOver
