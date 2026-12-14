@@ -53,6 +53,22 @@ func encryptAntigravityCredentials(credentials types.AntigravityCredentials) (st
 	return crypto.EncryptAES256GCM(plaintext, key)
 }
 
+func decryptAntigravityCredentials(encrypted string) (*types.AntigravityCredentials, error) {
+	key, err := crypto.GetEncryptionKey()
+	if err != nil {
+		return nil, fmt.Errorf("get encryption key: %w", err)
+	}
+	plaintext, err := crypto.DecryptAES256GCM(encrypted, key)
+	if err != nil {
+		return nil, fmt.Errorf("decrypt credentials: %w", err)
+	}
+	var credentials types.AntigravityCredentials
+	if err := json.Unmarshal(plaintext, &credentials); err != nil {
+		return nil, fmt.Errorf("parse credentials: %w", err)
+	}
+	return &credentials, nil
+}
+
 // @Summary List Antigravity subscriptions
 // @Description List the caller's Google (Antigravity) subscriptions and those of their organizations
 // @Tags Antigravity
@@ -172,17 +188,10 @@ func (apiServer *HelixAPIServer) getSessionAntigravityCredentials(_ http.Respons
 	if httpErr != nil {
 		return nil, httpErr
 	}
-	key, err := crypto.GetEncryptionKey()
+	credentials, err := decryptAntigravityCredentials(sub.EncryptedCredentials)
 	if err != nil {
-		return nil, system.NewHTTPError500("failed to get encryption key")
-	}
-	plaintext, err := crypto.DecryptAES256GCM(sub.EncryptedCredentials, key)
-	if err != nil {
-		return nil, system.NewHTTPError500("failed to decrypt credentials")
-	}
-	var credentials types.AntigravityCredentials
-	if err := json.Unmarshal(plaintext, &credentials); err != nil {
-		return nil, system.NewHTTPError500("failed to parse credentials")
+		log.Error().Err(err).Str("subscription_id", sub.ID).Msg("failed to read Antigravity credentials")
+		return nil, system.NewHTTPError500("failed to read credentials")
 	}
 	// A revoked token would make antigravity-acp open a browser sign-in inside
 	// the desktop and wait there for minutes; refuse it here instead, and mark
@@ -194,7 +203,7 @@ func (apiServer *HelixAPIServer) getSessionAntigravityCredentials(_ http.Respons
 		}
 		return nil, system.NewHTTPError409("Google no longer accepts this account's Antigravity sign-in; reconnect Google in Account settings")
 	}
-	return &credentials, nil
+	return credentials, nil
 }
 
 // @Summary Update Antigravity credentials for a session
@@ -205,6 +214,7 @@ func (apiServer *HelixAPIServer) getSessionAntigravityCredentials(_ http.Respons
 // @Param id path string true "Session ID"
 // @Param body body types.AntigravityCredentials true "Captured token file"
 // @Success 200 {object} map[string]string
+// @Failure 409 {object} system.HTTPError "The token belongs to a sign-in that has since been replaced"
 // @Security ApiKeyAuth
 // @Router /api/v1/sessions/{id}/antigravity-credentials [put]
 func (apiServer *HelixAPIServer) updateSessionAntigravityCredentials(_ http.ResponseWriter, req *http.Request) (map[string]string, *system.HTTPError) {
@@ -215,6 +225,16 @@ func (apiServer *HelixAPIServer) updateSessionAntigravityCredentials(_ http.Resp
 	credentials, err := decodeAntigravityCredentials(req.Body)
 	if err != nil {
 		return nil, system.NewHTTPError400(err.Error())
+	}
+	// A desktop still running on a sign-in the user has since replaced must
+	// not overwrite the new one, however recent its capture.
+	stored, err := decryptAntigravityCredentials(sub.EncryptedCredentials)
+	if err != nil {
+		log.Error().Err(err).Str("subscription_id", sub.ID).Msg("failed to read Antigravity credentials")
+		return nil, system.NewHTTPError500("failed to read credentials")
+	}
+	if stored.Token.RefreshToken != credentials.Token.RefreshToken {
+		return nil, system.NewHTTPError409("a newer Google sign-in replaced this one")
 	}
 	encrypted, err := encryptAntigravityCredentials(credentials)
 	if err != nil {

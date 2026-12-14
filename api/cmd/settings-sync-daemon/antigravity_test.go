@@ -34,7 +34,7 @@ func testAntigravityToken(refresh string) antigravityToken {
 }
 
 // fakeAntigravityAPI serves stored credentials and, like the real API, keeps
-// the newest pushed capture.
+// the newest pushed capture and refuses one from a replaced sign-in.
 type fakeAntigravityAPI struct {
 	mu     sync.Mutex
 	stored antigravityCredentials
@@ -53,6 +53,10 @@ func (f *fakeAntigravityAPI) handler(t *testing.T) http.HandlerFunc {
 			var pushed antigravityCredentials
 			require.NoError(t, json.NewDecoder(r.Body).Decode(&pushed))
 			f.pushes = append(f.pushes, pushed)
+			if pushed.Token.RefreshToken != f.stored.Token.RefreshToken {
+				w.WriteHeader(http.StatusConflict)
+				return
+			}
 			if pushed.CapturedAt.After(f.stored.CapturedAt) {
 				f.stored = pushed
 			}
@@ -258,4 +262,51 @@ func TestAntigravitySyncAndPushDoNotRace(t *testing.T) {
 		go func() { defer wg.Done(); daemon.onAntigravityCredentialsChanged() }()
 	}
 	wg.Wait()
+}
+
+// The user reconnected Google while a desktop on the old sign-in kept
+// running, and its agent then rewrote the old token. Whether the sync loop or
+// the file watcher notices first, the old token must not replace the new
+// sign-in, and the desktop must switch to the new one.
+func TestAntigravityReconnectIsNotClobberedByOldDesktop(t *testing.T) {
+	for _, notice := range []string{"sync", "watcher"} {
+		t.Run(notice, func(t *testing.T) {
+			home := useTempAntigravityHome(t)
+			api := &fakeAntigravityAPI{stored: antigravityCredentials{
+				Token:      testAntigravityToken("1//old"),
+				CapturedAt: time.Date(2026, 12, 9, 12, 0, 0, 0, time.UTC),
+			}}
+			daemon := newAntigravityDaemon(t, api)
+			daemon.syncAntigravityCredentials()
+
+			reconnect := antigravityCredentials{
+				Token:      testAntigravityToken("1//new"),
+				CapturedAt: time.Date(2026, 12, 9, 13, 0, 0, 0, time.UTC),
+			}
+			api.mu.Lock()
+			api.stored = reconnect
+			api.mu.Unlock()
+
+			stale := testAntigravityToken("1//old")
+			stale.ProjectID = "resolved-project"
+			data, err := json.Marshal(stale)
+			require.NoError(t, err)
+			tokenPath := filepath.Join(home, ".gemini/antigravity-acp/acp_token.json")
+			require.NoError(t, os.WriteFile(tokenPath, data, 0600))
+			daemon.lastAntigravityCredWrite = time.Time{}
+
+			if notice == "sync" {
+				daemon.syncAntigravityCredentials()
+			} else {
+				daemon.onAntigravityCredentialsChanged()
+			}
+
+			api.mu.Lock()
+			assert.Equal(t, reconnect, api.stored, "the new sign-in must survive")
+			api.mu.Unlock()
+			var token antigravityToken
+			readJSONFile(t, tokenPath, &token)
+			assert.Equal(t, "1//new", token.RefreshToken, "the desktop must switch to the new sign-in")
+		})
+	}
 }

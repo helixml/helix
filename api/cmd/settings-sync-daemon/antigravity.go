@@ -104,13 +104,21 @@ func (d *SettingsDaemon) syncAntigravityCredentials() {
 	defer d.antigravityMu.Unlock()
 	// antigravity-acp rewrote its token since our last sync or push (it caches
 	// the project it resolved): the local copy is newer, so send it up rather
-	// than overwrite it.
+	// than overwrite it. If the user has since signed in again, the API
+	// refuses it and the new sign-in is fetched below.
 	if d.lastAntigravityToken != nil {
 		if local := readAntigravityToken(); local != nil && !reflect.DeepEqual(*local, *d.lastAntigravityToken) {
-			d.pushAntigravityCredentialsToAPI()
-			return
+			if !d.pushAntigravityCredentialsToAPI() {
+				return
+			}
 		}
 	}
+	d.fetchAndWriteAntigravityCredentials()
+}
+
+// fetchAndWriteAntigravityCredentials replaces the local token with the
+// API's copy. Callers hold antigravityMu.
+func (d *SettingsDaemon) fetchAndWriteAntigravityCredentials() {
 	credentials, err := d.fetchAntigravityCredentials()
 	if errors.Is(err, errAntigravityReconnectRequired) {
 		// The agent cannot start with this account; say so on the session
@@ -141,7 +149,10 @@ func (d *SettingsDaemon) syncAntigravityCredentials() {
 	if d.lastAntigravityToken == nil {
 		if local := readAntigravityToken(); local != nil && local.RefreshToken == credentials.Token.RefreshToken && !reflect.DeepEqual(*local, credentials.Token) {
 			d.lastAntigravityToken = &credentials.Token
-			d.pushAntigravityCredentialsToAPI()
+			if d.pushAntigravityCredentialsToAPI() {
+				// The user signed in again since the fetch above.
+				d.fetchAndWriteAntigravityCredentials()
+			}
 			return
 		}
 	}
@@ -186,20 +197,22 @@ func (d *SettingsDaemon) fetchAntigravityCredentials() (*antigravityCredentials,
 }
 
 // pushAntigravityCredentialsToAPI saves a token file antigravity-acp
-// rewrote, so the next desktop starts from it. Callers hold antigravityMu.
-func (d *SettingsDaemon) pushAntigravityCredentialsToAPI() {
+// rewrote, so the next desktop starts from it. It reports whether the API
+// refused the token because the user has since signed in again; the caller
+// then takes the API's copy. Callers hold antigravityMu.
+func (d *SettingsDaemon) pushAntigravityCredentialsToAPI() (replaced bool) {
 	token := readAntigravityToken()
 	if token == nil || (d.lastAntigravityToken != nil && reflect.DeepEqual(*token, *d.lastAntigravityToken)) {
-		return
+		return false
 	}
 	payload, err := json.Marshal(antigravityCredentials{Token: *token, CapturedAt: time.Now().UTC()})
 	if err != nil {
-		return
+		return false
 	}
 	apiURL := fmt.Sprintf("%s/api/v1/sessions/%s/antigravity-credentials", d.apiURL, d.sessionID)
 	req, err := http.NewRequestWithContext(context.Background(), http.MethodPut, apiURL, bytes.NewReader(payload))
 	if err != nil {
-		return
+		return false
 	}
 	req.Header.Set("Content-Type", "application/json")
 	if d.apiToken != "" {
@@ -208,15 +221,21 @@ func (d *SettingsDaemon) pushAntigravityCredentialsToAPI() {
 	resp, err := d.httpClient.Do(req)
 	if err != nil {
 		log.Printf("Failed to push Antigravity credentials: %v", err)
-		return
+		return false
 	}
 	defer resp.Body.Close()
+	if resp.StatusCode == http.StatusConflict {
+		log.Printf("Antigravity token belongs to a replaced Google sign-in; taking the API's copy")
+		d.lastAntigravityToken = nil
+		return true
+	}
 	if resp.StatusCode != http.StatusOK {
 		log.Printf("Failed to push Antigravity credentials: status %d", resp.StatusCode)
-		return
+		return false
 	}
 	d.lastAntigravityToken = token
 	log.Printf("Pushed updated Antigravity credentials to API")
+	return false
 }
 
 func (d *SettingsDaemon) onAntigravityCredentialsChanged() {
@@ -225,7 +244,9 @@ func (d *SettingsDaemon) onAntigravityCredentialsChanged() {
 	if time.Since(d.lastAntigravityCredWrite) < 2*time.Second {
 		return
 	}
-	d.pushAntigravityCredentialsToAPI()
+	if d.pushAntigravityCredentialsToAPI() {
+		d.fetchAndWriteAntigravityCredentials()
+	}
 }
 
 func isAntigravityCredentialDir(dir string) bool {

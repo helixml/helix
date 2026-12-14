@@ -254,9 +254,11 @@ func TestUpdateSessionAntigravityCredentialsKeepsNewestCapture(t *testing.T) {
 	mockStore := store.NewMockStore(ctrl)
 	server := &HelixAPIServer{Cfg: &config.ServerConfig{}, Store: mockStore}
 
+	stored, err := encryptAntigravityCredentials(validAntigravityCredentials())
+	require.NoError(t, err)
 	mockStore.EXPECT().GetSession(gomock.Any(), "ses_a").Return(&types.Session{ID: "ses_a", Owner: "usr_a"}, nil).Times(2)
 	mockStore.EXPECT().GetEffectiveAntigravitySubscription(gomock.Any(), "usr_a", "").Return(
-		&types.AntigravitySubscription{ID: "gsub_a", OwnerID: "usr_a", OwnerType: types.OwnerTypeUser}, nil).Times(2)
+		&types.AntigravitySubscription{ID: "gsub_a", OwnerID: "usr_a", OwnerType: types.OwnerTypeUser, EncryptedCredentials: stored}, nil).Times(2)
 	capturedAt := time.Date(2030, 1, 1, 0, 0, 0, 0, time.UTC)
 	gomock.InOrder(
 		mockStore.EXPECT().UpdateAntigravitySubscriptionCredentialsIfNewer(gomock.Any(), "gsub_a", gomock.Any(), capturedAt).Return(true, nil),
@@ -273,6 +275,34 @@ func TestUpdateSessionAntigravityCredentialsKeepsNewestCapture(t *testing.T) {
 		require.Nil(t, httpErr)
 		assert.Equal(t, want, status["status"])
 	}
+}
+
+// A desktop still running on a sign-in the user has since replaced pushes
+// its old token with a fresh capture time. It must not overwrite the new
+// sign-in.
+func TestUpdateSessionAntigravityCredentialsRefusesReplacedSignIn(t *testing.T) {
+	t.Setenv("HELIX_ENCRYPTION_KEY", "test-key")
+	ctrl := gomock.NewController(t)
+	mockStore := store.NewMockStore(ctrl)
+	server := &HelixAPIServer{Cfg: &config.ServerConfig{}, Store: mockStore}
+
+	reconnected := validAntigravityCredentials()
+	reconnected.Token.RefreshToken = "1//after-reconnect"
+	stored, err := encryptAntigravityCredentials(reconnected)
+	require.NoError(t, err)
+	mockStore.EXPECT().GetSession(gomock.Any(), "ses_a").Return(&types.Session{ID: "ses_a", Owner: "usr_a"}, nil)
+	mockStore.EXPECT().GetEffectiveAntigravitySubscription(gomock.Any(), "usr_a", "").Return(
+		&types.AntigravitySubscription{ID: "gsub_new", OwnerID: "usr_a", OwnerType: types.OwnerTypeUser, EncryptedCredentials: stored}, nil)
+	mockStore.EXPECT().UpdateAntigravitySubscriptionCredentialsIfNewer(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).Times(0)
+
+	old := validAntigravityCredentials()
+	old.Token.ProjectID = "resolved-project"
+	old.CapturedAt = time.Now().Add(time.Hour)
+	sessionKey := types.User{ID: "usr_a", TokenType: types.TokenTypeAPIKey, SessionID: "ses_a"}
+	_, httpErr := server.updateSessionAntigravityCredentials(nil, antigravityRequest(http.MethodPut, "/",
+		antigravityCredentialsBody(t, old), sessionKey, map[string]string{"id": "ses_a"}))
+	require.NotNil(t, httpErr)
+	assert.Equal(t, http.StatusConflict, httpErr.StatusCode)
 }
 
 func startAntigravityLoginForTest(t *testing.T, server *HelixAPIServer, user types.User, body string) (*types.StartAntigravityLoginResponse, url.Values) {

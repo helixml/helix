@@ -36,7 +36,9 @@ func (s *PostgresStore) ReplaceAntigravitySubscription(ctx context.Context, sub 
 	if err != nil {
 		return nil, err
 	}
-	return s.GetAntigravitySubscription(ctx, sub.ID)
+	// Not re-read: once the lock is released a concurrent sign-in may already
+	// have replaced this row.
+	return sub, nil
 }
 
 func (s *PostgresStore) GetAntigravitySubscription(ctx context.Context, id string) (*types.AntigravitySubscription, error) {
