@@ -9,7 +9,7 @@ import { fireEvent, render, screen } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import App from './App'
-import { AGENT_KIND_ORG } from '../types'
+import { AGENT_KIND_HELIX, AGENT_KIND_ORG } from '../types'
 
 const mocks = vi.hoisted(() => ({
   router: {
@@ -20,6 +20,7 @@ const mocks = vi.hoisted(() => ({
   bots: [] as Array<{ id: string; legacy_app_id: string; restart_required?: boolean }>,
   restartMutateAsync: vi.fn(),
   restartIsPending: false,
+  agentKind: 'org_agent',
 }))
 
 const flatApp = { name: 'Target Agent', default_agent_type: 'text' } as any
@@ -45,7 +46,7 @@ vi.mock('../hooks/useLightTheme', () => ({
 }))
 vi.mock('../hooks/useApp', () => ({
   default: () => ({
-    app: { id: 'app-target', agent_kind: AGENT_KIND_ORG },
+    app: { id: 'app-target', agent_kind: mocks.agentKind },
     flatApp,
     id: 'app-target',
     isReadOnly: false,
@@ -58,6 +59,7 @@ vi.mock('../hooks/useApp', () => ({
     userAccess: { isAdmin: false },
     saveFlatApp: vi.fn(),
     loadApp: vi.fn(),
+    session: { data: undefined },
   }),
 }))
 vi.mock('../services/helixOrgService', () => ({
@@ -75,6 +77,14 @@ vi.mock('../components/system/Page', () => ({
 vi.mock('../components/app/FocusedAgentDetails', () => ({
   default: () => <div>Focused agent details</div>,
 }))
+vi.mock('../components/app/KnowledgeEditor', () => ({
+  default: () => <input aria-label="Knowledge draft" />,
+}))
+vi.mock('../components/app/APIKeysSection', () => ({
+  default: () => <div>API keys</div>,
+}))
+vi.mock('../components/app/CodeExamples', () => ({ default: () => null }))
+vi.mock('../components/app/PreviewPanel', () => ({ default: () => null }))
 vi.mock('../components/helix-org/HelixOrgTopNav', () => ({ default: () => null }))
 
 describe('App agent settings page restart banner', () => {
@@ -83,6 +93,7 @@ describe('App agent settings page restart banner', () => {
     mocks.bots = []
     mocks.restartMutateAsync.mockReset()
     mocks.restartIsPending = false
+    mocks.agentKind = AGENT_KIND_ORG
   })
 
   it('shows the restart banner when the matched bot reports stale config', async () => {
@@ -113,5 +124,22 @@ describe('App agent settings page restart banner', () => {
     render(<App />)
     await screen.findByText('Focused agent details')
     expect(screen.queryByTestId('agent-restart-required-banner')).toBeNull()
+  })
+
+  it('retains a visited knowledge draft while switching to API keys', async () => {
+    mocks.agentKind = AGENT_KIND_HELIX
+    mocks.router.params = { org_id: 'acme', app_id: 'app-target', tab: 'knowledge' }
+    const result = render(<App />)
+    const draft = await screen.findByRole('textbox', { name: 'Knowledge draft' })
+    fireEvent.change(draft, { target: { value: 'unsaved notes' } })
+
+    mocks.router.params = { org_id: 'acme', app_id: 'app-target', tab: 'apikeys' }
+    result.rerender(<App />)
+    await screen.findByText('API keys')
+
+    mocks.router.params = { org_id: 'acme', app_id: 'app-target', tab: 'knowledge' }
+    result.rerender(<App />)
+
+    expect(await screen.findByRole('textbox', { name: 'Knowledge draft' })).toHaveValue('unsaved notes')
   })
 })

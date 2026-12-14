@@ -719,6 +719,15 @@ const InteractionMarkdown: FC<InteractionMarkdownProps> = ({
   const [thinkingWidgetContent, setThinkingWidgetContent] = useState<
     string | null
   >(null);
+  const processingContextKey = JSON.stringify({
+    sessionId: session?.id,
+    documentIds: session?.config?.document_ids,
+    documentURLs: Object.keys(session?.config?.document_ids || {}).map(
+      (filename) => [filename, getFileURL(filename)],
+    ),
+    documentGroupId: session?.config?.document_group_id,
+    ragResults: session?.config?.session_rag_results,
+  });
 
   // Throttling refs for streaming performance
   const throttleTimeoutRef = React.useRef<ReturnType<typeof setTimeout> | null>(
@@ -726,6 +735,7 @@ const InteractionMarkdown: FC<InteractionMarkdownProps> = ({
   );
   const lastProcessedTextRef = React.useRef<string>("");
   const pendingTextRef = React.useRef<string>("");
+  const processContentRef = React.useRef<(text: string) => void>(() => {});
 
   // Track render timing for stats
   const renderStartTimeRef = useRef<number>(0);
@@ -805,6 +815,7 @@ const InteractionMarkdown: FC<InteractionMarkdownProps> = ({
     },
     [session, getFileURL, showBlinker, isStreaming, onFilterDocument],
   );
+  processContentRef.current = processContent;
 
   // Track render completion timing
   useEffect(() => {
@@ -837,19 +848,19 @@ const InteractionMarkdown: FC<InteractionMarkdownProps> = ({
         clearTimeout(throttleTimeoutRef.current);
         throttleTimeoutRef.current = null;
       }
-      processContent(text);
+      processContentRef.current(text);
       return;
     }
 
     // During streaming, throttle updates
     // If no pending timeout, process immediately and start throttle window
     if (!throttleTimeoutRef.current) {
-      processContent(text);
+      processContentRef.current(text);
       throttleTimeoutRef.current = setTimeout(() => {
         throttleTimeoutRef.current = null;
         // Process any pending text that arrived during throttle window
         if (pendingTextRef.current !== lastProcessedTextRef.current) {
-          processContent(pendingTextRef.current);
+          processContentRef.current(pendingTextRef.current);
         }
       }, STREAMING_THROTTLE_MS);
     } else {
@@ -859,13 +870,16 @@ const InteractionMarkdown: FC<InteractionMarkdownProps> = ({
     }
     // If there's already a pending timeout, the text will be processed when it fires
 
+  }, [text, isStreaming, processingContextKey]);
+
+  useEffect(() => {
     return () => {
       if (throttleTimeoutRef.current) {
         clearTimeout(throttleTimeoutRef.current);
         throttleTimeoutRef.current = null;
       }
     };
-  }, [text, isStreaming, processContent]);
+  }, []);
 
   const hasVisibleContent =
     (renderContent && processedContent.trim().length > 0) ||

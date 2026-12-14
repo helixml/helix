@@ -1,5 +1,5 @@
 import { useState, useCallback, useRef, useEffect } from 'react'
-import { throttle } from 'lodash'
+import throttle from 'lodash/throttle'
 import useApi from './useApi'
 import {
   TypesProviderEndpoint,

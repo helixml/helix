@@ -11,6 +11,8 @@ const appsContext = (apps: IApp[]): IAppsContext => ({
   apps,
   app: undefined,
   loadApps: async () => {},
+  ensureAppsLoaded: async () => {},
+  loadScope: '',
   loadApp: async () => {},
   setApp: () => {},
   createAgent: async () => undefined,

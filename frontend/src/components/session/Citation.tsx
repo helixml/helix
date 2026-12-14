@@ -1,4 +1,4 @@
-import React, { useState, useCallback } from 'react';
+import React, { lazy, Suspense, useState, useCallback } from 'react';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
 import Container from '@mui/material/Container';
@@ -10,9 +10,11 @@ import Warning from '@mui/icons-material/Warning';
 import Cancel from '@mui/icons-material/Cancel';
 import FileOpen from '@mui/icons-material/FileOpen';
 import { useTheme } from '@mui/material/styles'
-import CitationComparisonModal from './CitationComparisonModal';
 import { TypesSessionRAGResult } from '../../api/api';
 import { sanitizeCitationHtml } from '../../utils/sanitizeCitationHtml';
+import LazyOverlayFallback from '../system/LazyOverlayFallback';
+
+const CitationComparisonModal = lazy(() => import('./CitationComparisonModal'));
 
 // Reuse the same animations from the Markdown component
 const pulseFade = keyframes`
@@ -482,6 +484,9 @@ const Citation: React.FC<CitationProps> = ({
                                 <Tooltip title={excerpt.validationMessage || ''} placement="top">
                                     <Box
                                         component="span"
+                                        role="button"
+                                        tabIndex={0}
+                                        aria-label="View citation validation details"
                                         sx={{
                                             display: 'inline-flex',
                                             alignItems: 'center',
@@ -493,6 +498,12 @@ const Citation: React.FC<CitationProps> = ({
                                             }
                                         }}
                                         onClick={(e) => {
+                                            e.stopPropagation();
+                                            handleValidationClick(excerpt);
+                                        }}
+                                        onKeyDown={(e) => {
+                                            if (e.key !== 'Enter' && e.key !== ' ') return;
+                                            e.preventDefault();
                                             e.stopPropagation();
                                             handleValidationClick(excerpt);
                                         }}
@@ -704,17 +715,21 @@ const Citation: React.FC<CitationProps> = ({
             {/* Citation Comparison Modal */}
             {
                 selectedExcerpt && (
-                    <CitationComparisonModal
-                        open={comparisonModalOpen}
-                        onClose={() => setComparisonModalOpen(false)}
-                        citation={{
-                            docId: selectedExcerpt.docId,
-                            snippet: selectedExcerpt.snippet,
-                            validationStatus: selectedExcerpt.validationStatus || 'failed',
-                            fileUrl: selectedExcerpt.fileUrl
-                        }}
-                        ragResults={ragResults}
-                    />
+                    <Suspense
+                        fallback={<LazyOverlayFallback label="Loading citation details..." />}
+                    >
+                        <CitationComparisonModal
+                            open={comparisonModalOpen}
+                            onClose={() => setComparisonModalOpen(false)}
+                            citation={{
+                                docId: selectedExcerpt.docId,
+                                snippet: selectedExcerpt.snippet,
+                                validationStatus: selectedExcerpt.validationStatus || 'failed',
+                                fileUrl: selectedExcerpt.fileUrl
+                            }}
+                            ragResults={ragResults}
+                        />
+                    </Suspense>
                 )
             }
         </Box >

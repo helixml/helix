@@ -17,11 +17,12 @@ import CheckIcon from '@mui/icons-material/Check';
 import BackIcon from '@mui/icons-material/ArrowBack';
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
-import { Prism as SyntaxHighlighter } from 'react-syntax-highlighter'
-import { oneLight } from 'react-syntax-highlighter/dist/esm/styles/prism'
+import SyntaxHighlighter from 'react-syntax-highlighter/dist/esm/prism-async-light'
+import oneLight from 'react-syntax-highlighter/dist/esm/styles/prism/one-light'
 import { useDesignReview } from '../services/designReviewService'
 import useAccount from '../hooks/useAccount'
 import { copyTextToClipboard } from '../utils/clipboard'
+import { normalizeSyntaxLanguage } from '../utils/syntaxLanguage'
 
 type DocumentType = 'requirements' | 'technical_design' | 'implementation_plan'
 
@@ -241,7 +242,7 @@ export default function DesignDocPage() {
                 return !inline && match ? (
                   <SyntaxHighlighter
                     style={oneLight}
-                    language={match[1]}
+                    language={normalizeSyntaxLanguage(match[1])}
                     PreTag="div"
                     {...props}
                   >

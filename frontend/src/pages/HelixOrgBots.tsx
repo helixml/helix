@@ -8,7 +8,7 @@
 // its own markdown content (its identity/prompt), an MCP tools list, a
 // topics manifest, and the bots it reports to (parent_ids).
 
-import { FC, MouseEvent, useMemo, useState } from 'react'
+import { FC, lazy, MouseEvent, Suspense, useEffect, useMemo, useState } from 'react'
 import Box from '@mui/material/Box'
 import Button from '@mui/material/Button'
 import Container from '@mui/material/Container'
@@ -25,7 +25,7 @@ import OpenInNewIcon from '@mui/icons-material/OpenInNew'
 
 import HelixOrgShell from '../components/helix-org/HelixOrgShell'
 import useHelixOrgBreadcrumbs from '../components/helix-org/useHelixOrgBreadcrumbs'
-import NewBotDialog from '../components/helix-org/NewBotDialog'
+import LazyOverlayFallback from '../components/system/LazyOverlayFallback'
 import LoadingSpinner from '../components/widgets/LoadingSpinner'
 import SimpleTable from '../components/widgets/SimpleTable'
 import DeleteConfirmWindow from '../components/widgets/DeleteConfirmWindow'
@@ -38,6 +38,8 @@ import {
   useDeleteBot,
   useListHelixOrgBots,
 } from '../services/helixOrgService'
+
+const NewBotDialog = lazy(() => import('../components/helix-org/NewBotDialog'))
 
 const HelixOrgBots: FC = () => {
   const router = useRouter()
@@ -54,6 +56,11 @@ const HelixOrgBots: FC = () => {
   const [anchorEl, setAnchorEl] = useState<null | HTMLElement>(null)
   const [currentBot, setCurrentBot] = useState<BotDTO | null>(null)
   const [newBotOpen, setNewBotOpen] = useState(false)
+  const [newBotVisited, setNewBotVisited] = useState(false)
+
+  useEffect(() => {
+    if (newBotOpen) setNewBotVisited(true)
+  }, [newBotOpen])
 
   const openBot = (botId: string) => {
     if (!orgSlug) return
@@ -248,7 +255,11 @@ const HelixOrgBots: FC = () => {
         </DeleteConfirmWindow>
       )}
 
-      <NewBotDialog open={newBotOpen} onClose={() => setNewBotOpen(false)} />
+      {newBotVisited && (
+        <Suspense fallback={<LazyOverlayFallback label="Loading bot setup..." />}>
+          <NewBotDialog open={newBotOpen} onClose={() => setNewBotOpen(false)} />
+        </Suspense>
+      )}
       </Box>
     </HelixOrgShell>
   )

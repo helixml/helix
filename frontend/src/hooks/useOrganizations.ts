@@ -144,17 +144,12 @@ export default function useOrganizations(): IOrganizationTools {
   const loadOrganization = async (id: string) => {
     setLoading(true)
     try {
-      // Fetch the organization details
-      const orgResult = await api.getApiClient().v1OrganizationsDetail(id)
-
-      // Fetch members for the organization
-      const membersResult = await api.getApiClient().v1OrganizationsMembersDetail(id)
-
-      // Fetch roles for the organization
-      const rolesResult = await api.getApiClient().v1OrganizationsRolesDetail(id)
-
-      // Fetch teams for the organization
-      const teamsResult = await api.getApiClient().v1OrganizationsTeamsDetail(id)
+      const [orgResult, membersResult, rolesResult, teamsResult] = await Promise.all([
+        api.getApiClient().v1OrganizationsDetail(id),
+        api.getApiClient().v1OrganizationsMembersDetail(id),
+        api.getApiClient().v1OrganizationsRolesDetail(id),
+        api.getApiClient().v1OrganizationsTeamsDetail(id),
+      ])
 
       // Fetch team memberships in parallel for each team
       const teamsWithMemberships = await Promise.all(

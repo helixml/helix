@@ -95,6 +95,31 @@ describe('ExternalAgentDesktopViewer sandbox mode', () => {
     expect(URL.revokeObjectURL).toHaveBeenCalledWith('blob:paused-desktop')
   })
 
+  it('keeps the stream implementation out of screenshot mode until mode changes', async () => {
+    const result = renderViewer(
+      <ExternalAgentDesktopViewer
+        sessionId="ses_1"
+        mode="screenshot"
+        initialSandboxState="running"
+      />,
+    )
+
+    expect(screen.getByTestId('screenshot-viewer')).toBeInTheDocument()
+    expect(screen.queryByTestId('desktop-stream')).toBeNull()
+
+    result.rerender(
+      <QueryClientProvider client={new QueryClient()}>
+        <ExternalAgentDesktopViewer
+          sessionId="ses_1"
+          mode="stream"
+          initialSandboxState="running"
+        />
+      </QueryClientProvider>,
+    )
+
+    expect(await screen.findByTestId('desktop-stream')).toBeInTheDocument()
+  })
+
   it('does not show session resume controls for stopped sandbox desktops', () => {
     renderViewer(
       <ExternalAgentDesktopViewer

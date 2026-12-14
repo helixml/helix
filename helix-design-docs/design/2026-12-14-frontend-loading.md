@@ -1,0 +1,26 @@
+# Frontend loading boundaries
+
+Date: 2026-12-14.
+
+The authenticated application pays for the shell and the route it is showing.
+The authentication shell stays separate from application contexts, while
+authenticated pages load editors, terminals, desktop views, repository flows,
+charts and syntax grammars at the route or interaction that needs them.
+Shared library chunks must not pull those dependencies back into the login
+entry; inspect the production dependency graph when changing chunk boundaries.
+
+Visibility-gated queries follow the same boundary: offscreen usage cards and
+execution charts do not start work, and cached values remain visible during a
+failed refresh. Data that can cross users or organizations is keyed by the
+authenticated user and canonical organization; unresolved transitions hide the
+previous result and reject stale responses.
+
+Lazy dialogs retain their mounted lifecycle after first use when close
+transitions or drafts depend on it. Streaming Markdown coalesces intermediate
+updates, flushes final text immediately, and reprocesses unchanged text when
+citation maps, document URLs or retrieval context change.
+
+Focused tests cover lazy surfaces, scoped queries, visibility reads, streamed
+Markdown and syntax aliases. A production build and TypeScript check are
+required before merging. Browser smoke checks against a read-only fixture do
+not establish deployed India latency, CDN behavior or desktop streaming health.

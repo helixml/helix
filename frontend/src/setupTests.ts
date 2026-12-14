@@ -96,6 +96,21 @@ vi.mock('react-syntax-highlighter', () => {
   }
 })
 
+vi.mock('react-syntax-highlighter/dist/esm/prism-async-light', () => ({
+  default: ({
+    children,
+    customStyle,
+    codeTagProps,
+    PreTag = 'pre',
+    CodeTag = 'code',
+  }: any) =>
+    createElement(
+      PreTag,
+      { style: customStyle },
+      createElement(CodeTag, codeTagProps, children),
+    ),
+}))
+
 // Mock styles
 vi.mock('react-syntax-highlighter/dist/esm/styles/prism', () => {
   return {
@@ -103,3 +118,6 @@ vi.mock('react-syntax-highlighter/dist/esm/styles/prism', () => {
     oneLight: {}
   }
 })
+
+vi.mock('react-syntax-highlighter/dist/esm/styles/prism/one-dark', () => ({ default: {} }))
+vi.mock('react-syntax-highlighter/dist/esm/styles/prism/one-light', () => ({ default: {} }))

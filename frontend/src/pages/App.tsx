@@ -1,4 +1,4 @@
-import React, { FC, useEffect, useState } from 'react'
+import React, { FC, lazy, Suspense, useEffect, useState } from 'react'
 import Box from '@mui/material/Box'
 import Button from '@mui/material/Button'
 import Container from '@mui/material/Container'
@@ -8,17 +8,9 @@ import ChatOutlinedIcon from '@mui/icons-material/ChatOutlined'
 import Typography from '@mui/material/Typography'
 
 
-import APIKeysSection from '../components/app/APIKeysSection'
 import AppSettings from '../components/app/AppSettings'
 import AgentInfoPanel from '../components/app/AgentInfoPanel'
 import AppearanceSettings from '../components/app/AppearanceSettings'
-import AccessManagement from '../components/app/AccessManagement'
-import CodeExamples from '../components/app/CodeExamples'
-import DevelopersSection from '../components/app/DevelopersSection'
-import KnowledgeEditor from '../components/app/KnowledgeEditor'
-import TestsEditor from '../components/app/TestsEditor'
-import PreviewPanel from '../components/app/PreviewPanel'
-import Triggers from '../components/app/Triggers'
 import Page from '../components/system/Page'
 import AccessDenied from '../components/system/AccessDenied'
 import DeleteConfirmWindow from '../components/widgets/DeleteConfirmWindow'
@@ -29,14 +21,8 @@ import useApp from '../hooks/useApp'
 import useRouter from '../hooks/useRouter'
 import useSnackbar from '../hooks/useSnackbar'
 import useThemeConfig from '../hooks/useThemeConfig'
-import AppUsage from '../components/app/AppUsage'
-import EvaluationTab from '../components/app/EvaluationTab'
-import IdeIntegrationSection from '../components/app/IdeIntegrationSection'
 import useLightTheme from '../hooks/useLightTheme'
-import Skills from '../components/app/Skills'
 import OrgAgentSettings from '../components/app/OrgAgentSettings'
-import FocusedAgentDetails from '../components/app/FocusedAgentDetails'
-import MemoriesManagement from '../components/app/MemoriesManagement'
 import HelixOrgTopNav from '../components/helix-org/HelixOrgTopNav'
 import AgentRestartRequiredBanner from '../components/helix-org/AgentRestartRequiredBanner'
 import {
@@ -46,6 +32,21 @@ import {
 } from '../services/helixOrgService'
 import { AGENT_TYPE_ZED_EXTERNAL } from '../types'
 import { isOrgAgent, usesFocusedAgentDetails } from '../utils/apps'
+
+const APIKeysSection = lazy(() => import('../components/app/APIKeysSection'))
+const AccessManagement = lazy(() => import('../components/app/AccessManagement'))
+const AppUsage = lazy(() => import('../components/app/AppUsage'))
+const CodeExamples = lazy(() => import('../components/app/CodeExamples'))
+const DevelopersSection = lazy(() => import('../components/app/DevelopersSection'))
+const EvaluationTab = lazy(() => import('../components/app/EvaluationTab'))
+const FocusedAgentDetails = lazy(() => import('../components/app/FocusedAgentDetails'))
+const IdeIntegrationSection = lazy(() => import('../components/app/IdeIntegrationSection'))
+const KnowledgeEditor = lazy(() => import('../components/app/KnowledgeEditor'))
+const MemoriesManagement = lazy(() => import('../components/app/MemoriesManagement'))
+const PreviewPanel = lazy(() => import('../components/app/PreviewPanel'))
+const Skills = lazy(() => import('../components/app/Skills'))
+const TestsEditor = lazy(() => import('../components/app/TestsEditor'))
+const Triggers = lazy(() => import('../components/app/Triggers'))
 
 const App: FC = () => {
   const account = useAccount()  
@@ -89,6 +90,13 @@ const App: FC = () => {
   
   const legacyGeneralTabs = ['settings', 'instructions', 'appearance']
   const tabValue = !params.tab || legacyGeneralTabs.includes(params.tab) ? 'general' : params.tab
+  const [hasVisitedKnowledge, setHasVisitedKnowledge] = useState(tabValue === 'knowledge')
+
+  useEffect(() => {
+    if (tabValue === 'knowledge') {
+      setHasVisitedKnowledge(true)
+    }
+  }, [tabValue])
 
   useEffect(() => {
     if (params.tab && legacyGeneralTabs.includes(params.tab)) {
@@ -184,6 +192,13 @@ const App: FC = () => {
             }}>
               <Box sx={{ width: '100%' }}>
                 <Grid container spacing={0}>
+                  <Suspense
+                    fallback={(
+                      <Grid item xs={12} sx={{ p: 3 }}>
+                        <Typography color="text.secondary">Loading agent settings...</Typography>
+                      </Grid>
+                    )}
+                  >
                   {appIsFocusedAgent && appTools.flatApp ? (
                     <Grid item xs={12} sx={{ pb: 8 }}>
                       <FocusedAgentDetails
@@ -384,23 +399,25 @@ const App: FC = () => {
                         minHeight: 'calc(100vh - 120px)'
                       }}>
                         <Box>
-                          <Box sx={{ display: tabValue === 'knowledge' ? 'block' : 'none', height: '100%', overflow: 'auto', mr: 2 }}>
-                            <Typography variant="h6" sx={{ mb: 2, mt: 2 }}>
-                              Knowledge Sources
-                            </Typography>
-                            <KnowledgeEditor
-                              appId={appTools.id}
-                              disabled={isReadOnly}
-                              saveKnowledgeToApp={async (knowledge) => {
-                                await appTools.saveFlatApp({ knowledge })
-                                await appTools.loadServerKnowledge()
-                              }}
-                              onSaveApp={async () => {
-                                if (!appTools.app) return;
-                                return await appTools.saveApp(appTools.app);
-                              }}
-                            />
-                          </Box>
+                          {(hasVisitedKnowledge || tabValue === 'knowledge') && (
+                            <Box sx={{ display: tabValue === 'knowledge' ? 'block' : 'none', height: '100%', overflow: 'auto', mr: 2 }}>
+                              <Typography variant="h6" sx={{ mb: 2, mt: 2 }}>
+                                Knowledge Sources
+                              </Typography>
+                              <KnowledgeEditor
+                                appId={appTools.id}
+                                disabled={isReadOnly}
+                                saveKnowledgeToApp={async (knowledge) => {
+                                  await appTools.saveFlatApp({ knowledge })
+                                  await appTools.loadServerKnowledge()
+                                }}
+                                onSaveApp={async () => {
+                                  if (!appTools.app) return;
+                                  return await appTools.saveApp(appTools.app);
+                                }}
+                              />
+                            </Box>
+                          )}
 
                           <Box sx={{ display: tabValue === 'apikeys' ? 'block' : 'none' }}>
                             <APIKeysSection
@@ -441,6 +458,7 @@ const App: FC = () => {
                       )}
                     </>
                   )}
+                  </Suspense>
                 </Grid>
               </Box>
             </Grid>

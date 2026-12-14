@@ -1,9 +1,10 @@
-import React, { useState, useEffect } from 'react';
+import React from 'react';
 import Box from '@mui/material/Box';
 import Tooltip from '@mui/material/Tooltip';
 import { TypesTriggerExecution, TypesTriggerExecutionStatus } from '../../api/api';
 import { useListAppTriggerExecutions } from '../../services/appService';
 import useTheme from '@mui/material/styles/useTheme';
+import useElementVisibility from '../../hooks/useElementVisibility';
 
 interface TasksTableExecutionsChartProps {
   taskId: string;
@@ -13,9 +14,12 @@ const EXECUTION_LIMIT = 20
 
 const TasksTableExecutionsChart: React.FC<TasksTableExecutionsChartProps> = ({ taskId }) => {
   const theme = useTheme();
+  const { elementRef, isVisible } = useElementVisibility<HTMLDivElement>()
   
-  // Fetch last 50 executions for this task
-  const { data: triggerExecutions, isLoading } = useListAppTriggerExecutions(taskId, { limit: EXECUTION_LIMIT });
+  const { data: triggerExecutions, isLoading } = useListAppTriggerExecutions(taskId, {
+    limit: EXECUTION_LIMIT,
+    enabled: isVisible,
+  });
 
   // Helper function to get status color
   const getStatusColor = (status?: TypesTriggerExecutionStatus) => {
@@ -87,7 +91,7 @@ const TasksTableExecutionsChart: React.FC<TasksTableExecutionsChartProps> = ({ t
 
   if (isLoading) {
     return (
-      <Box sx={{ width: 200, height: 50, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+      <Box ref={elementRef} data-task-id={taskId} sx={{ width: 200, height: 50, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
         <Box sx={{ width: 20, height: 20, borderRadius: '50%', border: '2px solid #6B7280', borderTop: '2px solid transparent', animation: 'spin 1s linear infinite' }} />
       </Box>
     );
@@ -95,14 +99,14 @@ const TasksTableExecutionsChart: React.FC<TasksTableExecutionsChartProps> = ({ t
 
   if (!chartData.values.length) {
     return (
-      <Box sx={{ width: 200, height: 50, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+      <Box ref={elementRef} data-task-id={taskId} sx={{ width: 200, height: 50, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
         <Box sx={{ color: '#6B7280', fontSize: '12px' }}>No executions</Box>
       </Box>
     );
   }
 
   return (
-    <Box sx={{ width: 200, height: 50 }}>
+    <Box ref={elementRef} data-task-id={taskId} sx={{ width: 200, height: 50 }}>
       <svg width="200" height="50" style={{ overflow: 'visible' }}>
         {chartData.values.map((value, index) => {
           const maxValue = Math.max(...chartData.values);

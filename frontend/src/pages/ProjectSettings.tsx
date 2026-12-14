@@ -1,5 +1,7 @@
 import React, {
   FC,
+  lazy,
+  Suspense,
   useState,
   useEffect,
   useRef,
@@ -78,8 +80,7 @@ import {
   useListProjectAccessGrants,
 } from "../services/projectAccessGrantService";
 import { SparkLineChart } from "@mui/x-charts";
-import DesktopStreamViewer from "../components/external-agent/DesktopStreamViewer";
-import { useSandboxState } from "../components/external-agent/ExternalAgentDesktopViewer";
+import { useSandboxState } from "../components/external-agent/useSandboxState";
 import useAccount from "../hooks/useAccount";
 import useRouter from "../hooks/useRouter";
 import useSnackbar from "../hooks/useSnackbar";
@@ -105,6 +106,10 @@ import {
   goldenBuildStatusLabel,
   isGoldenBuildActive,
 } from "../utils/goldenBuildStatus";
+
+const DesktopStreamViewer = lazy(
+  () => import("../components/external-agent/DesktopStreamViewer"),
+);
 
 interface ProjectSettingsProps {
   projectId: string;
@@ -1149,12 +1154,20 @@ const ProjectSettings: FC<ProjectSettingsProps> = ({ projectId, tab = 'general' 
                   overflow: "hidden",
                 }}
               >
-                <DesktopStreamViewer
-                  sessionId={exploratorySessionData.id}
-                  sandboxId={exploratorySessionData.sandbox_id || ""}
-                  showLoadingOverlay={testingStartupScript}
-                  isRestart={isSessionRestart}
-                />
+                <Suspense
+                  fallback={(
+                    <Box sx={{ height: "100%", display: "grid", placeItems: "center" }}>
+                      <CircularProgress size={24} />
+                    </Box>
+                  )}
+                >
+                  <DesktopStreamViewer
+                    sessionId={exploratorySessionData.id}
+                    sandboxId={exploratorySessionData.sandbox_id || ""}
+                    showLoadingOverlay={testingStartupScript}
+                    isRestart={isSessionRestart}
+                  />
+                </Suspense>
               </Box>
               <Box
                 sx={{
@@ -1397,10 +1410,18 @@ const ProjectSettings: FC<ProjectSettingsProps> = ({ projectId, tab = 'general' 
                     backgroundColor: "#000",
                   }}
                 >
-                  <DesktopStreamViewer
-                    sessionId={goldenBuildSessionId}
-                    sandboxId={goldenBuildSession.sandbox_id || ""}
-                  />
+                  <Suspense
+                    fallback={(
+                      <Box sx={{ height: "100%", display: "grid", placeItems: "center" }}>
+                        <CircularProgress size={24} />
+                      </Box>
+                    )}
+                  >
+                    <DesktopStreamViewer
+                      sessionId={goldenBuildSessionId}
+                      sandboxId={goldenBuildSession.sandbox_id || ""}
+                    />
+                  </Suspense>
                 </Box>
               ) : (
                 <Box sx={{ p: 4, textAlign: "center" }}>

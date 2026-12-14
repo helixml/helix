@@ -6,8 +6,8 @@ import Button from '@mui/material/Button';
 import Typography from '@mui/material/Typography';
 import ContentCopyIcon from '@mui/icons-material/ContentCopy';
 import { API_CODE_EXAMPLES } from '../../data/apiCodeExamples';
-import { Prism as SyntaxHighlighterPrism } from 'react-syntax-highlighter';
-import { oneDark } from 'react-syntax-highlighter/dist/esm/styles/prism';
+import SyntaxHighlighterPrism from 'react-syntax-highlighter/dist/esm/prism-async-light';
+import oneDark from 'react-syntax-highlighter/dist/esm/styles/prism/one-dark';
 import { AdvancedModelPicker } from '../create/AdvancedModelPicker';
 import { copyTextToClipboard } from '../../utils/clipboard';
 

@@ -336,7 +336,7 @@ export default function Login() {
           <Box sx={{ textAlign: 'center', mb: 4 }}>
             <Box
               component="img"
-              src="/img/logo.png"
+              src="/img/login-logo.png"
               alt="Helix"
               sx={{
                 height: 48,
