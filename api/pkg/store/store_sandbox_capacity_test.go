@@ -158,3 +158,78 @@ func TestFindAvailableSandboxInstanceSkipsFullRunners(t *testing.T) {
 	require.NoError(t, err)
 	require.Nil(t, host)
 }
+
+func TestSandboxPlacementOptOutPersistence(t *testing.T) {
+	ctx := context.Background()
+	store := newSandboxInstanceTestStore(t)
+	require.NoError(t, store.RegisterSandboxInstance(ctx, &types.SandboxInstance{ID: "gpu", Status: "online"}))
+
+	require.NoError(t, store.SetSandboxPlacementDisabled(ctx, "gpu", true))
+	require.ErrorIs(t, store.SetSandboxPlacementDisabled(ctx, "missing", true), ErrNotFound)
+
+	// Heartbeats and re-registration (full-row Save with a runner body that
+	// knows nothing about the admin flag) must not clear it.
+	require.NoError(t, store.UpdateSandboxHeartbeat(ctx, "gpu", &types.SandboxHeartbeatRequest{}, -1))
+	require.NoError(t, store.RegisterSandboxInstance(ctx, &types.SandboxInstance{ID: "gpu", Status: "online"}))
+	gpu, err := store.GetSandboxInstance(ctx, "gpu")
+	require.NoError(t, err)
+	require.True(t, gpu.SandboxPlacementDisabled)
+	require.False(t, gpu.SandboxPlacementDisabledByRunner)
+	require.NoError(t, store.SetSandboxPlacementDisabledByRunner(ctx, "gpu", true))
+	gpu, err = store.GetSandboxInstance(ctx, "gpu")
+	require.NoError(t, err)
+	require.True(t, gpu.SandboxPlacementDisabledByRunner)
+	require.NoError(t, store.SetSandboxPlacementDisabledByRunner(ctx, "gpu", false))
+
+	// A runner cannot set the admin flag via its registration body.
+	require.NoError(t, store.RegisterSandboxInstance(ctx, &types.SandboxInstance{ID: "other", Status: "online", SandboxPlacementDisabled: true}))
+	other, err := store.GetSandboxInstance(ctx, "other")
+	require.NoError(t, err)
+	require.False(t, other.SandboxPlacementDisabled)
+
+	// The env-var flag follows the heartbeat and never touches the admin flag.
+	require.NoError(t, store.UpdateSandboxHeartbeat(ctx, "gpu", &types.SandboxHeartbeatRequest{SandboxPlacementDisabled: true}, -1))
+	gpu, err = store.GetSandboxInstance(ctx, "gpu")
+	require.NoError(t, err)
+	require.True(t, gpu.SandboxPlacementDisabledByRunner)
+	require.NoError(t, store.SetSandboxPlacementDisabled(ctx, "gpu", false))
+	require.NoError(t, store.UpdateSandboxHeartbeat(ctx, "gpu", &types.SandboxHeartbeatRequest{}, -1))
+	gpu, err = store.GetSandboxInstance(ctx, "gpu")
+	require.NoError(t, err)
+	require.False(t, gpu.SandboxPlacementDisabled)
+	require.False(t, gpu.SandboxPlacementDisabledByRunner)
+	require.True(t, gpu.AcceptsNewSandboxes())
+}
+
+func TestFindAvailableSandboxInstanceSkipsPlacementDisabledRunners(t *testing.T) {
+	ctx := context.Background()
+	store := newSandboxInstanceTestStore(t)
+	register := func(id string, active, max int) {
+		require.NoError(t, store.RegisterSandboxInstance(ctx, &types.SandboxInstance{
+			ID: id, Status: "online", LastSeen: time.Now(),
+			ActiveSandboxes: active, MaxSandboxes: max, GPUVendor: "nvidia",
+			DesktopVersions: []byte(`{"ubuntu":"abc123"}`),
+		}))
+	}
+	register("inference", 0, -1) // least loaded, would win without the opt-out
+	register("mixed", 3, -1)
+
+	require.NoError(t, store.SetSandboxPlacementDisabled(ctx, "inference", true))
+	for _, requiresDisplay := range []bool{true, false} {
+		host, err := store.FindAvailableSandboxInstance(ctx, "ubuntu", requiresDisplay)
+		require.NoError(t, err)
+		require.Equal(t, "mixed", host.ID)
+	}
+
+	// Only disabled runners left: "no eligible runner", not "all full".
+	require.NoError(t, store.gdb.WithContext(ctx).Model(&types.SandboxInstance{}).Where("id = ?", "mixed").Update("sandbox_placement_disabled_by_runner", true).Error)
+	host, err := store.FindAvailableSandboxInstance(ctx, "ubuntu", true)
+	require.NoError(t, err)
+	require.Nil(t, host)
+
+	// Re-enabling restores normal eligibility.
+	require.NoError(t, store.SetSandboxPlacementDisabled(ctx, "inference", false))
+	host, err = store.FindAvailableSandboxInstance(ctx, "ubuntu", true)
+	require.NoError(t, err)
+	require.Equal(t, "inference", host.ID)
+}

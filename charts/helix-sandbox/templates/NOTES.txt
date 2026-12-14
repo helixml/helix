@@ -8,6 +8,7 @@ Configuration:
   Control Plane: {{ .Values.sandbox.apiUrl }}
   Hydra Isolation: {{ .Values.hydra.enabled }}
   Max Sessions: {{ .Values.sandbox.maxSandboxes }}
+  Inference only (placement disabled): {{ .Values.sandbox.placementDisabled | default false }}
 
 Runner identity:
   Deployment defaults seed from the pod name for old-image compatibility, then

@@ -87,6 +87,12 @@ sandbox:
   # Set to -1 to disable the per-runner limit.
   maxSandboxes: -1
 
+  # Inference-only runner: when true, Helix never places new sandboxes
+  # (desktops, headless, web-service) on this runner, while it keeps serving
+  # inference. Independent of maxSandboxes. Admins can also toggle this live
+  # in Admin -> Runners without restarting the runner.
+  placementDisabled: false
+
   # Comma-separated private CIDRs that session containers may reach. Empty
   # keeps private, link-local, host, and control-plane networks blocked.
   egressAllowCIDRs: ""

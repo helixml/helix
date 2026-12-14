@@ -1,6 +1,7 @@
 package server
 
 import (
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -12,6 +13,7 @@ import (
 
 	"github.com/helixml/helix/api/pkg/config"
 	"github.com/helixml/helix/api/pkg/connman"
+	"github.com/helixml/helix/api/pkg/revdial"
 	"github.com/helixml/helix/api/pkg/store"
 	"github.com/helixml/helix/api/pkg/types"
 )
@@ -78,9 +80,13 @@ type revDialControl struct {
 }
 
 func dialRevDialControl(t *testing.T, srv *httptest.Server, runnerID string) (*revDialControl, int) {
+	return dialRevDialControlWithHeader(t, srv, runnerID, nil)
+}
+
+func dialRevDialControlWithHeader(t *testing.T, srv *httptest.Server, runnerID string, header http.Header) (*revDialControl, int) {
 	t.Helper()
 	url := "ws" + strings.TrimPrefix(srv.URL, "http") + "/api/v1/revdial?runnerid=" + runnerID
-	conn, resp, err := websocket.DefaultDialer.Dial(url, nil)
+	conn, resp, err := websocket.DefaultDialer.Dial(url, header)
 	if err != nil {
 		if resp == nil {
 			t.Fatalf("dial %s: %v", runnerID, err)
@@ -99,6 +105,89 @@ func dialRevDialControl(t *testing.T, srv *httptest.Server, runnerID string) (*r
 		}
 	}()
 	return control, resp.StatusCode
+}
+
+func TestHandleRevDial_AppliesRunnerPlacementBeforeAcceptingTunnel(t *testing.T) {
+	ctrl := gomock.NewController(t)
+	st := store.NewMockStore(ctrl)
+	existing := &types.SandboxInstance{ID: "host1", Status: "offline"}
+	st.EXPECT().ListSandboxInstances(gomock.Any()).Return([]*types.SandboxInstance{existing}, nil)
+	gomock.InOrder(
+		st.EXPECT().SetSandboxPlacementDisabledByRunner(gomock.Any(), "host1", true).Return(nil),
+		st.EXPECT().ResetSandboxOnReconnect(gomock.Any(), "host1").Return(nil),
+	)
+
+	cm := connman.New()
+	t.Cleanup(cm.Stop)
+	srv := revDialTestServer(t, &HelixAPIServer{connman: cm, Store: st, Cfg: &config.ServerConfig{}},
+		types.User{Token: "runner-token", TokenType: types.TokenTypeRunner, RunnerID: "host1"})
+	header := http.Header{revdial.SandboxPlacementDisabledHeader: []string{"true"}}
+
+	control, status := dialRevDialControlWithHeader(t, srv, "hydra-host1", header)
+	if control == nil {
+		t.Fatalf("registration failed with status %d", status)
+	}
+	defer control.Close()
+}
+
+func TestHandleRevDial_RefusesTunnelWhenRunnerPlacementWriteFails(t *testing.T) {
+	ctrl := gomock.NewController(t)
+	st := store.NewMockStore(ctrl)
+	existing := &types.SandboxInstance{ID: "host1", Status: "offline"}
+	st.EXPECT().ListSandboxInstances(gomock.Any()).Return([]*types.SandboxInstance{existing}, nil)
+	st.EXPECT().SetSandboxPlacementDisabledByRunner(gomock.Any(), "host1", true).Return(errors.New("database unavailable"))
+
+	cm := connman.New()
+	t.Cleanup(cm.Stop)
+	srv := revDialTestServer(t, &HelixAPIServer{connman: cm, Store: st, Cfg: &config.ServerConfig{}},
+		types.User{Token: "runner-token", TokenType: types.TokenTypeRunner, RunnerID: "host1"})
+	header := http.Header{revdial.SandboxPlacementDisabledHeader: []string{"true"}}
+
+	_, status := dialRevDialControlWithHeader(t, srv, "hydra-host1", header)
+	if status != http.StatusInternalServerError {
+		t.Fatalf("status = %d, want 500", status)
+	}
+	if len(cm.List()) != 0 {
+		t.Fatalf("connman has registrations after a refused request: %v", cm.List())
+	}
+}
+
+func TestHandleRevDial_AcceptsTunnelWhenReconnectResetFails(t *testing.T) {
+	ctrl := gomock.NewController(t)
+	st := store.NewMockStore(ctrl)
+	existing := &types.SandboxInstance{ID: "host1", Status: "offline"}
+	st.EXPECT().ListSandboxInstances(gomock.Any()).Return([]*types.SandboxInstance{existing}, nil)
+	gomock.InOrder(
+		st.EXPECT().SetSandboxPlacementDisabledByRunner(gomock.Any(), "host1", true).Return(nil),
+		st.EXPECT().ResetSandboxOnReconnect(gomock.Any(), "host1").Return(errors.New("database unavailable")),
+	)
+
+	cm := connman.New()
+	t.Cleanup(cm.Stop)
+	srv := revDialTestServer(t, &HelixAPIServer{connman: cm, Store: st, Cfg: &config.ServerConfig{}},
+		types.User{Token: "runner-token", TokenType: types.TokenTypeRunner, RunnerID: "host1"})
+	header := http.Header{revdial.SandboxPlacementDisabledHeader: []string{"true"}}
+
+	control, status := dialRevDialControlWithHeader(t, srv, "hydra-host1", header)
+	if control == nil {
+		t.Fatalf("registration failed with status %d", status)
+	}
+	defer control.Close()
+}
+
+func TestHandleRevDial_BoundRunnerCannotChangeAnotherRunnersPlacement(t *testing.T) {
+	ctrl := gomock.NewController(t)
+	st := store.NewMockStore(ctrl)
+	cm := connman.New()
+	t.Cleanup(cm.Stop)
+	srv := revDialTestServer(t, &HelixAPIServer{connman: cm, Store: st, Cfg: &config.ServerConfig{}},
+		types.User{Token: "runner-token", TokenType: types.TokenTypeRunner, RunnerID: "host1"})
+	header := http.Header{revdial.SandboxPlacementDisabledHeader: []string{"true"}}
+
+	_, status := dialRevDialControlWithHeader(t, srv, "hydra-host2", header)
+	if status != http.StatusForbidden {
+		t.Fatalf("status = %d, want 403", status)
+	}
 }
 
 func TestHandleRevDial_RunnerTokenCannotRegisterDesktopTunnel(t *testing.T) {

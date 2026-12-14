@@ -106,6 +106,26 @@ func (s *SpecTaskOrchestratorTestSuite) TestSandboxCapacity_HeadlessCountsCPUOnl
 	s.Equal(4, budget)
 }
 
+// Inference-only runners take no new sandboxes, so neither their free slots
+// nor their "unlimited" cap may count, whichever source disabled placement.
+func (s *SpecTaskOrchestratorTestSuite) TestSandboxCapacity_PlacementDisabledRunnersExcluded() {
+	adminDisabled := eligibleRunner(50, 0)
+	adminDisabled.SandboxPlacementDisabled = true
+	runnerDisabled := eligibleRunner(-1, 0)
+	runnerDisabled.SandboxPlacementDisabledByRunner = true
+
+	for _, task := range []*types.SpecTask{desktopTask(), headlessTask()} {
+		budget, gated := s.budget(task, eligibleRunner(2, 1), adminDisabled, runnerDisabled)
+		s.True(gated, "a disabled unlimited runner must not lift the gate")
+		s.Equal(1, budget)
+	}
+
+	adminDisabled.SandboxPlacementDisabled = false
+	budget, gated := s.budget(desktopTask(), eligibleRunner(2, 1), adminDisabled)
+	s.True(gated)
+	s.Equal(51, budget, "re-enabling restores the runner's capacity")
+}
+
 func (s *SpecTaskOrchestratorTestSuite) TestSandboxCapacity_OfflineAndStaleIgnored() {
 	offline := eligibleRunner(50, 0)
 	offline.Status = "offline"

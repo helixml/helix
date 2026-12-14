@@ -3355,6 +3355,14 @@ definitions:
       status:
         type: string
     type: object
+  server.SandboxPlacementRequest:
+    properties:
+      disabled:
+        description: |-
+          Disabled stops new sandboxes being placed on the runner. Existing
+          sandboxes keep running. Required.
+        type: boolean
+    type: object
   server.SandboxTerminalSession:
     properties:
       attached:
@@ -4024,24 +4032,24 @@ definitions:
     - FieldSlackChannel
   transport.Kind:
     enum:
-    - cron
     - webhook
     - slack
+    - helix_events
+    - cron
+    - github
     - local
     - gitlab
     - email
-    - helix_events
-    - github
     type: string
     x-enum-varnames:
-    - KindCron
     - KindWebhook
     - KindSlack
+    - KindHelixEvents
+    - KindCron
+    - KindGitHub
     - KindLocal
     - KindGitLab
     - KindEmail
-    - KindHelixEvents
-    - KindGitHub
   transport.ResolvedActivation:
     properties:
       address:
@@ -11311,6 +11319,12 @@ definitions:
       render_node:
         description: /dev/dri/renderD128 or SOFTWARE
         type: string
+      sandbox_placement_disabled:
+        description: |-
+          SandboxPlacementDisabled mirrors the runner's SANDBOX_PLACEMENT_DISABLED
+          env var. Sent on every heartbeat; false (omitted) clears it. Stored in
+          SandboxInstance.SandboxPlacementDisabledByRunner, never in the admin flag.
+        type: boolean
       service_health:
         additionalProperties:
           type: string
@@ -11453,6 +11467,19 @@ definitions:
       render_node:
         description: /dev/dri/renderD128 or SOFTWARE
         type: string
+      sandbox_placement_disabled:
+        description: |-
+          Sandbox placement opt-out ("inference only"). Independent of
+          MaxSandboxes and of any runner profile (model setup) assignment.
+          SandboxPlacementDisabled is set ONLY by the admin endpoint and is never
+          written by heartbeats or registration, so it survives runner reconnects.
+          SandboxPlacementDisabledByRunner mirrors the runner's
+          SANDBOX_PLACEMENT_DISABLED env var and is rewritten on every heartbeat.
+          Either one excludes the runner from new placement and from capacity
+          accounting; existing containers keep running. See AcceptsNewSandboxes.
+        type: boolean
+      sandbox_placement_disabled_by_runner:
+        type: boolean
       service_health:
         additionalProperties:
           type: string
@@ -29146,6 +29173,48 @@ paths:
               type: string
             type: object
       summary: Update sandbox heartbeat
+      tags:
+      - sandbox
+  /api/v1/sandboxes/{id}/placement:
+    put:
+      consumes:
+      - application/json
+      description: |-
+        Marks a runner inference only (disabled=true) or restores normal
+        sandbox placement (disabled=false). The runner stays online and
+        keeps serving inference; existing sandboxes are not stopped.
+        Independent of MAX_SANDBOXES and of the runner's
+        SANDBOX_PLACEMENT_DISABLED env var (either one disables placement).
+      parameters:
+      - description: Runner (sandbox instance) ID
+        in: path
+        name: id
+        required: true
+        type: string
+      - description: Placement setting
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/server.SandboxPlacementRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/types.SandboxInstance'
+        "400":
+          description: disabled is required
+          schema:
+            type: string
+        "404":
+          description: runner not found
+          schema:
+            type: string
+      security:
+      - BearerAuth: []
+      summary: Enable or disable sandbox placement on a runner
       tags:
       - sandbox
   /api/v1/sandboxes/register:

@@ -73,6 +73,8 @@ type HeartbeatRequest struct {
 	InstanceType          string                        `json:"instance_type,omitempty"` // cloud instance type via IMDS; empty on bare metal
 	HelixVersion          string                        `json:"helix_version,omitempty"` // git commit hash or release version
 	MaxSandboxes          int                           `json:"max_sandboxes,omitempty"` // per-runner cap; -1 means unlimited, omitted when unset
+	// SANDBOX_PLACEMENT_DISABLED: inference-only runner. Omitted (false) clears it.
+	SandboxPlacementDisabled bool `json:"sandbox_placement_disabled,omitempty"`
 	// Without a container data root, Hydra keeps desktops' container data in
 	// plain Docker volumes, where it can neither promote nor seed a golden cache.
 	GoldenCacheUnavailable bool `json:"golden_cache_unavailable,omitempty"`
@@ -152,11 +154,20 @@ func main() {
 			Msg("Ignoring invalid MAX_SANDBOXES (must be -1, 0, or a positive integer); API will use its global default")
 	}
 
+	// Inference-only runner: never receive new sandboxes. Invalid values fail
+	// closed (the operator tried to set it, so they want no sandboxes here).
+	placementDisabled, ok := types.ParseSandboxPlacementDisabled(os.Getenv("SANDBOX_PLACEMENT_DISABLED"))
+	if !ok {
+		log.Warn().Str("SANDBOX_PLACEMENT_DISABLED", os.Getenv("SANDBOX_PLACEMENT_DISABLED")).
+			Msg("Invalid SANDBOX_PLACEMENT_DISABLED (must be true or false); treating as true so no sandboxes are placed on this runner")
+	}
+
 	log.Info().
 		Str("api_url", apiURL).
 		Str("sandbox_instance_id", sandboxInstanceID).
 		Bool("privileged_mode_enabled", privilegedModeEnabled).
 		Int("max_sandboxes", maxSandboxes).
+		Bool("sandbox_placement_disabled", placementDisabled).
 		Dur("interval", HeartbeatInterval).
 		Msg("Starting sandbox heartbeat daemon")
 
@@ -169,13 +180,13 @@ func main() {
 	defer ticker.Stop()
 
 	// Send initial heartbeat immediately
-	sendHeartbeat(apiURL, runnerToken, sandboxInstanceID, privilegedModeEnabled, maxSandboxes)
+	sendHeartbeat(apiURL, runnerToken, sandboxInstanceID, privilegedModeEnabled, maxSandboxes, placementDisabled)
 
 	// Main loop
 	for {
 		select {
 		case <-ticker.C:
-			sendHeartbeat(apiURL, runnerToken, sandboxInstanceID, privilegedModeEnabled, maxSandboxes)
+			sendHeartbeat(apiURL, runnerToken, sandboxInstanceID, privilegedModeEnabled, maxSandboxes, placementDisabled)
 		case sig := <-sigChan:
 			log.Info().Str("signal", sig.String()).Msg("Received signal, shutting down")
 			return
@@ -257,7 +268,7 @@ func detectInstanceType(ctx context.Context) string {
 	return it
 }
 
-func sendHeartbeat(apiURL, runnerToken, sandboxInstanceID string, privilegedModeEnabled bool, maxSandboxes int) {
+func sendHeartbeat(apiURL, runnerToken, sandboxInstanceID string, privilegedModeEnabled bool, maxSandboxes int, placementDisabled bool) {
 	// Discover all desktop versions dynamically
 	// Scans /opt/images/helix-*.version files
 	desktopVersions := discoverDesktopVersions()
@@ -289,22 +300,23 @@ func sendHeartbeat(apiURL, runnerToken, sandboxInstanceID string, privilegedMode
 
 	// Build request
 	req := HeartbeatRequest{
-		DesktopVersions:        desktopVersions,
-		DiskUsage:              diskUsage,
-		ContainerUsage:         containerUsage,
-		ContainerOOMKills:      containerOOMKills,
-		SessionResources:       sessionResources,
-		PrivilegedModeEnabled:  privilegedModeEnabled,
-		GPUVendor:              gpuVendor,
-		InstanceType:           instType,
-		HelixVersion:           data.GetHelixVersion(),
-		MaxSandboxes:           maxSandboxes,
-		GoldenCacheUnavailable: !hydra.ContainerDataRootAvailable(),
-		GPUs:                   gpus,
-		ProfileStatus:          profileStatus,
-		ProfileError:           profileError,
-		ServiceHealth:          serviceHealth,
-		ProfileProgress:        profileProgress,
+		DesktopVersions:          desktopVersions,
+		DiskUsage:                diskUsage,
+		ContainerUsage:           containerUsage,
+		ContainerOOMKills:        containerOOMKills,
+		SessionResources:         sessionResources,
+		PrivilegedModeEnabled:    privilegedModeEnabled,
+		GPUVendor:                gpuVendor,
+		InstanceType:             instType,
+		HelixVersion:             data.GetHelixVersion(),
+		MaxSandboxes:             maxSandboxes,
+		SandboxPlacementDisabled: placementDisabled,
+		GoldenCacheUnavailable:   !hydra.ContainerDataRootAvailable(),
+		GPUs:                     gpus,
+		ProfileStatus:            profileStatus,
+		ProfileError:             profileError,
+		ServiceHealth:            serviceHealth,
+		ProfileProgress:          profileProgress,
 	}
 
 	// Log disk status

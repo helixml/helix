@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"sort"
@@ -11,6 +12,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/gorilla/mux"
 	"github.com/helixml/helix/api/pkg/hydra"
+	"github.com/helixml/helix/api/pkg/store"
 	"github.com/helixml/helix/api/pkg/types"
 	"github.com/rs/zerolog/log"
 )
@@ -209,6 +211,67 @@ func (apiServer *HelixAPIServer) deregisterSandbox(rw http.ResponseWriter, req *
 
 	rw.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(rw).Encode(map[string]string{"status": "deleted"})
+}
+
+// SandboxPlacementRequest sets the admin "inference only" flag on a runner.
+type SandboxPlacementRequest struct {
+	// Disabled stops new sandboxes being placed on the runner. Existing
+	// sandboxes keep running. Required.
+	Disabled *bool `json:"disabled"`
+}
+
+// setSandboxPlacement godoc
+// @Summary Enable or disable sandbox placement on a runner
+// @Description Marks a runner inference only (disabled=true) or restores normal
+// @Description sandbox placement (disabled=false). The runner stays online and
+// @Description keeps serving inference; existing sandboxes are not stopped.
+// @Description Independent of MAX_SANDBOXES and of the runner's
+// @Description SANDBOX_PLACEMENT_DISABLED env var (either one disables placement).
+// @Tags sandbox
+// @Accept json
+// @Produce json
+// @Param id path string true "Runner (sandbox instance) ID"
+// @Param body body SandboxPlacementRequest true "Placement setting"
+// @Success 200 {object} types.SandboxInstance
+// @Failure 400 {string} string "disabled is required"
+// @Failure 404 {string} string "runner not found"
+// @Router /api/v1/sandboxes/{id}/placement [put]
+// @Security BearerAuth
+func (apiServer *HelixAPIServer) setSandboxPlacement(rw http.ResponseWriter, req *http.Request) {
+	sandboxID := mux.Vars(req)["id"]
+	var body SandboxPlacementRequest
+	if err := json.NewDecoder(req.Body).Decode(&body); err != nil {
+		http.Error(rw, jsonDecodeErrorMessage(err), http.StatusBadRequest)
+		return
+	}
+	if body.Disabled == nil {
+		http.Error(rw, "disabled is required", http.StatusBadRequest)
+		return
+	}
+
+	if err := apiServer.Store.SetSandboxPlacementDisabled(req.Context(), sandboxID, *body.Disabled); err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			http.Error(rw, "runner not found", http.StatusNotFound)
+			return
+		}
+		log.Error().Err(err).Str("sandbox_id", sandboxID).Msg("Failed to set sandbox placement")
+		http.Error(rw, "Failed to set sandbox placement", http.StatusInternalServerError)
+		return
+	}
+	instance, err := apiServer.Store.GetSandboxInstance(req.Context(), sandboxID)
+	if err != nil {
+		log.Error().Err(err).Str("sandbox_id", sandboxID).Msg("Failed to reload sandbox after placement change")
+		http.Error(rw, "Failed to load runner", http.StatusInternalServerError)
+		return
+	}
+
+	log.Info().
+		Str("sandbox_id", sandboxID).
+		Bool("sandbox_placement_disabled", *body.Disabled).
+		Bool("sandbox_placement_disabled_by_runner", instance.SandboxPlacementDisabledByRunner).
+		Str("changed_by", getRequestUserID(req)).
+		Msg("Runner sandbox placement changed by admin")
+	writeResponse(rw, instance, http.StatusOK)
 }
 
 // getDiskUsageHistory returns disk usage history for a sandbox

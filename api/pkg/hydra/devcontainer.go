@@ -562,6 +562,11 @@ func trackedExistingContainer(req *CreateDevContainerRequest, existing dockertyp
 
 // CreateDevContainer creates and starts a dev container
 func (dm *DevContainerManager) CreateDevContainer(ctx context.Context, req *CreateDevContainerRequest) (*DevContainerResponse, error) {
+	placementDisabled, _ := types.ParseSandboxPlacementDisabled(os.Getenv("SANDBOX_PLACEMENT_DISABLED"))
+	if placementDisabled {
+		return nil, errors.New("sandbox placement is disabled on this runner (inference only)")
+	}
+
 	// Validate that image has a specific version tag - never accept :latest.
 	// SkipImageValidation lets callers (Sandboxes API headless runtime) use
 	// plain Docker images like "ubuntu:22.04".

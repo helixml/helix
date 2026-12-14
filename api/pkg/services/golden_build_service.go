@@ -304,7 +304,7 @@ func (g *GoldenBuildService) TriggerManualGoldenBuild(ctx context.Context, proje
 	}
 	if started == 0 {
 		if online == 0 {
-			return fmt.Errorf("no online sandboxes available for golden build")
+			return fmt.Errorf("no online sandboxes accepting new sandboxes available for golden build (runners marked inference only are skipped)")
 		}
 		if queued > 0 {
 			return fmt.Errorf("golden build already running on all %d sandbox(es)", queued)
@@ -357,7 +357,8 @@ func (g *GoldenBuildService) CancelGoldenBuilds(ctx context.Context, project *ty
 	return nil
 }
 
-// fanOutBuilds starts (or queues) a new-trigger build on every online sandbox.
+// fanOutBuilds starts (or queues) a new-trigger build on every online sandbox
+// that accepts new sandboxes.
 func (g *GoldenBuildService) fanOutBuilds(ctx context.Context, project *types.Project) (started, queued, online int, err error) {
 	sandboxes, err := g.store.ListSandboxInstances(ctx)
 	if err != nil {
@@ -365,7 +366,9 @@ func (g *GoldenBuildService) fanOutBuilds(ctx context.Context, project *types.Pr
 	}
 
 	for _, sb := range sandboxes {
-		if sb.Status != "online" {
+		// Inference-only runners never host sandboxes, so a cache there
+		// would never be used.
+		if sb.Status != "online" || !sb.AcceptsNewSandboxes() {
 			continue
 		}
 		online++
@@ -396,6 +399,11 @@ func (g *GoldenBuildService) runGoldenBuildOnSandbox(project *types.Project, san
 	if err != nil {
 		log.Error().Err(err).Str("project_id", project.ID).Str("sandbox_id", sandboxID).Msg("Golden build: failed to get sandbox")
 		g.setFailed(ctx, project.ID, sandboxID, "", fmt.Sprintf("Failed to get sandbox: %v", err))
+		return
+	}
+	if !sandbox.AcceptsNewSandboxes() {
+		// Retry of a build queued before the runner was marked inference only.
+		g.setFailed(ctx, project.ID, sandboxID, "", "Sandbox placement is disabled on this runner (inference only), so a Docker cache would never be used here")
 		return
 	}
 	if sandbox.GoldenCacheUnavailable {

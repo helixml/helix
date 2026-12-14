@@ -315,6 +315,7 @@ ENV HELIX_API_URL="" \
     RUNNER_TOKEN="" \
     GPU_VENDOR="nvidia" \
     MAX_SANDBOXES="-1" \
+    SANDBOX_PLACEMENT_DISABLED="false" \
     HELIX_DEV_MODE="false" \
     ZED_IMAGE="helix-sway:latest" \
     HYDRA_ENABLED="true" \

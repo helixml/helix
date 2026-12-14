@@ -416,7 +416,7 @@ func (c *Controller) HasDisplayCapableHost(ctx context.Context) (bool, error) {
 		return false, fmt.Errorf("list hosts: %w", err)
 	}
 	for _, h := range hosts {
-		if h.Status == "online" && h.CanHostDesktop() {
+		if h.Status == "online" && h.CanHostDesktop() && h.AcceptsNewSandboxes() {
 			return true, nil
 		}
 	}
@@ -458,6 +458,9 @@ func (c *Controller) HostReadyForReplacement(ctx context.Context, sandbox *types
 	}
 	if host.Status != "online" {
 		return false, fmt.Sprintf("pinned host %s is %s", host.ID, host.Status)
+	}
+	if !host.AcceptsNewSandboxes() {
+		return false, fmt.Sprintf("pinned host %s has sandbox placement disabled (inference only)", host.ID)
 	}
 	if age := time.Since(host.LastSeen); age > config.DefaultSandboxDispatchStaleThreshold {
 		return false, fmt.Sprintf("pinned host %s last heartbeat %s ago", host.ID, age.Truncate(time.Second))
@@ -510,7 +513,8 @@ func (c *Controller) pickHostForSandbox(ctx context.Context, sandbox *types.Sand
 	// Re-bind to the previously chosen host when one is recorded.
 	if sandbox.HostDeviceID != "" {
 		prev, err := c.store.GetSandboxInstance(ctx, sandbox.HostDeviceID)
-		if err == nil && prev != nil && prev.Status == "online" {
+		prevOnline := err == nil && prev != nil && prev.Status == "online"
+		if prevOnline && prev.AcceptsNewSandboxes() {
 			// Desktop runtimes also need the heartbeat-versioned image;
 			// confirm the host still advertises the right version key.
 			if spec.VersionKey != "" {
@@ -521,11 +525,16 @@ func (c *Controller) pickHostForSandbox(ctx context.Context, sandbox *types.Sand
 			}
 			return prev, nil
 		}
-		// Previous host is gone or offline. For persistent sandboxes the
-		// data is on that host's disk, so silently moving would mean data
-		// loss. Refuse and tell the user.
+		reason := "is offline"
+		if prevOnline {
+			// Inference-only host: starting a container there is new
+			// placement, so it is refused like an offline host.
+			reason = "has sandbox placement disabled (inference only)"
+		}
+		// For persistent sandboxes the data is on that host's disk, so
+		// silently moving would mean data loss. Refuse and tell the user.
 		if sandbox.Persistent {
-			return nil, fmt.Errorf("sandbox is bound to host %s which is offline; refusing to move a persistent sandbox to a different host (data is on the original host)", sandbox.HostDeviceID)
+			return nil, fmt.Errorf("sandbox is bound to host %s which %s; refusing to move a persistent sandbox to a different host (data is on the original host)", sandbox.HostDeviceID, reason)
 		}
 		// Non-persistent: fall through and pick a fresh host. We log it
 		// because the user might still notice their /home/retro/work
@@ -533,7 +542,8 @@ func (c *Controller) pickHostForSandbox(ctx context.Context, sandbox *types.Sand
 		log.Warn().
 			Str("sandbox_id", sandbox.ID).
 			Str("previous_host", sandbox.HostDeviceID).
-			Msg("previously bound host is offline; rescheduling non-persistent sandbox to a new host")
+			Str("reason", reason).
+			Msg("previously bound host is unavailable; rescheduling non-persistent sandbox to a new host")
 	}
 
 	// First-time placement (or non-persistent reschedule).
@@ -546,7 +556,7 @@ func (c *Controller) pickHostForSandbox(ctx context.Context, sandbox *types.Sand
 			if spec.RequiresDisplay {
 				return nil, ErrNoDisplayCapableHost
 			}
-			return nil, fmt.Errorf("no online sandbox host advertises image for runtime %s", spec.Name)
+			return nil, fmt.Errorf("no online sandbox host accepting new sandboxes advertises image for runtime %s (runners marked inference only are excluded)", spec.Name)
 		}
 		return host, nil
 	}
@@ -555,11 +565,15 @@ func (c *Controller) pickHostForSandbox(ctx context.Context, sandbox *types.Sand
 		return nil, fmt.Errorf("list hosts: %w", err)
 	}
 	sawFull := false
+	staleThreshold := time.Now().Add(-config.DefaultSandboxDispatchStaleThreshold)
 	for _, h := range hosts {
 		// Headless containers run no compositor and no encoder, so any
 		// online host will do - including CPU-only and inference
-		// accelerator hosts that cannot stream a desktop.
-		if h.Status != "online" {
+		// accelerator hosts that cannot stream a desktop. It must still
+		// heartbeat recently (same bound as FindAvailableSandboxInstance;
+		// a just-registered row has not yet reported
+		// SANDBOX_PLACEMENT_DISABLED) and accept new sandboxes.
+		if h.Status != "online" || !h.LastSeen.After(staleThreshold) || !h.AcceptsNewSandboxes() {
 			continue
 		}
 		if h.AtCapacity() {
@@ -571,7 +585,7 @@ func (c *Controller) pickHostForSandbox(ctx context.Context, sandbox *types.Sand
 	if sawFull {
 		return nil, store.ErrAllSandboxHostsFull
 	}
-	return nil, errors.New("no available sandbox host with the requested runtime")
+	return nil, errors.New("no available sandbox host with the requested runtime (runners marked inference only are excluded)")
 }
 
 // resolveImage looks up the image tag from the host's desktop_versions blob.

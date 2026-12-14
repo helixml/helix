@@ -19,6 +19,8 @@ import FormControl from '@mui/material/FormControl';
 import InputLabel from '@mui/material/InputLabel';
 import MenuItem from '@mui/material/MenuItem';
 import Select from '@mui/material/Select';
+import Switch from '@mui/material/Switch';
+import FormControlLabel from '@mui/material/FormControlLabel';
 import RefreshIcon from '@mui/icons-material/Refresh'
 import CloseIcon from '@mui/icons-material/Close'
 import MemoryIcon from '@mui/icons-material/Memory'
@@ -139,7 +141,14 @@ interface SandboxInstanceInfo {
   instance_type?: string
   gpu_vendor?: string
   gpus?: RunnerGPU[]
+  // Inference-only state. Either flag stops new sandbox placement.
+  sandbox_placement_disabled?: boolean
+  sandbox_placement_disabled_by_runner?: boolean
+  active_sandboxes?: number
 }
+
+const isInferenceOnly = (sb: SandboxInstanceInfo): boolean =>
+  !!(sb.sandbox_placement_disabled || sb.sandbox_placement_disabled_by_runner)
 
 interface AgentSandboxesDebugResponse {
   message: string
@@ -431,6 +440,74 @@ const SandboxProfileCard: FC<{ sandbox: SandboxInstanceInfo }> = ({ sandbox }) =
             </Typography>
           )}
         </Box>
+      )}
+    </Paper>
+  )
+}
+
+// SandboxPlacementControl is the per-runner "inference only" switch. On, Helix
+// places no new sandboxes on the runner; it stays online for inference and
+// its existing sandboxes keep running. SANDBOX_PLACEMENT_DISABLED on the
+// runner forces it on and can only be cleared in the runner's own config.
+const SandboxPlacementControl: FC<{ sandbox: SandboxInstanceInfo }> = ({ sandbox }) => {
+  const api = useApi()
+  const apiClient = api.getApiClient()
+  const queryClient = useQueryClient()
+  const [error, setError] = useState<string | null>(null)
+
+  const byRunner = !!sandbox.sandbox_placement_disabled_by_runner
+  const byAdmin = !!sandbox.sandbox_placement_disabled
+
+  const mutation = useMutation({
+    mutationFn: async (disabled: boolean) => {
+      await apiClient.v1SandboxesPlacementUpdate(sandbox.id, { disabled })
+    },
+    onSuccess: () => {
+      setError(null)
+      queryClient.invalidateQueries({ queryKey: ['agent-sandboxes-debug'] })
+    },
+    onError: (err: any) => {
+      setError(err?.response?.data || err?.message || 'Failed to update sandbox placement')
+    },
+  })
+
+  const tooltip = byRunner
+    ? 'Set by SANDBOX_PLACEMENT_DISABLED on the runner. Remove it from the runner config and restart the runner to allow sandboxes again.'
+    : 'When on, Helix places no new sandboxes (desktops, headless or web-service) on this runner. It stays online for inference, and sandboxes already running here keep running.'
+
+  return (
+    <Paper sx={{ p: 2, backgroundColor: 'rgba(255,255,255,0.02)', border: '1px solid rgba(255,255,255,0.1)' }}>
+      <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, flexWrap: 'wrap' }}>
+        <Tooltip title={tooltip}>
+          <FormControlLabel
+            control={
+              <Switch
+                checked={byAdmin || byRunner}
+                disabled={byRunner || mutation.isPending}
+                onChange={(e) => mutation.mutate(e.target.checked)}
+                inputProps={{ 'aria-label': 'Inference only (no new sandboxes)' }}
+              />
+            }
+            label="Inference only (no new sandboxes)"
+          />
+        </Tooltip>
+        {isInferenceOnly(sandbox) && (
+          <Chip
+            label={byRunner ? 'Inference only (runner config)' : 'Inference only'}
+            size="small"
+            color="info"
+          />
+        )}
+        {isInferenceOnly(sandbox) && (sandbox.active_sandboxes ?? 0) > 0 && (
+          <Typography variant="caption" color="text.secondary">
+            {sandbox.active_sandboxes} existing sandbox{sandbox.active_sandboxes === 1 ? '' : 'es'} still running
+          </Typography>
+        )}
+      </Box>
+      {error && (
+        <Alert severity="error" sx={{ mt: 1, py: 0 }} onClose={() => setError(null)}>
+          {error}
+        </Alert>
       )}
     </Paper>
   )
@@ -952,6 +1029,7 @@ const Runners: FC = () => {
                   if (!inst) return value
                   const bits = [inst.status]
                   if (inst.active_profile_id) bits.push(`profile: ${inst.active_profile_id}`)
+                  if (isInferenceOnly(inst)) bits.push('inference only')
                   return `${inst.id}  (${bits.join(', ')})`
                 }}
               >
@@ -959,7 +1037,7 @@ const Runners: FC = () => {
                   <MenuItem key={sb.id} value={sb.id}>
                     {sb.id}
                     {sb.active_profile_id && ` — ${sb.active_profile_id}`}
-                    {' '}({sb.status})
+                    {' '}({sb.status}{isInferenceOnly(sb) ? ', inference only' : ''})
                   </MenuItem>
                 ))}
               </Select>
@@ -990,6 +1068,7 @@ const Runners: FC = () => {
             return (
               <Box sx={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
                 <RunnerHardwareCard sandbox={selectedRunner} />
+                <SandboxPlacementControl sandbox={selectedRunner} />
                 <SandboxProfileCard sandbox={selectedRunner} />
                 <Card>
                   <CardHeader

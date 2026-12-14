@@ -72,35 +72,29 @@ func TestResolveSpecTaskLaunchConfigUsesNonAllowlistedTaskProject(t *testing.T) 
 	require.False(t, executor.desktopRootlessForProject(agent.ProjectID))
 }
 
-func TestAttachSessionBootstrapUsesPersistedProjectForScopedRootless(t *testing.T) {
-	ctrl := gomock.NewController(t)
-	defer ctrl.Finish()
-	mockStore := store.NewMockStore(ctrl)
-	executor := newTestExecutor(mockStore)
+func TestAttachStoredSessionBootstrapUsesPersistedProjectForScopedRootless(t *testing.T) {
+	executor := newTestExecutor(nil)
 	executor.desktopRootlessProjectIDs = []string{"prj_target"}
-	mockStore.EXPECT().GetSession(gomock.Any(), "ses_1").Return(&types.Session{
+	session := &types.Session{
 		ID:        "ses_1",
 		ProjectID: "prj_other",
-	}, nil)
+	}
 
 	agent := &types.DesktopAgent{SessionID: "ses_1", ProjectID: "prj_target"}
-	require.NoError(t, executor.attachSessionBootstrap(context.Background(), agent))
+	require.NoError(t, executor.attachStoredSessionBootstrap(session, agent))
 	require.Equal(t, "prj_other", agent.ProjectID)
 	require.False(t, executor.desktopRootlessForProject(agent.ProjectID))
 }
 
-func TestAttachSessionBootstrapLeavesProjectUnchangedWithoutScope(t *testing.T) {
-	ctrl := gomock.NewController(t)
-	defer ctrl.Finish()
-	mockStore := store.NewMockStore(ctrl)
-	executor := newTestExecutor(mockStore)
-	mockStore.EXPECT().GetSession(gomock.Any(), "ses_1").Return(&types.Session{
+func TestAttachStoredSessionBootstrapLeavesProjectUnchangedWithoutScope(t *testing.T) {
+	executor := newTestExecutor(nil)
+	session := &types.Session{
 		ID:        "ses_1",
 		ProjectID: "prj_persisted",
-	}, nil)
+	}
 
 	agent := &types.DesktopAgent{SessionID: "ses_1", ProjectID: "prj_caller"}
-	require.NoError(t, executor.attachSessionBootstrap(context.Background(), agent))
+	require.NoError(t, executor.attachStoredSessionBootstrap(session, agent))
 	require.Equal(t, "prj_caller", agent.ProjectID)
 }
 

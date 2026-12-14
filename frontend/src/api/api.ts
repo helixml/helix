@@ -2176,6 +2176,14 @@ export interface ServerSandboxInstanceInfo {
   status?: string;
 }
 
+export interface ServerSandboxPlacementRequest {
+  /**
+   * Disabled stops new sandboxes being placed on the runner. Existing
+   * sandboxes keep running. Required.
+   */
+  disabled?: boolean;
+}
+
 export interface ServerSandboxTerminalSession {
   attached?: boolean;
   created?: number;
@@ -2609,14 +2617,14 @@ export enum TransportFieldType {
 }
 
 export enum TransportKind {
-  KindCron = "cron",
   KindWebhook = "webhook",
   KindSlack = "slack",
+  KindHelixEvents = "helix_events",
+  KindCron = "cron",
+  KindGitHub = "github",
   KindLocal = "local",
   KindGitLab = "gitlab",
   KindEmail = "email",
-  KindHelixEvents = "helix_events",
-  KindGitHub = "github",
 }
 
 export interface TransportResolvedActivation {
@@ -7208,6 +7216,12 @@ export interface TypesSandboxHeartbeatRequest {
   /** /dev/dri/renderD128 or SOFTWARE */
   render_node?: string;
   /**
+   * SandboxPlacementDisabled mirrors the runner's SANDBOX_PLACEMENT_DISABLED
+   * env var. Sent on every heartbeat; false (omitted) clears it. Stored in
+   * SandboxInstance.SandboxPlacementDisabledByRunner, never in the admin flag.
+   */
+  sandbox_placement_disabled?: boolean;
+  /**
    * ServiceHealth maps compose service name -> health string.
    * "healthy" | "starting" | "failed" | "unknown".
    */
@@ -7323,6 +7337,18 @@ export interface TypesSandboxInstance {
   provisioned_at?: string;
   /** /dev/dri/renderD128 or SOFTWARE */
   render_node?: string;
+  /**
+   * Sandbox placement opt-out ("inference only"). Independent of
+   * MaxSandboxes and of any runner profile (model setup) assignment.
+   * SandboxPlacementDisabled is set ONLY by the admin endpoint and is never
+   * written by heartbeats or registration, so it survives runner reconnects.
+   * SandboxPlacementDisabledByRunner mirrors the runner's
+   * SANDBOX_PLACEMENT_DISABLED env var and is rewritten on every heartbeat.
+   * Either one excludes the runner from new placement and from capacity
+   * accounting; existing containers keep running. See AcceptsNewSandboxes.
+   */
+  sandbox_placement_disabled?: boolean;
+  sandbox_placement_disabled_by_runner?: boolean;
   /**
    * ServiceHealth maps compose service name -> health string
    * ("healthy" | "starting" | "failed" | "unknown"). Reported by
@@ -19756,6 +19782,26 @@ export class Api<SecurityDataType extends unknown> extends HttpClient<SecurityDa
         path: `/api/v1/sandboxes/${id}/heartbeat`,
         method: "POST",
         body: heartbeat,
+        type: ContentType.Json,
+        format: "json",
+        ...params,
+      }),
+
+    /**
+     * @description Marks a runner inference only (disabled=true) or restores normal sandbox placement (disabled=false). The runner stays online and keeps serving inference; existing sandboxes are not stopped. Independent of MAX_SANDBOXES and of the runner's SANDBOX_PLACEMENT_DISABLED env var (either one disables placement).
+     *
+     * @tags sandbox
+     * @name V1SandboxesPlacementUpdate
+     * @summary Enable or disable sandbox placement on a runner
+     * @request PUT:/api/v1/sandboxes/{id}/placement
+     * @secure
+     */
+    v1SandboxesPlacementUpdate: (id: string, body: ServerSandboxPlacementRequest, params: RequestParams = {}) =>
+      this.request<TypesSandboxInstance, string>({
+        path: `/api/v1/sandboxes/${id}/placement`,
+        method: "PUT",
+        body: body,
+        secure: true,
         type: ContentType.Json,
         format: "json",
         ...params,

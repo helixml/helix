@@ -157,6 +157,9 @@ Environment variables:
   value: {{ .Values.hydra.maxSessions | quote }}
 ```
 
+To dedicate a runner to inference (no sandboxes at all), don't use
+`MAX_SANDBOXES`; see [docs/inference-only-runners.md](../docs/inference-only-runners.md).
+
 #### 1.3 Network Configuration
 
 The sandbox uses RevDial to connect back to the control plane (no inbound connectivity required). Add configuration:

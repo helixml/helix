@@ -2881,6 +2881,9 @@ if [ "$SANDBOX" = true ]; then
     # Create sandbox.sh script (embedded, like runner.sh)
     cat << 'EOF' > $INSTALL_DIR/sandbox.sh
 #!/bin/bash
+EOF
+    printf 'SANDBOX_PLACEMENT_DISABLED_DEFAULT=%q\n' "${SANDBOX_PLACEMENT_DISABLED-false}" >> $INSTALL_DIR/sandbox.sh
+    cat << 'EOF' >> $INSTALL_DIR/sandbox.sh
 
 # Source .env for runtime overrides (SANDBOX_DOCKER_VOLUME, HELIX_FRAME_EXPORT_PORT, etc.)
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -2895,6 +2898,7 @@ SANDBOX_INSTANCE_ID="${SANDBOX_INSTANCE_ID}"
 RUNNER_TOKEN="${RUNNER_TOKEN:-__DEFAULT_RUNNER_TOKEN__}"
 GPU_VENDOR="${GPU_VENDOR}"
 MAX_SANDBOXES="${MAX_SANDBOXES:--1}"
+SANDBOX_PLACEMENT_DISABLED="${SANDBOX_PLACEMENT_DISABLED-${SANDBOX_PLACEMENT_DISABLED_DEFAULT}}"
 HELIX_HOSTNAME="${HELIX_HOSTNAME}"
 PRIVILEGED_DOCKER="${PRIVILEGED_DOCKER}"
 
@@ -3001,6 +3005,7 @@ echo "  Control Plane: $HELIX_API_URL"
 echo "  Sandbox Instance ID: $SANDBOX_INSTANCE_ID"
 echo "  GPU Vendor: $GPU_VENDOR"
 echo "  Max Sandboxes: $MAX_SANDBOXES"
+echo "  Sandbox Placement Disabled (inference only): $SANDBOX_PLACEMENT_DISABLED"
 echo "  Privileged Docker Mode: ${PRIVILEGED_DOCKER:-false}"
 
 # Build privileged Docker flags (mount host Docker socket for Helix-in-Helix development)
@@ -3045,6 +3050,7 @@ docker run $GPU_FLAGS $GPU_ENV_FLAGS $PRIVILEGED_DOCKER_FLAGS $VIRTIO_FLAGS \
     -e SANDBOX_INSTANCE_ID="$SANDBOX_INSTANCE_ID" \
     -e RUNNER_TOKEN="$RUNNER_TOKEN" \
     -e MAX_SANDBOXES="$MAX_SANDBOXES" \
+    -e SANDBOX_PLACEMENT_DISABLED="$SANDBOX_PLACEMENT_DISABLED" \
     -e HELIX_HOSTNAME="$HELIX_HOSTNAME" \
     -e HYDRA_ENABLED=true \
     -e HYDRA_PRIVILEGED_MODE_ENABLED="${PRIVILEGED_DOCKER:-false}" \
