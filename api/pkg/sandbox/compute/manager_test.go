@@ -1869,3 +1869,50 @@ func indexOf(s, sub string) int {
 func startsWith(s, prefix string) bool {
 	return len(s) >= len(prefix) && s[:len(prefix)] == prefix
 }
+
+// An inference-only Runner (placement disabled) takes no new sandboxes, so
+// its slots must neither mask real demand nor count as demand pressure.
+func TestD3IgnoresPlacementDisabledCapacity(t *testing.T) {
+	seedInferenceOnly := func(t *testing.T, store interface {
+		RegisterSandboxInstance(context.Context, *types.SandboxInstance) error
+	}, active, max int) {
+		t.Helper()
+		if err := store.RegisterSandboxInstance(context.Background(), &types.SandboxInstance{
+			ID:                       "sbx_inference",
+			Provider:                 "stub",
+			ComputeState:             string(StateReady),
+			Status:                   "online",
+			ActiveSandboxes:          active,
+			MaxSandboxes:             max,
+			GPUVendor:                "nvidia",
+			SandboxPlacementDisabled: true,
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	t.Run("unlimited inference-only runner does not suppress scale-up", func(t *testing.T) {
+		m, _, store := newD3Manager(t, 1, 3, 2)
+		seedReadyRow(t, store, "sbx_busy", 9, 10)
+		seedInferenceOnly(t, store, 0, -1)
+		if err := m.Reconcile(context.Background()); err != nil {
+			t.Fatalf("Reconcile: %v", err)
+		}
+		rows, _ := store.ListSandboxInstances(context.Background())
+		if len(rows) != 3 {
+			t.Fatalf("expected D3 to provision despite the inference-only runner; got %d rows", len(rows))
+		}
+	})
+
+	t.Run("near-full inference-only runner is not demand", func(t *testing.T) {
+		m, _, store := newD3Manager(t, 1, 3, 2)
+		seedInferenceOnly(t, store, 9, 10)
+		if err := m.Reconcile(context.Background()); err != nil {
+			t.Fatalf("Reconcile: %v", err)
+		}
+		rows, _ := store.ListSandboxInstances(context.Background())
+		if len(rows) != 1 {
+			t.Fatalf("inference-only capacity must not drive D3; got %d rows", len(rows))
+		}
+	})
+}
