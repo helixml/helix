@@ -23,6 +23,21 @@ func ParseSandboxMaxSandboxes(value string) (int, bool) {
 	return maxSandboxes, true
 }
 
+// ParseSandboxPlacementDisabled parses the runner's SANDBOX_PLACEMENT_DISABLED
+// value. Empty means false. An unparsable value returns (true, false): fail
+// closed, because an operator who tried to set it wants no sandboxes there.
+func ParseSandboxPlacementDisabled(value string) (bool, bool) {
+	value = strings.TrimSpace(value)
+	if value == "" {
+		return false, true
+	}
+	disabled, err := strconv.ParseBool(value)
+	if err != nil {
+		return true, false
+	}
+	return disabled, true
+}
+
 // SandboxRuntime identifies the type of sandbox to create.
 type SandboxRuntime string
 

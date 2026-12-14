@@ -3840,6 +3840,17 @@ type SandboxInstance struct {
 	ActiveSandboxes        int  `json:"active_sandboxes" gorm:"default:0"` // Number of active desktop containers
 	MaxSandboxes           int  `json:"max_sandboxes" gorm:"default:-1"`   // Maximum allowed containers; -1 means unlimited
 	MaxSandboxesFromRunner bool `json:"max_sandboxes_from_runner" gorm:"default:false"`
+
+	// Sandbox placement opt-out ("inference only"). Independent of
+	// MaxSandboxes and of any runner profile (model setup) assignment.
+	// SandboxPlacementDisabled is set ONLY by the admin endpoint and is never
+	// written by heartbeats or registration, so it survives runner reconnects.
+	// SandboxPlacementDisabledByRunner mirrors the runner's
+	// SANDBOX_PLACEMENT_DISABLED env var and is rewritten on every heartbeat.
+	// Either one excludes the runner from new placement and from capacity
+	// accounting; existing containers keep running. See AcceptsNewSandboxes.
+	SandboxPlacementDisabled         bool `json:"sandbox_placement_disabled" gorm:"default:false"`
+	SandboxPlacementDisabledByRunner bool `json:"sandbox_placement_disabled_by_runner" gorm:"default:false"`
 	PrivilegedMode         bool `json:"privileged_mode" gorm:"default:false"`
 
 	// Helix version running on this sandbox (git commit hash or release version)
@@ -3947,12 +3958,16 @@ func (s *SandboxInstance) CanHostDesktop() bool {
 }
 
 // EligibleForPlacement reports whether placement could put a sandbox needing
-// the given desktop version key on this Runner: it must advertise a non-empty
+// the given desktop version key on this Runner: it must accept new sandboxes
+// (see AcceptsNewSandboxes), advertise a non-empty
 // image for versionKey, and, when a display is required, be render-capable.
 // Liveness (online, fresh heartbeat) and capacity are checked by callers.
 // FindAvailableSandboxInstance and the spec-task sandbox-capacity gate share
 // this so the gate never counts capacity placement could not actually use.
 func (s *SandboxInstance) EligibleForPlacement(versionKey string, requiresDisplay bool) bool {
+	if !s.AcceptsNewSandboxes() {
+		return false
+	}
 	if requiresDisplay && !s.CanHostDesktop() {
 		return false
 	}
@@ -3964,6 +3979,14 @@ func (s *SandboxInstance) EligibleForPlacement(versionKey string, requiresDispla
 		return false
 	}
 	return versions[versionKey] != ""
+}
+
+// AcceptsNewSandboxes reports whether new sandboxes may be placed on this
+// Runner. False when an admin marked it inference-only or the Runner reports
+// SANDBOX_PLACEMENT_DISABLED. Every placement path and every capacity sum must
+// honour this; it never affects containers already running on the Runner.
+func (s *SandboxInstance) AcceptsNewSandboxes() bool {
+	return !s.SandboxPlacementDisabled && !s.SandboxPlacementDisabledByRunner
 }
 
 // AtCapacity reports whether the Runner already hosts its maximum number
@@ -4014,6 +4037,11 @@ type SandboxHeartbeatRequest struct {
 	// from its MAX_SANDBOXES env var. -1 means unlimited. 0 (omitted) means
 	// the runner did not report one and the API's fallback applies.
 	MaxSandboxes int `json:"max_sandboxes,omitempty"`
+
+	// SandboxPlacementDisabled mirrors the runner's SANDBOX_PLACEMENT_DISABLED
+	// env var. Sent on every heartbeat; false (omitted) clears it. Stored in
+	// SandboxInstance.SandboxPlacementDisabledByRunner, never in the admin flag.
+	SandboxPlacementDisabled bool `json:"sandbox_placement_disabled,omitempty"`
 
 	// --- Sandbox-absorbs-runner pivot fields ---
 	// Reported by the compose-manager process inside the sandbox.

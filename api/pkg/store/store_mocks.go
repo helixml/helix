@@ -7301,6 +7301,20 @@ func (mr *MockStoreMockRecorder) SetSandboxContainerCount(ctx, id, count any) *g
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "SetSandboxContainerCount", reflect.TypeOf((*MockStore)(nil).SetSandboxContainerCount), ctx, id, count)
 }
 
+// SetSandboxPlacementDisabled mocks base method.
+func (m *MockStore) SetSandboxPlacementDisabled(ctx context.Context, id string, disabled bool) error {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "SetSandboxPlacementDisabled", ctx, id, disabled)
+	ret0, _ := ret[0].(error)
+	return ret0
+}
+
+// SetSandboxPlacementDisabled indicates an expected call of SetSandboxPlacementDisabled.
+func (mr *MockStoreMockRecorder) SetSandboxPlacementDisabled(ctx, id, disabled any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "SetSandboxPlacementDisabled", reflect.TypeOf((*MockStore)(nil).SetSandboxPlacementDisabled), ctx, id, disabled)
+}
+
 // SetSandboxResources mocks base method.
 func (m *MockStore) SetSandboxResources(ctx context.Context, id string, vcpus, memoryMB int) error {
 	m.ctrl.T.Helper()

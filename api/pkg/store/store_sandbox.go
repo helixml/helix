@@ -13,8 +13,26 @@ import (
 
 // RegisterSandboxInstance registers a new sandbox instance or updates an existing one
 func (s *PostgresStore) RegisterSandboxInstance(ctx context.Context, instance *types.SandboxInstance) error {
-	// Use upsert to handle reconnecting sandboxes
-	return s.gdb.WithContext(ctx).Save(instance).Error
+	// Use upsert to handle reconnecting sandboxes. The admin placement
+	// opt-out is owned by SetSandboxPlacementDisabled only: a re-registering
+	// runner's body must never reset it (or set it).
+	return s.gdb.WithContext(ctx).Omit("sandbox_placement_disabled").Save(instance).Error
+}
+
+// SetSandboxPlacementDisabled sets the admin "inference only" flag on a
+// runner. Only this column is written so concurrent heartbeats are unaffected.
+func (s *PostgresStore) SetSandboxPlacementDisabled(ctx context.Context, id string, disabled bool) error {
+	res := s.gdb.WithContext(ctx).
+		Model(&types.SandboxInstance{}).
+		Where("id = ?", id).
+		Update("sandbox_placement_disabled", disabled)
+	if res.Error != nil {
+		return fmt.Errorf("error setting sandbox placement for %s: %w", id, res.Error)
+	}
+	if res.RowsAffected == 0 {
+		return ErrNotFound
+	}
+	return nil
 }
 
 // UpdateSandboxHeartbeat updates a sandbox's heartbeat data
@@ -32,6 +50,9 @@ func (s *PostgresStore) UpdateSandboxHeartbeat(ctx context.Context, id string, r
 		"render_node":              req.RenderNode,
 		"privileged_mode":          req.PrivilegedModeEnabled,
 		"golden_cache_unavailable": req.GoldenCacheUnavailable,
+		// Always written so removing SANDBOX_PLACEMENT_DISABLED clears it.
+		// The admin column (sandbox_placement_disabled) is never touched here.
+		"sandbox_placement_disabled_by_runner": req.SandboxPlacementDisabled,
 	}
 
 	// Store helix version if provided
