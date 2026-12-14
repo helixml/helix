@@ -170,6 +170,8 @@ See [`local-development.md`](./local-development.md) for comprehensive setup ins
 - **[Manage your backlog on the Kanban board](https://helix.ml/docs)** - Projects and spec tasks
 - **[Task launch project access](./helix-design-docs/design/2026-12-07-task-launch-project-access.md)** - Task execution permissions and self-service project access
 - **[Frontend loading boundaries](./helix-design-docs/design/2026-12-14-frontend-loading.md)** - App-wide lazy loading and scoped data work
+- **[Inference-only runners](./docs/inference-only-runners.md)** - Keep GPU runners serving inference without new sandbox placement
+- **[Runner placement design](./helix-design-docs/design/2026-12-14-runner-placement.md)** - Runner readiness and session-affinity boundaries
 - **[Control Plane Deployment](https://helix.ml/docs)** - Production deployment guide
 - **[Runner Deployment](https://helix.ml/docs)** - GPU runner setup
 - **[API Reference](https://helix.ml/docs)** - REST API documentation

@@ -45,10 +45,11 @@ Set `SANDBOX_PLACEMENT_DISABLED=true` on the runner's sandbox container:
 
 For autoscaled (YellowDog) runners, use the admin toggle.
 
-The runner reports the value on every heartbeat. A runner started with it never
-receives a sandbox, even before its first heartbeat. An invalid value (anything
-`strconv.ParseBool` does not accept) is treated as `true` and logged as a
-warning.
+The runner reports the value on every heartbeat and on its authenticated Hydra
+connection before the runner is marked ready. Hydra also enforces the setting
+locally, so a new container cannot slip into the startup window before the
+first heartbeat. An invalid value (anything `strconv.ParseBool` does not
+accept) is treated as `true` and logged as a warning.
 
 Changing the variable means recreating the runner's sandbox container, which
 stops the desktops running on it. Use the admin toggle to switch without
@@ -64,10 +65,12 @@ With placement off, the runner:
 
 - gets no new streamed desktops, headless spec-task agents, Sandboxes API
   sandboxes (desktop, headless or custom image) or web-service sandboxes;
-- is skipped when a session or sandbox asks for it explicitly. A non-persistent
-  sandbox or ordinary session is placed on another runner instead. A persistent
-  sandbox or Org Bot home that lives on this runner's disk is not moved: starting
-  it fails with an error telling you to re-enable placement on the runner;
+- is skipped when a new sandbox asks for it explicitly. A new session with only
+  a preferred runner can be placed elsewhere. An existing session keeps its
+  runner affinity so its workspace, home disk and agent thread remain together;
+  resuming it while placement is disabled fails with an error telling you to
+  re-enable placement on the runner. A persistent sandbox or Org Bot home that
+  lives on this runner's disk is handled the same way and is not moved;
 - adds no capacity to the spec-task capacity gate or to the autoscaler's
   headroom and "fleet at cap" checks, so queues and provisioning don't count
   slots that can't be used;

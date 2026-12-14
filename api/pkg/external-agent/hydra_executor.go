@@ -254,7 +254,11 @@ func (h *HydraExecutor) StartDesktop(ctx context.Context, agent *types.DesktopAg
 
 	// Org-worker identity is session state, not project state. Load it before
 	// project secrets so the system identity wins duplicate-key resolution.
-	if err := h.attachSessionBootstrap(ctx, agent); err != nil {
+	storedSession, err := h.store.GetSession(ctx, agent.SessionID)
+	if err != nil {
+		return nil, fmt.Errorf("load session bootstrap state for %s: %w", agent.SessionID, err)
+	}
+	if err := h.attachStoredSessionBootstrap(storedSession, agent); err != nil {
 		return nil, err
 	}
 	// Inject project secrets onto agent environments so every fresh container picks up
@@ -332,16 +336,31 @@ func (h *HydraExecutor) StartDesktop(ctx context.Context, agent *types.DesktopAg
 	// Determine container type first (needed for sandbox selection)
 	containerType := h.parseContainerType(agent.DesktopType)
 
-	// Determine sandbox ID - use agent's preference or find an available one
+	// Determine sandbox ID - use agent's preference or find an available one.
+	// Old single-runner sessions predate SandboxID; their persisted container
+	// or thread metadata still pins their state to the local Runner.
+	persistedSandboxID := storedSession.SandboxID
+	if persistedSandboxID == "" && (storedSession.Metadata.ContainerName != "" ||
+		storedSession.Metadata.ContainerID != "" ||
+		storedSession.Metadata.DevContainerID != "" ||
+		storedSession.Metadata.ZedThreadID != "") {
+		persistedSandboxID = "local"
+	}
 	sandboxID := agent.SandboxID
+	if sandboxID == "" && persistedSandboxID != "" {
+		sandboxID = persistedSandboxID
+	}
 	maxSandboxes := 0
-	if sandboxID != "" && sandboxID != "local" && !agent.GoldenBuild {
+	if sandboxID != "" && !agent.GoldenBuild {
 		sandbox, err := h.store.GetSandboxInstance(ctx, sandboxID)
 		if err == nil && !sandbox.AcceptsNewSandboxes() {
 			// Inference-only runner: creating a container is new placement.
 			// A bot home lives on that runner's disk, so it cannot move.
 			if botHome != nil && botHome.record.State != BotHomeNone {
 				return nil, fmt.Errorf("bot %s home is on runner %s, which has sandbox placement disabled (inference only); re-enable placement on that runner to start this bot", agent.OrgWorkerID, sandboxID)
+			}
+			if persistedSandboxID == sandboxID {
+				return nil, fmt.Errorf("session %s is bound to runner %s, which has sandbox placement disabled (inference only); re-enable placement on that runner to resume this session", agent.SessionID, sandboxID)
 			}
 			log.Warn().
 				Str("session_id", agent.SessionID).
@@ -927,6 +946,10 @@ func (h *HydraExecutor) attachSessionBootstrap(ctx context.Context, agent *types
 	if err != nil {
 		return fmt.Errorf("load session bootstrap state for %s: %w", agent.SessionID, err)
 	}
+	return h.attachStoredSessionBootstrap(session, agent)
+}
+
+func (h *HydraExecutor) attachStoredSessionBootstrap(session *types.Session, agent *types.DesktopAgent) error {
 	if config.DesktopRootlessProjectScopeEnabled(h.desktopRootlessProjectIDs) {
 		agent.ProjectID = session.ProjectID
 	}

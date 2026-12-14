@@ -2655,17 +2655,22 @@ func getWebSocketMessageTypeName(messageType int) string {
 // handleRevDial handles reverse dial connections from external agent runners
 // ensureSandboxRegistered auto-registers a sandbox instance if it doesn't exist
 // This allows sandbox containers to self-register on first connection
-func (apiServer *HelixAPIServer) ensureSandboxRegistered(ctx context.Context, sandboxID string, remoteAddr string) {
+func (apiServer *HelixAPIServer) ensureSandboxRegistered(ctx context.Context, sandboxID string, remoteAddr string, placementDisabled *bool) error {
 	// Check if already registered
 	instances, err := apiServer.Store.ListSandboxInstances(ctx)
 	if err != nil {
 		log.Error().Err(err).Msg("Failed to check existing sandboxes for auto-registration")
-		return
+		return err
 	}
 
 	for _, instance := range instances {
 		if instance.ID != sandboxID {
 			continue
+		}
+		if placementDisabled != nil {
+			if err := apiServer.Store.SetSandboxPlacementDisabledByRunner(ctx, sandboxID, *placementDisabled); err != nil {
+				return fmt.Errorf("set runner placement config: %w", err)
+			}
 		}
 
 		// Manager-provisioned host registering for the FIRST time
@@ -2707,21 +2712,21 @@ func (apiServer *HelixAPIServer) ensureSandboxRegistered(ctx context.Context, sa
 					Str("provider", instance.Provider).
 					Str("from_compute_state", instance.ComputeState).
 					Msg("Failed to bridge Manager-provisioned host registration (compute_state update)")
-				return
+				return err
 			}
 			if err := apiServer.Store.UpdateSandboxInstanceStatus(ctx, sandboxID, "online"); err != nil {
 				log.Error().
 					Err(err).
 					Str("sandbox_id", sandboxID).
 					Msg("Failed to bridge Manager-provisioned host registration (status update)")
-				return
+				return err
 			}
 			if err := apiServer.Store.UpdateSandboxInstanceNetwork(ctx, sandboxID, remoteAddr, hostname, now); err != nil {
 				log.Error().
 					Err(err).
 					Str("sandbox_id", sandboxID).
 					Msg("Failed to bridge Manager-provisioned host registration (network update)")
-				return
+				return err
 			}
 			log.Info().
 				Str("sandbox_id", sandboxID).
@@ -2730,7 +2735,7 @@ func (apiServer *HelixAPIServer) ensureSandboxRegistered(ctx context.Context, sa
 				Str("ip_address", remoteAddr).
 				Str("from_compute_state", instance.ComputeState).
 				Msg("Manager-provisioned host registered; transitioned compute_state -> ready")
-			return
+			return nil
 		}
 
 		// Reconnect of an already-registered host (either a legacy
@@ -2750,7 +2755,7 @@ func (apiServer *HelixAPIServer) ensureSandboxRegistered(ctx context.Context, sa
 				Int("previous_container_count", instance.ActiveSandboxes).
 				Msg("Reset sandbox on reconnect (flipped status to online; container count is preserved and will be resynced from hydra by DiscoverContainersFromSandbox)")
 		}
-		return
+		return err
 	}
 
 	// Not registered - auto-register it.
@@ -2768,6 +2773,9 @@ func (apiServer *HelixAPIServer) ensureSandboxRegistered(ctx context.Context, sa
 		MaxSandboxes: apiServer.Cfg.SandboxMaxDevContainers,
 		Status:       "online",
 	}
+	if placementDisabled != nil {
+		instance.SandboxPlacementDisabledByRunner = *placementDisabled
+	}
 
 	err = apiServer.Store.RegisterSandboxInstance(ctx, instance)
 	if err != nil {
@@ -2775,7 +2783,7 @@ func (apiServer *HelixAPIServer) ensureSandboxRegistered(ctx context.Context, sa
 			Err(err).
 			Str("sandbox_id", sandboxID).
 			Msg("Failed to auto-register sandbox")
-		return
+		return err
 	}
 
 	log.Info().
@@ -2784,6 +2792,7 @@ func (apiServer *HelixAPIServer) ensureSandboxRegistered(ctx context.Context, sa
 		Str("ip_address", instance.IPAddress).
 		Int("max_sandboxes", instance.MaxSandboxes).
 		Msg("Auto-registered sandbox on first RevDial connection")
+	return nil
 }
 
 func (apiServer *HelixAPIServer) handleRevDial() http.Handler {
@@ -2939,7 +2948,20 @@ func (apiServer *HelixAPIServer) handleRevDial() http.Handler {
 			sandboxID = strings.TrimPrefix(runnerID, "sandbox-")
 		}
 		if sandboxID != "" {
-			apiServer.ensureSandboxRegistered(r.Context(), sandboxID, r.RemoteAddr)
+			var placementDisabled *bool
+			if raw := r.Header.Get(revdial.SandboxPlacementDisabledHeader); raw != "" {
+				value, err := strconv.ParseBool(raw)
+				if err != nil {
+					http.Error(w, "invalid runner placement config", http.StatusBadRequest)
+					return
+				}
+				placementDisabled = &value
+			}
+			if err := apiServer.ensureSandboxRegistered(r.Context(), sandboxID, r.RemoteAddr, placementDisabled); err != nil {
+				log.Error().Err(err).Str("sandbox_id", sandboxID).Msg("Failed to register sandbox from RevDial")
+				http.Error(w, "failed to register sandbox", http.StatusInternalServerError)
+				return
+			}
 		}
 
 		log.Trace().Str("runner_id", runnerID).Msg("Establishing reverse dial connection")

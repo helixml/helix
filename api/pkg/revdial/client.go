@@ -7,6 +7,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
@@ -15,15 +16,18 @@ import (
 	"github.com/rs/zerolog/log"
 )
 
+const SandboxPlacementDisabledHeader = "X-Helix-Sandbox-Placement-Disabled"
+
 // ClientConfig contains configuration for a RevDial client
 type ClientConfig struct {
-	ServerURL          string        // API URL (e.g., http://api:8080)
-	RunnerID           string        // Unique runner ID
-	RunnerToken        string        // Authentication token
-	LocalAddr          string        // Local address to proxy (TCP or unix:// socket)
-	ReconnectDelay     time.Duration // Delay between reconnection attempts
-	InsecureSkipVerify bool          // Skip TLS certificate verification (for self-signed certs)
-	ConnectionLogger   func(msg string, args ...interface{}) // Optional logger for connection events
+	ServerURL                string                                // API URL (e.g., http://api:8080)
+	RunnerID                 string                                // Unique runner ID
+	RunnerToken              string                                // Authentication token
+	LocalAddr                string                                // Local address to proxy (TCP or unix:// socket)
+	ReconnectDelay           time.Duration                         // Delay between reconnection attempts
+	InsecureSkipVerify       bool                                  // Skip TLS certificate verification (for self-signed certs)
+	SandboxPlacementDisabled *bool                                 // Runner-owned placement setting; omitted by non-sandbox clients
+	ConnectionLogger         func(msg string, args ...interface{}) // Optional logger for connection events
 }
 
 // Client is a reusable RevDial client that can be embedded in other services
@@ -122,6 +126,9 @@ func (c *Client) runConnection(ctx context.Context) error {
 	// Dial control connection as WebSocket
 	header := http.Header{}
 	header.Set("Authorization", "Bearer "+c.config.RunnerToken)
+	if c.config.SandboxPlacementDisabled != nil {
+		header.Set(SandboxPlacementDisabledHeader, strconv.FormatBool(*c.config.SandboxPlacementDisabled))
+	}
 
 	controlWS, resp, err := wsDialer.DialContext(ctx, controlURL, header)
 	if err != nil {

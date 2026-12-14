@@ -14,6 +14,7 @@ import (
 
 	"github.com/helixml/helix/api/pkg/hydra"
 	"github.com/helixml/helix/api/pkg/revdial"
+	"github.com/helixml/helix/api/pkg/types"
 )
 
 var (
@@ -81,6 +82,12 @@ func run(cmd *cobra.Command, args []string) {
 		Str("log_level", logLevel).
 		Bool("privileged_mode", os.Getenv("HYDRA_PRIVILEGED_MODE_ENABLED") == "true").
 		Msg("========================================")
+
+	placementDisabled, validPlacementSetting := types.ParseSandboxPlacementDisabled(os.Getenv("SANDBOX_PLACEMENT_DISABLED"))
+	if !validPlacementSetting {
+		log.Warn().Str("SANDBOX_PLACEMENT_DISABLED", os.Getenv("SANDBOX_PLACEMENT_DISABLED")).
+			Msg("Invalid SANDBOX_PLACEMENT_DISABLED (must be true or false); treating as true so no sandboxes are placed on this runner")
+	}
 
 	// Create manager and server. The server takes ownership of the log
 	// buffer and exposes it via the /api/v1/logs WS endpoint.
@@ -163,12 +170,13 @@ func run(cmd *cobra.Command, args []string) {
 	var revDialClient *revdial.Client
 	if revDialAPIURL != "" && revDialToken != "" {
 		revDialClient = revdial.NewClient(&revdial.ClientConfig{
-			ServerURL:          revDialAPIURL,
-			RunnerID:           "hydra-" + revDialSandboxID,
-			RunnerToken:        revDialToken,
-			LocalAddr:          "unix://" + socketPath,
-			ReconnectDelay:     5 * time.Second,
-			InsecureSkipVerify: true, // TODO: make configurable
+			ServerURL:                revDialAPIURL,
+			RunnerID:                 "hydra-" + revDialSandboxID,
+			RunnerToken:              revDialToken,
+			LocalAddr:                "unix://" + socketPath,
+			ReconnectDelay:           5 * time.Second,
+			InsecureSkipVerify:       true, // TODO: make configurable
+			SandboxPlacementDisabled: &placementDisabled,
 		})
 		revDialClient.Start(ctx)
 		log.Info().

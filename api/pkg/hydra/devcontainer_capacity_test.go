@@ -166,6 +166,22 @@ func TestCreateDevContainerEnforcesRunnerCapacity(t *testing.T) {
 	require.ErrorContains(t, err, "runner is at capacity (1/1 dev containers)")
 }
 
+func TestCreateDevContainerRejectsPlacementDisabledRunner(t *testing.T) {
+	for _, value := range []string{"true", "invalid"} {
+		t.Run(value, func(t *testing.T) {
+			t.Setenv("SANDBOX_PLACEMENT_DISABLED", value)
+			_, err := (&DevContainerManager{}).CreateDevContainer(context.Background(), &CreateDevContainerRequest{SessionID: "ses_new"})
+			require.EqualError(t, err, "sandbox placement is disabled on this runner (inference only)")
+		})
+	}
+}
+
+func TestCreateDevContainerAllowsPlacementEnabledRunner(t *testing.T) {
+	t.Setenv("SANDBOX_PLACEMENT_DISABLED", "false")
+	_, err := (&DevContainerManager{}).CreateDevContainer(context.Background(), &CreateDevContainerRequest{Image: "helix-sway:latest"})
+	require.ErrorContains(t, err, "uses :latest tag")
+}
+
 func TestCreateDevContainerUnlimitedRunnerOverridesAPICapacity(t *testing.T) {
 	t.Setenv("HELIX_DISK_PRESSURE_ENABLED", "false")
 	resetDiskPressureConfig()

@@ -983,6 +983,7 @@ type Store interface {
 	DeregisterSandboxInstance(ctx context.Context, id string) error
 	UpdateSandboxInstanceStatus(ctx context.Context, id string, status string) error
 	SetSandboxPlacementDisabled(ctx context.Context, id string, disabled bool) error
+	SetSandboxPlacementDisabledByRunner(ctx context.Context, id string, disabled bool) error
 	UpdateSandboxInstanceComputeState(ctx context.Context, id, computeState string) error
 	UpdateSandboxInstanceProviderID(ctx context.Context, id, providerID string) error
 	UpdateSandboxInstanceNetwork(ctx context.Context, id, ipAddress, hostname string, lastSeen time.Time) error

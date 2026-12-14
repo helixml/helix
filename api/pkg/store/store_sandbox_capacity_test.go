@@ -175,6 +175,11 @@ func TestSandboxPlacementOptOutPersistence(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, gpu.SandboxPlacementDisabled)
 	require.False(t, gpu.SandboxPlacementDisabledByRunner)
+	require.NoError(t, store.SetSandboxPlacementDisabledByRunner(ctx, "gpu", true))
+	gpu, err = store.GetSandboxInstance(ctx, "gpu")
+	require.NoError(t, err)
+	require.True(t, gpu.SandboxPlacementDisabledByRunner)
+	require.NoError(t, store.SetSandboxPlacementDisabledByRunner(ctx, "gpu", false))
 
 	// A runner cannot set the admin flag via its registration body.
 	require.NoError(t, store.RegisterSandboxInstance(ctx, &types.SandboxInstance{ID: "other", Status: "online", SandboxPlacementDisabled: true}))

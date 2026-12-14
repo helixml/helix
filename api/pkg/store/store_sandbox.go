@@ -35,6 +35,13 @@ func (s *PostgresStore) SetSandboxPlacementDisabled(ctx context.Context, id stri
 	return nil
 }
 
+func (s *PostgresStore) SetSandboxPlacementDisabledByRunner(ctx context.Context, id string, disabled bool) error {
+	return s.gdb.WithContext(ctx).
+		Model(&types.SandboxInstance{}).
+		Where("id = ?", id).
+		Update("sandbox_placement_disabled_by_runner", disabled).Error
+}
+
 // UpdateSandboxHeartbeat updates a sandbox's heartbeat data
 func (s *PostgresStore) UpdateSandboxHeartbeat(ctx context.Context, id string, req *types.SandboxHeartbeatRequest, defaultMaxSandboxes int) error {
 	if req.MaxSandboxes < -1 {
