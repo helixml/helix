@@ -1,5 +1,5 @@
 import { describe, expect, it, vi, beforeEach } from 'vitest'
-import { render } from '@testing-library/react'
+import { render, waitFor } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 
 import ExternalAgentDesktopViewer from './ExternalAgentDesktopViewer'
@@ -76,9 +76,9 @@ describe('ExternalAgentDesktopViewer wake signal', () => {
     }
   }
 
-  it('does not fire on first mount into running', () => {
+  it('does not fire on first mount into running', async () => {
     renderAt('running')
-    expect(latestWake()).toBe(0)
+    await waitFor(() => expect(latestWake()).toBe(0))
   })
 
   it('fires once on running → starting → running (the fixed restart path)', () => {

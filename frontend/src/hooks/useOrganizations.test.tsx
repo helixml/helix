@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { renderHook, waitFor } from '@testing-library/react'
+import { act, renderHook, waitFor } from '@testing-library/react'
 
 // vi.mock is hoisted above imports, so mock state lives in mutable objects.
 const mockRouterState = { name: 'org_chat', params: {} as Record<string, string> }
@@ -11,6 +11,7 @@ const mockV1OrganizationsDetail = vi.fn()
 const mockV1OrganizationsMembersDetail = vi.fn()
 const mockV1OrganizationsRolesDetail = vi.fn()
 const mockV1OrganizationsTeamsDetail = vi.fn()
+const mockV1OrganizationsTeamsMembersDetail = vi.fn()
 
 vi.mock('./useApi', () => ({
   default: () => ({
@@ -20,7 +21,7 @@ vi.mock('./useApi', () => ({
       v1OrganizationsMembersDetail: mockV1OrganizationsMembersDetail,
       v1OrganizationsRolesDetail: mockV1OrganizationsRolesDetail,
       v1OrganizationsTeamsDetail: mockV1OrganizationsTeamsDetail,
-      v1OrganizationsTeamsMembersDetail: vi.fn(),
+      v1OrganizationsTeamsMembersDetail: mockV1OrganizationsTeamsMembersDetail,
     }),
   }),
 }))
@@ -54,6 +55,14 @@ const httpError = (status: number) =>
   Object.assign(new Error(`Request failed with status code ${status}`), {
     response: { status },
   })
+
+const deferred = <T,>() => {
+  let resolve!: (value: T) => void
+  const promise = new Promise<T>((next) => {
+    resolve = next
+  })
+  return { promise, resolve }
+}
 
 /** The signed-in user is a member of exactly one org. */
 const MY_ORG = { id: 'org_mine', name: 'mr-tester-org1', member: true }
@@ -182,6 +191,50 @@ describe('useOrganizations loadOrganization error handling', () => {
     mockRouterState.name = 'org_chat'
     mockRouterState.params = { org_id: 'mr-tester-org1' }
     setupOrgList([MY_ORG, { id: 'org_other', name: 'other-org', member: true }])
+  })
+
+  it('starts independent organization detail requests concurrently', async () => {
+    mockRouterState.params = {}
+    const orgDetail = deferred<{ data: typeof MY_ORG }>()
+    mockV1OrganizationsDetail.mockReturnValue(orgDetail.promise)
+
+    const { result } = renderHook(() => useOrganizations())
+    const loading = result.current.loadOrganization(MY_ORG.id)
+
+    expect(mockV1OrganizationsDetail).toHaveBeenCalledWith(MY_ORG.id)
+    expect(mockV1OrganizationsMembersDetail).toHaveBeenCalledWith(MY_ORG.id)
+    expect(mockV1OrganizationsRolesDetail).toHaveBeenCalledWith(MY_ORG.id)
+    expect(mockV1OrganizationsTeamsDetail).toHaveBeenCalledWith(MY_ORG.id)
+
+    await act(async () => {
+      orgDetail.resolve({ data: MY_ORG })
+      await loading
+    })
+
+    expect(result.current.organization).toMatchObject(MY_ORG)
+  })
+
+  it('recovers once when all parallel organization reads are refused', async () => {
+    mockRouterState.params = {}
+    const denied = httpError(403)
+    mockV1OrganizationsDetail.mockRejectedValue(denied)
+    mockV1OrganizationsMembersDetail.mockRejectedValue(denied)
+    mockV1OrganizationsRolesDetail.mockRejectedValue(denied)
+    mockV1OrganizationsTeamsDetail.mockRejectedValue(denied)
+
+    const { result } = renderHook(() => useOrganizations())
+    await act(async () => {
+      await result.current.loadOrganization(MY_ORG.id)
+    })
+
+    expect(mockV1OrganizationsDetail).toHaveBeenCalledTimes(1)
+    expect(mockV1OrganizationsMembersDetail).toHaveBeenCalledTimes(1)
+    expect(mockV1OrganizationsRolesDetail).toHaveBeenCalledTimes(1)
+    expect(mockV1OrganizationsTeamsDetail).toHaveBeenCalledTimes(1)
+    expect(mockV1OrganizationsTeamsMembersDetail).not.toHaveBeenCalled()
+    expect(mockNavigate).toHaveBeenCalledTimes(1)
+    expect(mockNavigate).toHaveBeenCalledWith('orgs')
+    expect(result.current.organization).toBeUndefined()
   })
 
   // Membership can be revoked between the list load and the detail load.

@@ -1,4 +1,4 @@
-import React, { useContext } from 'react'
+import React, { useContext, useEffect } from 'react'
 import {
   AppsContext,
   IAppsContext,
@@ -7,6 +7,13 @@ import {
 // Simple hook that returns the apps context value
 export const useApps = (): IAppsContext => {
   const apps = useContext(AppsContext)
+  const loadScope = apps.loadScope
+
+  useEffect(() => {
+    if (!loadScope) return
+    void apps.ensureAppsLoaded()
+  }, [loadScope])
+
   return apps
 }
 

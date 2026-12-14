@@ -1,4 +1,4 @@
-import React, { FC, useState, useEffect, useMemo, useCallback } from "react";
+import React, { FC, lazy, Suspense, useState, useEffect, useMemo, useCallback } from "react";
 import { useQuery } from "@tanstack/react-query";
 import Box from "@mui/material/Box";
 import Button from "@mui/material/Button";
@@ -39,11 +39,7 @@ import {
 
 import Page from "../components/system/Page";
 import SpecTaskKanbanBoard from "../components/tasks/SpecTaskKanbanBoard";
-import ProjectAuditTrail from "../components/tasks/ProjectAuditTrail";
-import TabsView from "../components/tasks/TabsView";
-import PreviewPanel from "../components/app/PreviewPanel";
 import SpecTasksMobileBottomNav from "../components/tasks/SpecTasksMobileBottomNav";
-import NewSpecTaskForm from "../components/tasks/NewSpecTaskForm";
 import { SESSION_TYPE_TEXT } from "../types";
 import { useStreaming } from "../contexts/streaming";
 import { TypesSession, TypesSpecTask } from "../api/api";
@@ -82,6 +78,23 @@ import ProjectMembersBar from "../components/project/ProjectMembersBar";
 import ProjectAccessDenied from "../components/project/ProjectAccessDenied";
 import { registerNewTaskShortcut } from "../components/tasks/specTaskKeyboardShortcuts";
 import ProjectTaskLaunchAccessAlert from "../components/tasks/ProjectTaskLaunchAccessAlert";
+
+const NewSpecTaskForm = lazy(() => import("../components/tasks/NewSpecTaskForm"));
+const PreviewPanel = lazy(() => import("../components/app/PreviewPanel"));
+const ProjectAuditTrail = lazy(() => import("../components/tasks/ProjectAuditTrail"));
+const TabsView = lazy(() => import("../components/tasks/TabsView"));
+
+const SectionLoadingFallback = ({ label }: { label: string }) => (
+  <Box
+    role="status"
+    sx={{ flex: 1, minHeight: 160, display: "grid", placeItems: "center" }}
+  >
+    <Stack direction="row" spacing={1.5} alignItems="center">
+      <CircularProgress size={24} />
+      <Typography color="text.secondary">{label}</Typography>
+    </Stack>
+  </Box>
+);
 
 const SpecTasksPage: FC = () => {
   const account = useAccount();
@@ -265,6 +278,7 @@ const SpecTasksPage: FC = () => {
     const saved = localStorage.getItem("helix_chat_panel_open");
     return saved === "true";
   });
+  const [chatPanelLoaded, setChatPanelLoaded] = useState(chatPanelOpen);
   const [chatInputValue, setChatInputValue] = useState("");
   const [chatSession, setChatSession] = useState<TypesSession | undefined>();
   const [chatIsSearchMode, setChatIsSearchMode] = useState(false);
@@ -518,6 +532,7 @@ const SpecTasksPage: FC = () => {
 
   const handleOpenChatPanel = useCallback(() => {
     setCreateDialogOpen(false);
+    setChatPanelLoaded(true);
     setChatPanelOpen(true);
     setChatInputValue("");
   }, []);
@@ -1203,28 +1218,31 @@ const SpecTasksPage: FC = () => {
               />
             )}
             {viewMode === "workspace" && (
-              <TabsView
-                projectId={projectId}
-                tasks={tasksData || []}
-                onCreateTask={handleOpenCreateDialog}
-                onRefresh={() => setRefreshTrigger((prev) => prev + 1)}
-                initialTaskId={openTaskId}
-                initialDesktopId={openDesktopId}
-                initialReviewId={openReviewId}
-                exploratorySessionId={exploratorySessionData?.id}
-              />
+              <Suspense fallback={<SectionLoadingFallback label="Loading workspace..." />}>
+                <TabsView
+                  projectId={projectId}
+                  tasks={tasksData || []}
+                  onCreateTask={handleOpenCreateDialog}
+                  onRefresh={() => setRefreshTrigger((prev) => prev + 1)}
+                  initialTaskId={openTaskId}
+                  initialDesktopId={openDesktopId}
+                  initialReviewId={openReviewId}
+                  exploratorySessionId={exploratorySessionData?.id}
+                />
+              </Suspense>
             )}
             {viewMode === "audit" && (
-              <ProjectAuditTrail
-                projectId={projectId || ""}
-                onTaskClick={(taskId) => {
-                  // Navigate to task detail page
-                  account.orgNavigate("project-task-detail", {
-                    id: projectId,
-                    taskId,
-                  });
-                }}
-              />
+              <Suspense fallback={<SectionLoadingFallback label="Loading audit trail..." />}>
+                <ProjectAuditTrail
+                  projectId={projectId || ""}
+                  onTaskClick={(taskId) => {
+                    account.orgNavigate("project-task-detail", {
+                      id: projectId,
+                      taskId,
+                    });
+                  }}
+                />
+              </Suspense>
             )}
           </Box>
           </Paywall>
@@ -1254,13 +1272,15 @@ const SpecTasksPage: FC = () => {
           }}
         >
           {createDialogOpen && projectId && (
-            <NewSpecTaskForm
-              projectId={projectId}
-              onTaskCreated={handleTaskCreated}
-              onClose={() => setCreateDialogOpen(false)}
-              showHeader={true}
-              embedded={false}
-            />
+            <Suspense fallback={<SectionLoadingFallback label="Loading task form..." />}>
+              <NewSpecTaskForm
+                projectId={projectId}
+                onTaskCreated={handleTaskCreated}
+                onClose={() => setCreateDialogOpen(false)}
+                showHeader={true}
+                embedded={false}
+              />
+            </Suspense>
           )}
         </Box>
 
@@ -1406,7 +1426,9 @@ const SpecTasksPage: FC = () => {
                   width: "100%",
                 }}
               >
-                <PreviewPanel
+                {chatPanelLoaded && (
+                  <Suspense fallback={<SectionLoadingFallback label="Loading project chat..." />}>
+                    <PreviewPanel
                   appId={projectManagerAppId}
                   loading={chatLoading}
                   name={
@@ -1436,7 +1458,9 @@ const SpecTasksPage: FC = () => {
                   noBackground={true}
                   fullWidth={true}
                   hideHeader={true}
-                />
+                    />
+                  </Suspense>
+                )}
               </Box>
             </Box>
           </Box>

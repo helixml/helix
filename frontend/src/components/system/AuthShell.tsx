@@ -1,4 +1,7 @@
+import { Suspense } from 'react'
 import type { IApplicationRoute } from '../../router'
+import Box from '@mui/material/Box'
+import CircularProgress from '@mui/material/CircularProgress'
 import CssBaseline from '@mui/material/CssBaseline'
 import { AccountContextProvider } from '../../contexts/account'
 import { LoadingContextProvider } from '../../contexts/loading'
@@ -32,10 +35,24 @@ function AuthContent({ appRoute }: { appRoute: IApplicationRoute }) {
 
   return (
     <>
-      {appRoute.render()}
+      <Suspense fallback={<AuthPageLoading />}>
+        {appRoute.render()}
+      </Suspense>
       <Snackbar />
       <GlobalLoading />
       {licenseRequired && <LicenseKeyPrompt gracePeriodExpired={gracePeriodExpired} />}
     </>
+  )
+}
+
+function AuthPageLoading() {
+  return (
+    <Box
+      role="status"
+      aria-label="Loading"
+      sx={{ display: 'flex', alignItems: 'center', justifyContent: 'center', minHeight: '100vh' }}
+    >
+      <CircularProgress color="inherit" size={28} />
+    </Box>
   )
 }

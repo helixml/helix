@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { createChunkLoadRecoveryHandler } from './chunkLoadRecovery'
+import { createChunkLoadRecoveryHandler, installChunkLoadRecovery } from './chunkLoadRecovery'
 
 function preloadError(message: string) {
   const event = new Event('vite:preloadError', { cancelable: true })
@@ -115,5 +115,24 @@ describe('chunk load recovery', () => {
 
     expect(error.defaultPrevented).toBe(false)
     expect(reload).not.toHaveBeenCalled()
+  })
+
+  it('installs the window preload error listener', () => {
+    const reload = vi.spyOn(window.location, 'reload').mockImplementation(() => {})
+    const addEventListener = vi.spyOn(window, 'addEventListener')
+    installChunkLoadRecovery()
+    const listener = addEventListener.mock.calls.find(([type]) => type === 'vite:preloadError')?.[1]
+    const firstFailure = preloadError('Failed to fetch /assets/installed-old.js')
+    const repeatedFailure = preloadError('Failed to fetch /assets/installed-old.js')
+
+    window.dispatchEvent(firstFailure)
+    window.dispatchEvent(repeatedFailure)
+
+    expect(firstFailure.defaultPrevented).toBe(true)
+    expect(repeatedFailure.defaultPrevented).toBe(false)
+    expect(reload).toHaveBeenCalledTimes(1)
+    window.removeEventListener('vite:preloadError', listener as EventListener)
+    addEventListener.mockRestore()
+    reload.mockRestore()
   })
 })

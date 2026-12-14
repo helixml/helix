@@ -1,4 +1,5 @@
 import React, { Suspense } from 'react'
+import CircularProgress from '@mui/material/CircularProgress'
 import { RouterProvider } from 'react-router5'
 import router, { useApplicationRoute } from './router'
 import {
@@ -43,8 +44,14 @@ function RouteLoading() {
         position: 'fixed',
         inset: 0,
         background: 'inherit',
+        color: 'inherit',
+        display: 'flex',
+        alignItems: 'center',
+        justifyContent: 'center',
       }}
-    />
+    >
+      <CircularProgress color="inherit" size={28} />
+    </div>
   )
 }
 

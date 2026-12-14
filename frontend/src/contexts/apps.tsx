@@ -2,6 +2,9 @@ import React, { useEffect, createContext, useState, useCallback, useRef, ReactNo
 import useApi from '../hooks/useApi'
 import useAccount from '../hooks/useAccount'
 import useRouter from '../hooks/useRouter'
+import useSnackbar from '../hooks/useSnackbar'
+import { extractErrorMessage } from '../hooks/useErrorCallback'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 
 import {
   IAgentType,
@@ -16,6 +19,8 @@ export interface IAppsContext {
   apps: IApp[],
   app: IApp | undefined,
   loadApps: (query?: IAppsQuery) => Promise<void>,
+  ensureAppsLoaded: () => Promise<void>,
+  loadScope: string,
   loadApp: (id: string, showErrors?: boolean) => Promise<void>,
   setApp: React.Dispatch<React.SetStateAction<IApp | undefined>>,
   createAgent: (params: ICreateAgentParams) => Promise<IApp | undefined>,
@@ -156,6 +161,8 @@ export const AppsContext = createContext<IAppsContext>({
   apps: [],
   app: undefined,
   loadApps: async () => {},
+  ensureAppsLoaded: async () => {},
+  loadScope: '',
   loadApp: async () => {},
   setApp: () => {},
   createAgent: async () => undefined,
@@ -167,9 +174,17 @@ export const AppsContext = createContext<IAppsContext>({
 export const useAppsContext = (): IAppsContext => {
   const api = useApi()
   const account = useAccount()
+  const snackbar = useSnackbar()
+  const queryClient = useQueryClient()
   const mountedRef = useRef(true)
+  const apiRef = useRef(api)
+  apiRef.current = api
+  const appsRequestRef = useRef<{
+    loadScope: string
+    queryKey: readonly [string, string, string]
+    queryFn: () => Promise<IApp[]>
+  }>()
   const router = useRouter()
-  const [ apps, setApps ] = useState<IApp[]>([])
   const [ app, setApp ] = useState<IApp>()
 
    // Check if org slug is set in the URL
@@ -177,39 +192,93 @@ export const useAppsContext = (): IAppsContext => {
 
    let orgLoaded = false
  
+   const loadedOrganization = account.organizationTools.organization
    if (orgSlug === '') {
     orgLoaded = true
-   } else if (account.organizationTools.organization?.id) {
+   } else if (loadedOrganization?.id === orgSlug || loadedOrganization?.name === orgSlug) {
     orgLoaded = true
    }
 
-  const loadApps = useCallback(async () => {
-    if (!orgLoaded) {
-      return
+  const organizationId = account.organizationTools.organization?.id || ''
+  const userId = account.user?.id || ''
+  const loadScope = userId && orgLoaded ? `${userId}:${organizationId || 'personal'}` : ''
+  const appsQueryKey = ['apps-context', userId, organizationId] as const
+  const queryFn = async () => {
+      const result = await api.getApiClient().v1AgentsList({
+        organization_id: organizationId,
+      })
+      return result.data as unknown as IApp[]
+  }
+  const { data: apps = [] } = useQuery({
+    queryKey: appsQueryKey,
+    queryFn,
+    enabled: false,
+  })
+  appsRequestRef.current = { loadScope, queryKey: appsQueryKey, queryFn }
+
+  const reportAppsError = (error: any) => {
+    const status = error?.response?.status
+    if (status !== 401 && status !== 403) {
+      snackbar.error(extractErrorMessage(error) || 'Failed to load agents')
     }
+  }
 
-    const organizationIdParam = account.organizationTools.organization?.id || ''
+  const loadApps = useCallback(async () => {
+    const request = appsRequestRef.current
+    if (!request?.loadScope) return
+    try {
+      await queryClient.fetchQuery({
+        queryKey: request.queryKey,
+        queryFn: request.queryFn,
+        staleTime: 0,
+      })
+    } catch (error) {
+      reportAppsError(error)
+    }
+  }, [])
 
-    const result = await api.get<IApp[]>(`/api/v1/agents`, {
-      params: {
-        organization_id: organizationIdParam,
-      }
-    }, {
-      snackbar: true,
-    })
-
-    setApps(result || [])
-  }, [account.organizationTools.organization, orgLoaded])
+  const ensureAppsLoaded = useCallback(async () => {
+    const request = appsRequestRef.current
+    if (!request?.loadScope) return
+    try {
+      await queryClient.ensureQueryData({
+        queryKey: request.queryKey,
+        queryFn: request.queryFn,
+        revalidateIfStale: true,
+      })
+    } catch (error) {
+      reportAppsError(error)
+    }
+  }, [])
 
   const loadApp = useCallback(async (id: string, showErrors: boolean = true) => {
-    if(!id || !orgLoaded) return
-    const result = await api.get<IApp>(`/api/v1/agents/${id}`, undefined, {
-      snackbar: showErrors,
-    })
-    if(!result || !mountedRef.current) return
+    const request = appsRequestRef.current
+    if (!id || !request?.loadScope) return
+    let result: IApp
+    try {
+      const response = await apiRef.current.getApiClient().v1AgentsDetail(id)
+      result = response.data as unknown as IApp
+    } catch (error) {
+      if (showErrors) reportAppsError(error)
+      return
+    }
+    if(!mountedRef.current) return
+    if (appsRequestRef.current?.loadScope !== request.loadScope) return
     setApp(result)
-    setApps(prevData => prevData.map(a => a.id === id ? result : a))
-  }, [api, orgLoaded])
+    const hadCachedList = queryClient.getQueryData(request.queryKey) !== undefined
+    await queryClient.invalidateQueries({ queryKey: request.queryKey, exact: true })
+    if (hadCachedList) {
+      try {
+        await queryClient.fetchQuery({
+          queryKey: request.queryKey,
+          queryFn: request.queryFn,
+          staleTime: 0,
+        })
+      } catch (error) {
+        reportAppsError(error)
+      }
+    }
+  }, [])
 
   const createAgent = useCallback(async (params: ICreateAgentParams): Promise<IApp | undefined> => {
     try {
@@ -323,21 +392,18 @@ export const useAppsContext = (): IAppsContext => {
     loadApps,
   ])
 
-  // Load initial data when user is available (just like in the sessions context)
   useEffect(() => {
-    if(!account.user) {
-      return
+    return () => {
+      mountedRef.current = false
     }
-    loadApps()
-  }, [
-    account.user,
-    account.organizationTools.organization,
-  ])
+  }, [])
 
   return {
-    apps,
+    apps: loadScope ? apps : [],
     app,    
     loadApps,
+    ensureAppsLoaded,
+    loadScope,
     loadApp,
     setApp,
     createAgent,

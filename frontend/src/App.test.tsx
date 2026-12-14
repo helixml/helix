@@ -42,6 +42,20 @@ describe('App route shells', () => {
     }
   })
 
+  it('shows visible progress while the application shell loads', async () => {
+    state.route = {
+      meta: {},
+      render: () => <div>Application page</div>,
+    }
+
+    render(<App />)
+
+    const loading = screen.getByRole('status', { name: 'Loading' })
+    expect(loading).toBeVisible()
+    expect(screen.getByRole('progressbar')).toBeVisible()
+    expect(await screen.findByTestId('app-shell')).toBeInTheDocument()
+  })
+
   it('keeps auth routes out of the application shell', async () => {
     render(<App />)
 

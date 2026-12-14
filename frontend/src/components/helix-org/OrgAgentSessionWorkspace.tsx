@@ -8,7 +8,7 @@
 // without it the workspace degrades to a plain session viewer, which is what
 // non-org external-agent sessions get.
 
-import { FC, ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { FC, lazy, ReactNode, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import Box from '@mui/material/Box'
 import Alert from '@mui/material/Alert'
 import IconButton from '@mui/material/IconButton'
@@ -41,13 +41,14 @@ import SubagentsPanel from '../session/SubagentsPanel'
 import DiffViewer from '../tasks/DiffViewer'
 import SandboxBrowser from '../tasks/SandboxBrowser'
 import { SandboxIndicatorState } from '../tasks/SandboxStatusIndicator'
-import SpecTaskTerminalDrawer from '../tasks/SpecTaskTerminalDrawer'
 import SpecTaskViewToolbar, { TaskView, toolbarIconButtonSx } from '../tasks/SpecTaskViewToolbar'
 import TaskSessionPlaceholder from '../tasks/TaskSessionPlaceholder'
 import OrgAgentSettingsPane from './OrgAgentSettingsPane'
 import SessionUsagePanel from '../usage/SessionUsagePanel'
 import BotPortrait from './BotPortrait'
 import BotProfile, { botSandboxIndicatorState } from './BotProfile'
+
+const SpecTaskTerminalDrawer = lazy(() => import('../tasks/SpecTaskTerminalDrawer'))
 
 export interface OrgAgentSessionWorkspaceProps {
   sessionId: string
@@ -469,14 +470,22 @@ const OrgAgentSessionWorkspaceContent: FC<OrgAgentSessionWorkspaceProps> = ({
   // The terminal drawer sits under the whole workspace — chat and content
   // alike — exactly as on the spec task page, not inside the right panel.
   const terminalDrawer = terminalOpen && sessionId ? (
-    <SpecTaskTerminalDrawer
-      sessionId={sessionId}
-      running={desktopRunning}
-      height={terminalHeight}
-      onHeightChange={handleTerminalHeight}
-      onClose={() => updateTerminalOpen(false)}
-      onCopyToChat={(text) => onAppendToChat?.(text)}
-    />
+    <Suspense
+      fallback={(
+        <Box role="status" sx={{ height: 64, display: 'grid', placeItems: 'center' }}>
+          <Typography color="text.secondary">Loading terminal...</Typography>
+        </Box>
+      )}
+    >
+      <SpecTaskTerminalDrawer
+        sessionId={sessionId}
+        running={desktopRunning}
+        height={terminalHeight}
+        onHeightChange={handleTerminalHeight}
+        onClose={() => updateTerminalOpen(false)}
+        onCopyToChat={(text) => onAppendToChat?.(text)}
+      />
+    </Suspense>
   ) : null
 
   const activationError = bot?.activation_error

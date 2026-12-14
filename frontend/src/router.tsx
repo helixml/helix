@@ -835,8 +835,11 @@ if (storedOrg) {
 
 export function useApplicationRoute(): IApplicationRoute {
   const { route } = useRoute()
-  const fullRoute = routes.find(r => r.name == route?.name) || NOT_FOUND_ROUTE
-  return fullRoute
+  return getApplicationRoute(route?.name)
+}
+
+export function getApplicationRoute(name?: string): IApplicationRoute {
+  return routes.find(r => r.name === name) || NOT_FOUND_ROUTE
 }
 
 export default router

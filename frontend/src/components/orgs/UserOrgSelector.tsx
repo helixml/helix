@@ -243,9 +243,10 @@ const UserOrgSelector: FC<UserOrgSelectorProps> = ({ sidebarVisible = false }) =
   // Get the current organization from the URL or context
   const currentOrg = account.organizationTools.organization
   const organizations = account.organizationTools.organizations
+  const isAuthenticated = !!account.user
 
   const listOrgs = useMemo(() => {
-    if (!account.user) return []
+    if (!isAuthenticated) return []
     const loadedOrgs = organizations.map((org) => ({
       id: org.id,
       name: org.name,
@@ -253,7 +254,11 @@ const UserOrgSelector: FC<UserOrgSelectorProps> = ({ sidebarVisible = false }) =
       member: org.member,
     }))
     return loadedOrgs.sort((a, b) => Number(a.member === false) - Number(b.member === false))
-  }, [organizations, account.user])
+  }, [organizations, isAuthenticated])
+  const listOrgsKey = listOrgs
+    .map((org) => `${org.id || ''}:${org.name || ''}:${org.member === false ? '0' : '1'}`)
+    .join('|')
+  const routedOrgRef = router.params.org_id || ''
 
   // Fall back to localStorage or first accessible org when no org is selected via URL (e.g. /orgs page)
   const currentOrgSlug = useMemo(() => {
@@ -281,8 +286,15 @@ const UserOrgSelector: FC<UserOrgSelectorProps> = ({ sidebarVisible = false }) =
 
   // Auto-select first org when no org is saved in localStorage
   useEffect(() => {
-    if (!account.user) return
+    if (!isAuthenticated) return
     if (listOrgs.length === 0) return
+    if (routedOrgRef) {
+      const routedOrg = listOrgs.find((org) => org.id === routedOrgRef || org.name === routedOrgRef)
+      if (routedOrg?.name) {
+        localStorage.setItem(SELECTED_ORG_STORAGE_KEY, routedOrg.name)
+      }
+      return
+    }
     const storedOrg = localStorage.getItem(SELECTED_ORG_STORAGE_KEY)
     if (storedOrg) return
     const firstAccessibleOrg = listOrgs.find((org) => org.member !== false)
@@ -290,7 +302,7 @@ const UserOrgSelector: FC<UserOrgSelectorProps> = ({ sidebarVisible = false }) =
     const firstOrgSlug = firstAccessibleOrg.name
     localStorage.setItem(SELECTED_ORG_STORAGE_KEY, firstOrgSlug)
     router.navigate(orgLandingRoute(), orgLandingParams(firstOrgSlug))
-  }, [listOrgs, account.user])
+  }, [listOrgsKey, isAuthenticated, routedOrgRef])
 
   // Handle org select, also remember the last org user has been in
   const handleOrgSelect = (orgSlug: string) => {

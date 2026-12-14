@@ -193,14 +193,14 @@ export function useExecuteAppTrigger(triggerId: string) {
   })
 }
 
-export function useListAppTriggerExecutions(triggerId: string, options?: { offset?: number, limit?: number }) {
+export function useListAppTriggerExecutions(triggerId: string, options?: { offset?: number, limit?: number, enabled?: boolean }) {
   const api = useApi()
   const apiClient = api.getApiClient()
 
   return useQuery({
     queryKey: appTriggerExecutionsQueryKey(triggerId),
     queryFn: () => apiClient.v1TriggersExecutionsDetail(triggerId, { offset: options?.offset ?? 0, limit: options?.limit ?? 100 }),
-    enabled: !!triggerId,
+    enabled: !!triggerId && (options?.enabled ?? true),
     refetchInterval: 5000
   })
 }

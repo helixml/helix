@@ -1,5 +1,7 @@
 import React, {
   FC,
+  lazy,
+  Suspense,
   useState,
   useMemo,
   ReactNode,
@@ -17,30 +19,14 @@ import MuiSnackbar from "@mui/material/Snackbar";
 import { useDetectLocalProviders, useListProviders } from "../services/providersService";
 
 import Sidebar from "../components/system/Sidebar";
-import ProjectChatSidebar from "../components/session/ProjectChatSidebar";
-import FilesSidebar from "../components/files/FilesSidebar";
-import AdminPanelLayout from "../components/admin/AdminPanelLayout";
-import OrgSidebar from "../components/orgs/OrgSidebar";
-import UsageSidebar from "../components/orgs/UsageSidebar";
-import AppSidebar from "../components/app/AppSidebar";
-import ProjectSettingsSidebar from "../components/project/ProjectSettingsSidebar";
-import FullScreenDialog from "../components/dialog/FullScreenDialog";
-import Dashboard from "./Dashboard";
-import ProjectSettings from "./ProjectSettings";
-import AccountDialog from "../components/account/AccountDialog";
-import OAuthConnections from "../components/account/OAuthConnections";
 import { SettingsDialogProvider, useSettingsDialog } from "../contexts/settingsDialog";
 
 import Snackbar from "../components/system/Snackbar";
 import GlobalLoading from "../components/system/GlobalLoading";
 import InstallPWA from "../components/system/InstallPWA";
-import DarkDialog from "../components/dialog/DarkDialog";
-import DialogContent from "@mui/material/DialogContent";
-import IconButton from "@mui/material/IconButton";
-import CloseIcon from "@mui/icons-material/Close";
+import LazyOverlayFallback from "../components/system/LazyOverlayFallback";
 import { LicenseKeyPrompt } from "../components/LicenseKeyPrompt";
 
-import FloatingModal from "../components/admin/FloatingModal";
 import { useFloatingModal } from "../contexts/floatingModal";
 import UserOrgSelector from "../components/orgs/UserOrgSelector";
 import {
@@ -60,9 +46,9 @@ import useThemeConfig from "../hooks/useThemeConfig";
 import useIsBigScreen from "../hooks/useIsBigScreen";
 import useIsPhone from "../hooks/useIsPhone";
 import { isNavigationRouteActive } from "../components/orgs/UserOrgSelector.logic";
-import useApps from "../hooks/useApps";
 import useUserMenuHeight from "../hooks/useUserMenuHeight";
 import useLicenseGate from "../hooks/useLicenseGate";
+import { useGetApp } from "../services/appService";
 import { LIGHT_SIDEBAR_COLORS } from "../styles/themeTokens";
 import { TOOLBAR_HEIGHT } from "../config";
 import { usesFocusedAgentDetails } from "../utils/apps";
@@ -72,174 +58,13 @@ import {
   parseChatSidebarCollapsed,
 } from "../components/session/chatSidebarVisibility";
 
-// Admin and Connected Services are rendered as full-screen dialog overlays
-// so the user stays within their current org-scoped URL
-const SettingsDialogs: FC = () => {
-  const { activeDialog, dialogOptions, closeDialog } = useSettingsDialog()
-  const [adminTab, setAdminTab] = useState('llm_calls')
-  const [adminProviderId, setAdminProviderId] = useState<string | undefined>()
-  const [projectSettingsTab, setProjectSettingsTab] = useState('general')
-
-  // When opening the admin dialog with a specific tab, set it
-  React.useEffect(() => {
-    if (activeDialog === 'admin' && dialogOptions.tab) {
-      setAdminTab(dialogOptions.tab)
-      setAdminProviderId(dialogOptions.tab === 'providers' ? dialogOptions.providerId : undefined)
-    }
-  }, [activeDialog, dialogOptions.providerId, dialogOptions.tab])
-
-  // When opening project settings with a specific tab, set it
-  React.useEffect(() => {
-    if (activeDialog === 'project-settings' && dialogOptions.tab) {
-      setProjectSettingsTab(dialogOptions.tab)
-    }
-  }, [activeDialog, dialogOptions.tab])
-
-  // Reset tabs when dialog closes
-  React.useEffect(() => {
-    if (!activeDialog) {
-      setAdminTab('llm_calls')
-      setAdminProviderId(undefined)
-      setProjectSettingsTab('general')
-    }
-  }, [activeDialog])
-
-  // Sync admin tab to URL so refresh preserves the current tab
-  const handleAdminTabChange = React.useCallback((tab: string) => {
-    setAdminTab(tab)
-    if (tab !== 'providers') {
-      setAdminProviderId(undefined)
-    }
-    const url = new URL(window.location.href)
-    url.searchParams.set('dialog_tab', tab)
-    if (tab !== 'providers') {
-      url.searchParams.delete('dialog_provider_id')
-      url.searchParams.delete('dialog_provider_from')
-      url.searchParams.delete('dialog_provider_to')
-    }
-    window.history.replaceState({}, '', url.toString())
-  }, [])
-
-  const handleAdminProviderChange = React.useCallback((providerId?: string) => {
-    setAdminProviderId(providerId)
-    const url = new URL(window.location.href)
-    if (providerId) {
-      url.searchParams.set('dialog_provider_id', providerId)
-    } else {
-      url.searchParams.delete('dialog_provider_id')
-      url.searchParams.delete('dialog_provider_from')
-      url.searchParams.delete('dialog_provider_to')
-    }
-    window.history.replaceState({}, '', url.toString())
-  }, [])
-
-  // Sync the account tab to URL so refresh and deep links preserve the section
-  const handleAccountTabChange = React.useCallback((tab: string) => {
-    const url = new URL(window.location.href)
-    url.searchParams.set('dialog_tab', tab)
-    window.history.replaceState({}, '', url.toString())
-  }, [])
-
-  // Sync project settings tab to URL
-  const handleProjectSettingsTabChange = React.useCallback((tab: string) => {
-    setProjectSettingsTab(tab)
-    const url = new URL(window.location.href)
-    url.searchParams.set('dialog_tab', tab)
-    window.history.replaceState({}, '', url.toString())
-  }, [])
-
-  return (
-    <>
-      <FullScreenDialog
-        open={activeDialog === 'admin'}
-        onClose={closeDialog}
-        title="Admin Panel"
-      >
-        <AdminPanelLayout activeTab={adminTab} onTabChange={handleAdminTabChange}>
-          <Dashboard
-            tab={adminTab}
-            initialSessionFilter={dialogOptions.sessionFilter}
-            providerId={adminProviderId}
-            onProviderChange={handleAdminProviderChange}
-          />
-        </AdminPanelLayout>
-      </FullScreenDialog>
-      <FullScreenDialog
-        open={activeDialog === 'connected-services'}
-        onClose={closeDialog}
-        title="Connected Services"
-      >
-        <Box sx={{ p: 3 }}>
-          <OAuthConnections />
-        </Box>
-      </FullScreenDialog>
-      <AccountDialog
-        open={activeDialog === 'account'}
-        onClose={closeDialog}
-        initialTab={activeDialog === 'account' ? dialogOptions.tab : undefined}
-        onTabChange={handleAccountTabChange}
-      />
-      {/* Project Settings Dialog */}
-      <DarkDialog
-        open={activeDialog === 'project-settings'}
-        onClose={closeDialog}
-        maxWidth="xl"
-        fullWidth
-        PaperProps={{
-          sx: {
-            height: '90vh',
-            maxHeight: '90vh',
-          },
-        }}
-      >
-        <Box
-          sx={{
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'space-between',
-            px: 3,
-            py: 1.5,
-            flexShrink: 0,
-          }}
-        >
-          <Typography variant="h6" sx={{ fontWeight: 600 }}>
-            Project Settings
-          </Typography>
-          <IconButton
-            onClick={closeDialog}
-            sx={{
-              color: '#A0AEC0',
-              '&:hover': {
-                color: '#F1F1F1',
-                backgroundColor: 'rgba(255, 255, 255, 0.08)',
-              },
-            }}
-          >
-            <CloseIcon />
-          </IconButton>
-        </Box>
-        <DialogContent sx={{ p: 0, display: 'flex', overflow: 'hidden' }}>
-          <Box sx={{ display: 'flex', height: '100%', width: '100%' }}>
-            <Box sx={{
-              width: 240,
-              flexShrink: 0,
-              borderRight: '1px solid rgba(255, 255, 255, 0.1)',
-              overflowY: 'auto',
-              pr: 1,
-            }}>
-              <ProjectSettingsSidebar activeTab={projectSettingsTab as any} onTabChange={handleProjectSettingsTabChange as any} />
-            </Box>
-            <Box sx={{ flex: 1, overflow: 'auto' }}>
-              {dialogOptions.projectId && (
-                <ProjectSettings projectId={dialogOptions.projectId} tab={projectSettingsTab} />
-              )}
-            </Box>
-          </Box>
-        </DialogContent>
-      </DarkDialog>
-    </>
-  )
-}
+const ProjectChatSidebar = lazy(() => import("../components/session/ProjectChatSidebar"));
+const FilesSidebar = lazy(() => import("../components/files/FilesSidebar"));
+const OrgSidebar = lazy(() => import("../components/orgs/OrgSidebar"));
+const UsageSidebar = lazy(() => import("../components/orgs/UsageSidebar"));
+const AppSidebar = lazy(() => import("../components/app/AppSidebar"));
+const FloatingModal = lazy(() => import("../components/admin/FloatingModal"));
+const SettingsDialogs = lazy(() => import("./SettingsDialogs"));
 
 const Layout: FC<{
   children: ReactNode;
@@ -253,8 +78,14 @@ const Layout: FC<{
   const isPhone = useIsPhone();
   const router = useRouter();
   const account = useAccount();
-  const apps = useApps();
   const floatingModal = useFloatingModal();
+  const { activeDialog } = useSettingsDialog();
+  const [settingsDialogsLoaded, setSettingsDialogsLoaded] = useState(!!activeDialog);
+  const isAgentRoute = router.name === "org_agent" && !!router.params.app_id;
+  const { data: routedAgentResponse } = useGetApp(router.params.app_id || "", {
+    enabled: isAgentRoute,
+  });
+  const routedAgent = routedAgentResponse?.data;
   const orgId = router.params.org_id || "";
   const sidebarWidthStorageKey = chatSidebarWidthStorageKey(orgId);
   const sidebarCollapsedStorageKey = chatSidebarCollapsedStorageKey(orgId);
@@ -281,7 +112,9 @@ const Layout: FC<{
   const [showVersionBanner, setShowVersionBanner] = useState(true);
   const [showLocalProviderBanner, setShowLocalProviderBanner] = useState(true);
   const { data: detectedProviders } = useDetectLocalProviders(!!account.user && account.admin);
-  const { data: allProviders } = useListProviders({ enabled: !!account.user });
+  const { data: allProviders } = useListProviders({
+    enabled: !!account.user && account.admin,
+  });
   const unconnectedLocal = useMemo(() => {
     if (!detectedProviders || !allProviders) return [];
     return detectedProviders.filter(
@@ -290,6 +123,12 @@ const Layout: FC<{
   }, [detectedProviders, allProviders]);
   const { required: licenseRequired, gracePeriodExpired: licenseGracePeriodExpired } = useLicenseGate();
   const userMenuHeight = useUserMenuHeight();
+
+  useEffect(() => {
+    if (activeDialog) {
+      setSettingsDialogsLoaded(true);
+    }
+  }, [activeDialog]);
 
   useEffect(() => {
     try {
@@ -483,10 +322,7 @@ const Layout: FC<{
   const isConversationRoute = ["org_project-new", "org_chat-task", "org_session", "org_bot_session", "org_new"].includes(
     router.name,
   );
-  const routedAgent = router.params.app_id
-    ? apps.apps.find((candidate) => candidate.id === router.params.app_id)
-    : undefined;
-  const isFocusedAgentRoute = router.name === "org_agent" && (
+  const isFocusedAgentRoute = isAgentRoute && (
     !routedAgent || usesFocusedAgentDetails(routedAgent)
   );
 
@@ -782,7 +618,19 @@ const Layout: FC<{
                   flexDirection: "column",
                 }}
               >
-                <Sidebar userMenuHeight={userMenuHeight}>{sidebarMenu}</Sidebar>
+                <Sidebar userMenuHeight={userMenuHeight}>
+                  <Suspense
+                    fallback={
+                      <Box sx={{ p: 2 }} role="status">
+                        <Typography variant="caption" color="text.secondary">
+                          Loading navigation...
+                        </Typography>
+                      </Box>
+                    }
+                  >
+                    {sidebarMenu}
+                  </Suspense>
+                </Sidebar>
               </Box>
             )}
           </Box>
@@ -915,9 +763,15 @@ const Layout: FC<{
           )
         */}
         {floatingModal.isVisible && account.admin && (
-          <FloatingModal onClose={floatingModal.hideFloatingModal} />
+          <Suspense fallback={<LazyOverlayFallback label="Loading admin tools..." />}>
+            <FloatingModal onClose={floatingModal.hideFloatingModal} />
+          </Suspense>
         )}
-        <SettingsDialogs />
+        {(activeDialog || settingsDialogsLoaded) && (
+          <Suspense fallback={<LazyOverlayFallback label="Loading settings..." />}>
+            <SettingsDialogs />
+          </Suspense>
+        )}
         {/* Floating runner state toggle button disabled
           account.admin && (
             <Box

@@ -1,4 +1,4 @@
-import React, { FC, useState, useEffect, useRef, useMemo, useCallback } from 'react'
+import React, { FC, lazy, Suspense, useState, useEffect, useRef, useMemo, useCallback } from 'react'
 import throttle from 'lodash/throttle'
 import Typography from '@mui/material/Typography'
 import Button from '@mui/material/Button'
@@ -66,13 +66,16 @@ import {
   resolveChatTurnAssistantPreview,
 } from '../components/session/ChatTurnNavigator.logic'
 import { splitSystemPrefix } from '../components/session/CollapsibleSystemPrefix'
-import OrgAgentSessionWorkspace from '../components/helix-org/OrgAgentSessionWorkspace'
 import AgentRestartRequiredBanner from '../components/helix-org/AgentRestartRequiredBanner'
 import { useActivateBot, useHelixOrgBot, useRestartBotAgent, useStopBotAgent } from '../services/helixOrgService'
 import { isBotInstanceSessionMetadata } from '../components/session/ProjectChatSidebar.logic'
 import { mergeStreamingInteraction } from '../components/session/subagentActivity'
 import { deriveSandboxState } from '../components/external-agent/sandboxState'
 import { CHIEF_OF_STAFF_BOT_ID } from '../utils/organizations'
+
+const OrgAgentSessionWorkspace = lazy(
+  () => import('../components/helix-org/OrgAgentSessionWorkspace'),
+)
 
 // Add new interfaces for virtualization
 interface IInteractionBlock {
@@ -1744,7 +1747,14 @@ const Session: FC<SessionProps> = ({ previewMode = false, orgChatView = false, s
         onRestart={() => { if (orgWorkerId) void restartOrgBotAgent.mutateAsync(orgWorkerId) }}
       />
       {isExternalAgent ? (
-        <OrgAgentSessionWorkspace
+        <Suspense
+          fallback={(
+            <Box role="status" sx={{ height: '100%', display: 'grid', placeItems: 'center' }}>
+              <Typography color="text.secondary">Loading agent workspace...</Typography>
+            </Box>
+          )}
+        >
+          <OrgAgentSessionWorkspace
           sessionId={session.data.id || sessionID}
           organizationId={(router.params.org_id as string) || session.data.organization_id || ''}
           bot={orgBot}
@@ -1770,7 +1780,8 @@ const Session: FC<SessionProps> = ({ previewMode = false, orgChatView = false, s
           expandedBotProfile={botProfileExpanded}
         >
           {externalAgentChat}
-        </OrgAgentSessionWorkspace>
+          </OrgAgentSessionWorkspace>
+        </Suspense>
       ) : sessionContent}
     </Page>
   )

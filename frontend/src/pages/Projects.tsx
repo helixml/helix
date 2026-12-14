@@ -1,4 +1,4 @@
-import React, { FC, useState } from "react";
+import React, { FC, lazy, Suspense, useState } from "react";
 import Container from "@mui/material/Container";
 import Box from "@mui/material/Box";
 import Menu from "@mui/material/Menu";
@@ -8,15 +8,8 @@ import SettingsIcon from "@mui/icons-material/Settings";
 import { useQueryClient } from "@tanstack/react-query";
 
 import Page from "../components/system/Page";
-import CreateProjectDialog from "../components/project/CreateProjectDialog";
-import CreateRepositoryDialog from "../components/project/CreateRepositoryDialog";
-import LinkExternalRepositoryDialog from "../components/project/LinkExternalRepositoryDialog";
-import BrowseProvidersDialog from "../components/project/BrowseProvidersDialog";
-import AgentSelectionModal from "../components/project/AgentSelectionModal";
-import SampleProjectWizard from "../components/project/SampleProjectWizard";
+import LazyOverlayFallback from "../components/system/LazyOverlayFallback";
 import ProjectsListView from "../components/project/ProjectsListView";
-import RepositoriesListView from "../components/project/RepositoriesListView";
-import GuidelinesView from "../components/project/GuidelinesView";
 import useAccount from "../hooks/useAccount";
 import useRouter from "../hooks/useRouter";
 import useSnackbar from "../hooks/useSnackbar";
@@ -45,6 +38,29 @@ import type {
   TypesAzureDevOps,
   TypesRepositoryInfo,
 } from "../api/api";
+
+const AgentSelectionModal = lazy(
+  () => import("../components/project/AgentSelectionModal"),
+);
+const BrowseProvidersDialog = lazy(
+  () => import("../components/project/BrowseProvidersDialog"),
+);
+const CreateProjectDialog = lazy(
+  () => import("../components/project/CreateProjectDialog"),
+);
+const CreateRepositoryDialog = lazy(
+  () => import("../components/project/CreateRepositoryDialog"),
+);
+const GuidelinesView = lazy(() => import("../components/project/GuidelinesView"));
+const LinkExternalRepositoryDialog = lazy(
+  () => import("../components/project/LinkExternalRepositoryDialog"),
+);
+const RepositoriesListView = lazy(
+  () => import("../components/project/RepositoriesListView"),
+);
+const SampleProjectWizard = lazy(
+  () => import("../components/project/SampleProjectWizard"),
+);
 
 export function parseCreateProjectConfig(value?: string): TypesCodeAgentExecutionConfig | undefined {
   if (!value) return undefined;
@@ -130,12 +146,17 @@ const Projects: FC = () => {
     null,
   );
   const [createDialogOpen, setCreateDialogOpen] = useState(false);
+  const [createDialogVisited, setCreateDialogVisited] = useState(false);
   const [initialCreateConfig, setInitialCreateConfig] = useState<
     TypesCodeAgentExecutionConfig | undefined
   >();
   const [createRepositoryDialogOpen, setCreateRepositoryDialogOpen] =
     useState(false);
+  const [createRepositoryDialogVisited, setCreateRepositoryDialogVisited] =
+    useState(false);
   const [linkRepositoryDialogOpen, setLinkRepositoryDialogOpen] =
+    useState(false);
+  const [linkRepositoryDialogVisited, setLinkRepositoryDialogVisited] =
     useState(false);
 
   React.useEffect(() => {
@@ -148,6 +169,7 @@ const Projects: FC = () => {
     }
   }, [router.params.create_project_config]);
   const [browseProvidersOpen, setBrowseProvidersOpen] = useState(false);
+  const [browseProvidersVisited, setBrowseProvidersVisited] = useState(false);
   const [repositoryCreating, setRepositoryCreating] = useState(false);
   const [repositoryCreateError, setRepositoryCreateError] = useState("");
   const [linkingFromBrowser, setLinkingFromBrowser] = useState(false);
@@ -164,6 +186,7 @@ const Projects: FC = () => {
 
   // Agent selection modal state for sample project fork
   const [agentModalOpen, setAgentModalOpen] = useState(false);
+  const [agentModalVisited, setAgentModalVisited] = useState(false);
   const [pendingSampleFork, setPendingSampleFork] = useState<{
     sampleId: string;
     sampleName: string;
@@ -172,10 +195,30 @@ const Projects: FC = () => {
 
   // GitHub auth wizard for sample projects that require it (e.g., helix-in-helix)
   const [sampleWizardOpen, setSampleWizardOpen] = useState(false);
+  const [sampleWizardVisited, setSampleWizardVisited] = useState(false);
   const [sampleWizardProject, setSampleWizardProject] = useState<any>(null);
   const [selectedCodeAgentConfigForWizard, setSelectedCodeAgentConfigForWizard] = useState<
     TypesCodeAgentExecutionConfig | undefined
   >(undefined);
+
+  React.useEffect(() => {
+    if (createDialogOpen) setCreateDialogVisited(true);
+  }, [createDialogOpen]);
+  React.useEffect(() => {
+    if (createRepositoryDialogOpen) setCreateRepositoryDialogVisited(true);
+  }, [createRepositoryDialogOpen]);
+  React.useEffect(() => {
+    if (linkRepositoryDialogOpen) setLinkRepositoryDialogVisited(true);
+  }, [linkRepositoryDialogOpen]);
+  React.useEffect(() => {
+    if (browseProvidersOpen) setBrowseProvidersVisited(true);
+  }, [browseProvidersOpen]);
+  React.useEffect(() => {
+    if (agentModalOpen) setAgentModalVisited(true);
+  }, [agentModalOpen]);
+  React.useEffect(() => {
+    if (sampleWizardOpen) setSampleWizardVisited(true);
+  }, [sampleWizardOpen]);
 
   // Pagination for projects
   const [projectsPage, setProjectsPage] = useState(0);
@@ -635,34 +678,38 @@ const Projects: FC = () => {
 
           {/* Repositories View */}
           {currentView === "repositories" && (
-            <RepositoriesListView
-              repositories={repositories}
-              searchQuery={reposSearchQuery}
-              onSearchChange={setReposSearchQuery}
-              page={reposPage}
-              onPageChange={setReposPage}
-              filteredRepositories={filteredRepositories}
-              paginatedRepositories={paginatedRepositories}
-              totalPages={reposTotalPages}
-              onViewRepository={handleViewRepository}
-              onBrowseProviders={() => {
-                if (requireLogin()) setBrowseProvidersOpen(true);
-              }}
-              onLinkExternalRepo={() => {
-                if (requireLogin()) setLinkRepositoryDialogOpen(true);
-              }}
-              onCreateRepo={() => {
-                if (requireLogin()) setCreateRepositoryDialogOpen(true);
-              }}
-            />
+            <Suspense fallback={<CircularProgress size={24} />}>
+              <RepositoriesListView
+                repositories={repositories}
+                searchQuery={reposSearchQuery}
+                onSearchChange={setReposSearchQuery}
+                page={reposPage}
+                onPageChange={setReposPage}
+                filteredRepositories={filteredRepositories}
+                paginatedRepositories={paginatedRepositories}
+                totalPages={reposTotalPages}
+                onViewRepository={handleViewRepository}
+                onBrowseProviders={() => {
+                  if (requireLogin()) setBrowseProvidersOpen(true);
+                }}
+                onLinkExternalRepo={() => {
+                  if (requireLogin()) setLinkRepositoryDialogOpen(true);
+                }}
+                onCreateRepo={() => {
+                  if (requireLogin()) setCreateRepositoryDialogOpen(true);
+                }}
+              />
+            </Suspense>
           )}
 
           {/* Guidelines View */}
           {currentView === "guidelines" && (
-            <GuidelinesView
-              organization={currentOrg}
-              isPersonalWorkspace={!currentOrg}
-            />
+            <Suspense fallback={<CircularProgress size={24} />}>
+              <GuidelinesView
+                organization={currentOrg}
+                isPersonalWorkspace={!currentOrg}
+              />
+            </Suspense>
           )}
 
         </Paywall>
@@ -680,74 +727,80 @@ const Projects: FC = () => {
         </MenuItem>
       </Menu>
 
-      {/* Create Project Dialog */}
-      <CreateProjectDialog
-        open={createDialogOpen}
-        onClose={() => {
-          setCreateDialogOpen(false)
-          setInitialCreateConfig(undefined)
-        }}
-        initialCodeAgentConfig={initialCreateConfig || orgDefaultConfig}
-        repositories={repositories}
-        reposLoading={reposLoading}
-        onCreateRepo={handleCreateRepoForProject}
-        onLinkRepo={handleLinkRepoForProject}
-      />
-
-      <CreateRepositoryDialog
-        open={createRepositoryDialogOpen}
-        onClose={() => {
-          setCreateRepositoryDialogOpen(false);
-          setRepositoryCreateError("");
-        }}
-        onSubmit={handleCreateRepository}
-        isCreating={repositoryCreating}
-        error={repositoryCreateError}
-      />
-
-      <LinkExternalRepositoryDialog
-        open={linkRepositoryDialogOpen}
-        onClose={() => setLinkRepositoryDialogOpen(false)}
-        onSubmit={handleLinkExternalRepository}
-        isCreating={repositoryCreating}
-      />
-
-      <BrowseProvidersDialog
-        open={browseProvidersOpen}
-        onClose={() => setBrowseProvidersOpen(false)}
-        onSelectRepository={handleBrowseSelectRepository}
-        isLinking={linkingFromBrowser}
-      />
-
-      {/* Agent Selection Modal for Sample Project Fork */}
-      <AgentSelectionModal
-        open={agentModalOpen}
-        onClose={() => {
-          setAgentModalOpen(false);
-          setPendingSampleFork(null);
-        }}
-        onSelect={handleAgentSelected}
-        title="Select Task Defaults"
-        description="Choose the coding runtime, credentials, provider, and model for tasks in this project."
-      />
-
-      {/* GitHub Auth Wizard for Sample Projects */}
-      <SampleProjectWizard
-        open={sampleWizardOpen}
-        onClose={() => {
-          setSampleWizardOpen(false);
-          setSampleWizardProject(null);
-        }}
-        onComplete={(projectId) => {
-          setSampleWizardOpen(false);
-          setSampleWizardProject(null);
-          snackbar.success("Project created successfully!");
-          account.orgNavigate("project-specs", { id: projectId });
-        }}
-        sampleProject={sampleWizardProject}
-        organizationId={account.organizationTools.organization?.id}
-        codeAgentConfig={selectedCodeAgentConfigForWizard}
-      />
+      <Suspense fallback={<LazyOverlayFallback label="Loading project tools..." />}>
+        {createDialogVisited && (
+          <CreateProjectDialog
+            open={createDialogOpen}
+            onClose={() => {
+              setCreateDialogOpen(false)
+              setInitialCreateConfig(undefined)
+            }}
+            initialCodeAgentConfig={initialCreateConfig || orgDefaultConfig}
+            repositories={repositories}
+            reposLoading={reposLoading}
+            onCreateRepo={handleCreateRepoForProject}
+            onLinkRepo={handleLinkRepoForProject}
+          />
+        )}
+        {createRepositoryDialogVisited && (
+          <CreateRepositoryDialog
+            open={createRepositoryDialogOpen}
+            onClose={() => {
+              setCreateRepositoryDialogOpen(false);
+              setRepositoryCreateError("");
+            }}
+            onSubmit={handleCreateRepository}
+            isCreating={repositoryCreating}
+            error={repositoryCreateError}
+          />
+        )}
+        {linkRepositoryDialogVisited && (
+          <LinkExternalRepositoryDialog
+            open={linkRepositoryDialogOpen}
+            onClose={() => setLinkRepositoryDialogOpen(false)}
+            onSubmit={handleLinkExternalRepository}
+            isCreating={repositoryCreating}
+          />
+        )}
+        {browseProvidersVisited && (
+          <BrowseProvidersDialog
+            open={browseProvidersOpen}
+            onClose={() => setBrowseProvidersOpen(false)}
+            onSelectRepository={handleBrowseSelectRepository}
+            isLinking={linkingFromBrowser}
+          />
+        )}
+        {agentModalVisited && (
+          <AgentSelectionModal
+            open={agentModalOpen}
+            onClose={() => {
+              setAgentModalOpen(false);
+              setPendingSampleFork(null);
+            }}
+            onSelect={handleAgentSelected}
+            title="Select Task Defaults"
+            description="Choose the coding runtime, credentials, provider, and model for tasks in this project."
+          />
+        )}
+        {sampleWizardVisited && (
+          <SampleProjectWizard
+            open={sampleWizardOpen}
+            onClose={() => {
+              setSampleWizardOpen(false);
+              setSampleWizardProject(null);
+            }}
+            onComplete={(projectId) => {
+              setSampleWizardOpen(false);
+              setSampleWizardProject(null);
+              snackbar.success("Project created successfully!");
+              account.orgNavigate("project-specs", { id: projectId });
+            }}
+            sampleProject={sampleWizardProject}
+            organizationId={account.organizationTools.organization?.id}
+            codeAgentConfig={selectedCodeAgentConfigForWizard}
+          />
+        )}
+      </Suspense>
 
     </Page>
   );

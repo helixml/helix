@@ -1,4 +1,4 @@
-import React, { FC, useState, useEffect, useCallback, useRef, useMemo } from "react";
+import React, { FC, lazy, Suspense, useState, useEffect, useCallback, useRef, useMemo } from "react";
 import Box from "@mui/material/Box";
 import Button from "@mui/material/Button";
 import Typography from "@mui/material/Typography";
@@ -11,12 +11,9 @@ import TaskSessionPlaceholder from "../tasks/TaskSessionPlaceholder";
 import ChatIcon from "@mui/icons-material/Chat";
 import ChevronRightIcon from "@mui/icons-material/ChevronRight";
 
-import DesktopStreamViewer from "./DesktopStreamViewer";
 import { isMobileOrTablet } from "../../utils/isMobileOrTablet";
 import ScreenshotViewer from "./ScreenshotViewer";
 import SandboxDropZone from "./SandboxDropZone";
-import EmbeddedSessionView from "../session/EmbeddedSessionView";
-import RobustPromptInput from "../common/RobustPromptInput";
 import { optimisticallyMarkSessionStarting } from "../../utils/optimisticSessionStarting";
 import useApi from "../../hooks/useApi";
 import useLightTheme from "../../hooks/useLightTheme";
@@ -26,40 +23,11 @@ import { SESSION_TYPE_TEXT } from "../../types";
 import { Api } from "../../api/api";
 import { useQueryClient } from "@tanstack/react-query";
 import { GET_SESSION_QUERY_KEY, useGetSession } from "../../services/sessionService";
-import { deriveSandboxState } from "./sandboxState";
+import { useSandboxState } from "./useSandboxState";
 
-// Hook to track sandbox container state for external agent sessions
-// Exported for use in SpecTaskDetailContent.tsx toolbar buttons
-// Uses React Query (useGetSession) for automatic deduplication — multiple components
-// polling the same sessionId share a single network request.
-export const useSandboxState = (sessionId: string, enabled: boolean = true) => {
-  const { data: sessionResponse } = useGetSession(sessionId, {
-    enabled: enabled && !!sessionId,
-    refetchInterval: 3000, // Poll every 3 seconds
-  });
-
-  const { sandboxState, statusMessage, hasDesktopLifecycleState } = useMemo(
-    () => deriveSandboxState(sessionResponse?.data?.config),
-    [sessionResponse?.data],
-  );
-
-  // Backend now returns 'starting' state for recently-created containers
-  // Include 'loading' in isStarting to prevent DesktopStreamViewer from mounting
-  // before we know the real state (avoids mount/unmount flicker)
-  const isRunning = sandboxState === "running";
-  const isStarting = sandboxState === "starting" || sandboxState === "loading";
-  // Show "paused" only if container was previously running but is now absent
-  const isPaused = sandboxState === "absent";
-
-  return {
-    sandboxState,
-    isRunning,
-    isPaused,
-    isStarting,
-    statusMessage,
-    hasDesktopLifecycleState,
-  };
-};
+const DesktopStreamViewer = lazy(() => import("./DesktopStreamViewer"));
+const EmbeddedSessionView = lazy(() => import("../session/EmbeddedSessionView"));
+const RobustPromptInput = lazy(() => import("../common/RobustPromptInput"));
 
 interface ExternalAgentDesktopViewerProps {
   sessionId: string;
@@ -200,6 +168,7 @@ const ExternalAgentDesktopViewer: FC<ExternalAgentDesktopViewerProps> = ({
   }, [hasEverBeenRunning, isPaused, mode, sessionId]);
   // Session panel state
   const [sessionPanelOpen, setSessionPanelOpen] = useState(defaultPanelOpen);
+  const [sessionPanelLoaded, setSessionPanelLoaded] = useState(defaultPanelOpen);
   // Track uploaded file paths to append to prompt input (uses unique key to trigger append)
   const [uploadedFilePath, setUploadedFilePath] = useState<
     string | undefined
@@ -696,7 +665,14 @@ const ExternalAgentDesktopViewer: FC<ExternalAgentDesktopViewerProps> = ({
             position: "relative",
           }}
         >
-          <DesktopStreamViewer
+          <Suspense
+            fallback={(
+              <Box role="status" sx={{ height: "100%", display: "grid", placeItems: "center" }}>
+                <CircularProgress size={24} />
+              </Box>
+            )}
+          >
+            <DesktopStreamViewer
             sessionId={sessionId}
             sandboxId={sandboxId}
             width={displayWidth}
@@ -712,7 +688,8 @@ const ExternalAgentDesktopViewer: FC<ExternalAgentDesktopViewerProps> = ({
             // Signal wake-ups so the viewer resets its reconnect retry budget when the
             // session is woken (via message send or "Start Desktop") after going to sleep.
             wakeSignal={wakeSignal}
-          />
+            />
+          </Suspense>
 
           {/* Reconnecting overlay - shown when state changes but stream stays mounted */}
           {showReconnectingOverlay && (
@@ -791,7 +768,10 @@ const ExternalAgentDesktopViewer: FC<ExternalAgentDesktopViewerProps> = ({
               }
             >
               <IconButton
-                onClick={() => setSessionPanelOpen(!sessionPanelOpen)}
+                onClick={() => {
+                  setSessionPanelLoaded(true);
+                  setSessionPanelOpen(!sessionPanelOpen);
+                }}
                 sx={{
                   position: "absolute",
                   right: sessionPanelOpen ? SESSION_PANEL_WIDTH + 8 : 8,
@@ -815,7 +795,7 @@ const ExternalAgentDesktopViewer: FC<ExternalAgentDesktopViewerProps> = ({
       </SandboxDropZone>
 
       {/* Collapsible session panel */}
-      {showSessionPanel && (
+      {showSessionPanel && sessionPanelLoaded && (
         <Collapse
           in={sessionPanelOpen}
           orientation="horizontal"
@@ -844,14 +824,17 @@ const ExternalAgentDesktopViewer: FC<ExternalAgentDesktopViewerProps> = ({
                 flexDirection: "column",
               }}
             >
-              <EmbeddedSessionView sessionId={sessionId} />
+              <Suspense fallback={<CircularProgress size={24} sx={{ m: "auto" }} />}>
+                <EmbeddedSessionView sessionId={sessionId} />
+              </Suspense>
             </Box>
 
             {/* Prompt input */}
             <Box
               sx={{ p: 2, borderTop: 1, borderColor: "divider", flexShrink: 0 }}
             >
-              <RobustPromptInput
+              <Suspense fallback={<CircularProgress size={24} />}>
+                <RobustPromptInput
                 sessionId={sessionId}
                 specTaskId={specTaskId}
                 projectId={projectId}
@@ -866,7 +849,8 @@ const ExternalAgentDesktopViewer: FC<ExternalAgentDesktopViewerProps> = ({
                 steeringSupported={!!sessionForCancel?.data?.config?.agent_steering_supported}
                 enableSandboxCompletions
                 showContextUsage
-              />
+                />
+              </Suspense>
             </Box>
           </Box>
         </Collapse>

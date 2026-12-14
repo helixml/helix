@@ -1,5 +1,7 @@
 import React, {
   FC,
+  lazy,
+  Suspense,
   useState,
   useEffect,
   useCallback,
@@ -45,9 +47,8 @@ import {
   TypesSpecTaskStatus,
   TypesSpecTaskExecutionConfigUpdateRequest,
 } from "../../api/api";
-import ExternalAgentDesktopViewer, {
-  useSandboxState,
-} from "../external-agent/ExternalAgentDesktopViewer";
+import ExternalAgentDesktopViewer from "../external-agent/ExternalAgentDesktopViewer";
+import { useSandboxState } from "../external-agent/useSandboxState";
 import DiffViewer from "./DiffViewer";
 import TaskSessionPlaceholder from "./TaskSessionPlaceholder";
 import PlanningDocumentsPlaceholder from "./PlanningDocumentsPlaceholder";
@@ -157,7 +158,6 @@ import SpecTaskViewToolbar, {
 
 import { getAutoOpenedSpecTasks, addAutoOpenedSpecTask } from "../../lib/specTaskAutoOpen";
 import { loadPanelLayout, savePanelLayout } from "../../lib/panelLayoutStorage";
-import SpecTaskTerminalDrawer from "./SpecTaskTerminalDrawer";
 import {
   loadSpecTaskContentPanelOpen,
   resolveSpecTaskChatDefaultLayout,
@@ -189,6 +189,8 @@ import {
   shouldLoadSpecTaskDesignReviews,
 } from "./specTaskPlanningWorkspace";
 import { SESSION_TYPE_TEXT } from "../../types";
+
+const SpecTaskTerminalDrawer = lazy(() => import("./SpecTaskTerminalDrawer"));
 
 const SPEC_TASK_CHAT_PANEL_IDS = ["spec-task-chat", "spec-task-content"] as const;
 const SPEC_TASK_CHAT_LAYOUT_KEY = "helix.specTaskChat.layout";
@@ -3460,14 +3462,22 @@ const SpecTaskDetailContent: FC<SpecTaskDetailContentProps> = ({
       </Box>
 
       {terminalDrawerState.open && activeSessionId && (
-        <SpecTaskTerminalDrawer
-          sessionId={activeSessionId}
-          running={isDesktopRunning}
-          height={terminalDrawerState.height}
-          onHeightChange={setTerminalDrawerHeight}
-          onClose={closeTerminalDrawer}
-          onCopyToChat={copyTerminalSelectionToChat}
-        />
+        <Suspense
+          fallback={(
+            <Box role="status" sx={{ height: 64, display: "grid", placeItems: "center" }}>
+              <Typography color="text.secondary">Loading terminal...</Typography>
+            </Box>
+          )}
+        >
+          <SpecTaskTerminalDrawer
+            sessionId={activeSessionId}
+            running={isDesktopRunning}
+            height={terminalDrawerState.height}
+            onHeightChange={setTerminalDrawerHeight}
+            onClose={closeTerminalDrawer}
+            onCopyToChat={copyTerminalSelectionToChat}
+          />
+        </Suspense>
       )}
 
       {/* Display change on a running desktop */}
