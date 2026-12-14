@@ -41,6 +41,26 @@ describe("SpecTaskViewToolbar", () => {
     expect(screen.getByRole("button", { name: "Usage view" })).toBeInTheDocument();
   });
 
+  it("switches chat, split, and task layouts from one control", () => {
+    const onWorkspaceLayoutChange = vi.fn();
+    render(
+      <SpecTaskViewToolbar
+        currentView="desktop"
+        onViewChange={vi.fn()}
+        hasSession
+        workspaceLayout="split"
+        onWorkspaceLayoutChange={onWorkspaceLayoutChange}
+      />,
+    );
+
+    expect(screen.getByRole("button", { name: "Split view" })).toHaveAttribute("aria-pressed", "true");
+    fireEvent.click(screen.getByRole("button", { name: "Chat only" }));
+    fireEvent.click(screen.getByRole("button", { name: "Task only" }));
+
+    expect(onWorkspaceLayoutChange).toHaveBeenNthCalledWith(1, "chat");
+    expect(onWorkspaceLayoutChange).toHaveBeenNthCalledWith(2, "task");
+  });
+
   it("keeps every view inline on a wide screen", () => {
     render(
       <SpecTaskViewToolbar currentView="chat" onViewChange={vi.fn()} hasSession showChatTab />,

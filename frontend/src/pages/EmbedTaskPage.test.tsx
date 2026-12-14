@@ -5,6 +5,7 @@ import EmbedTaskPage from './EmbedTaskPage'
 
 const mocks = vi.hoisted(() => ({
   query: { data: undefined as unknown, isLoading: false, error: null as unknown },
+  detailProps: vi.fn(),
 }))
 
 vi.mock('react-router5', () => ({
@@ -18,7 +19,10 @@ vi.mock('../services/specTaskService', () => ({
 }))
 
 vi.mock('../components/tasks/SpecTaskDetailContent', () => ({
-  default: () => <div>task workspace</div>,
+  default: (props: unknown) => {
+    mocks.detailProps(props)
+    return <div>task workspace</div>
+  },
 }))
 
 vi.mock('../components/session/AgentChat', () => ({
@@ -47,5 +51,9 @@ describe('EmbedTaskPage', () => {
     render(<EmbedTaskPage />)
 
     expect(screen.getByText('task workspace')).toBeTruthy()
+    expect(mocks.detailProps).toHaveBeenCalledWith(expect.objectContaining({
+      allowContentCollapse: true,
+      hideControls: true,
+    }))
   })
 })

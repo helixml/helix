@@ -14,6 +14,7 @@ import {
   BarChart3,
   Bot,
   CloudUpload,
+  Columns2,
   EllipsisVertical,
   Files,
   FileText,
@@ -47,6 +48,8 @@ export type TaskView =
   | "usage"
   | "details";
 
+export type WorkspaceLayout = "chat" | "split" | "task";
+
 /**
  * How much room the toolbar has. Derived from the toolbar's own measured width
  * (not the viewport) because in split view the toolbar only occupies the right
@@ -54,8 +57,8 @@ export type TaskView =
  */
 export type ToolbarDensity = "comfortable" | "compact" | "tight";
 
-const COMPACT_BELOW = 660;
-const TIGHT_BELOW = 460;
+const COMPACT_BELOW = 900;
+const TIGHT_BELOW = 700;
 
 export function toolbarDensityForWidth(width: number): ToolbarDensity {
   // Before the first measurement assume the roomiest layout; wrapping covers
@@ -204,6 +207,10 @@ export interface SpecTaskViewToolbarProps {
   /** Restore a collapsed chat panel (split-view layouts only). */
   onRestoreSplit?: () => void;
 
+  workspaceLayout?: WorkspaceLayout;
+  onWorkspaceLayoutChange?: (layout: WorkspaceLayout) => void;
+  statusIndicator?: ReactNode;
+
   /** Extra items appended to the overflow menu (Share, Clone, …). */
   renderMenuItems?: (closeMenu: () => void) => ReactNode;
 
@@ -250,6 +257,9 @@ const SpecTaskViewToolbar: React.FC<SpecTaskViewToolbarProps> = ({
   onUpload,
   uploadBusy,
   onRestoreSplit,
+  workspaceLayout,
+  onWorkspaceLayoutChange,
+  statusIndicator,
   renderMenuItems,
   onCollapsePanel,
   onClosePanel,
@@ -377,7 +387,7 @@ const SpecTaskViewToolbar: React.FC<SpecTaskViewToolbarProps> = ({
         display: "flex",
         alignItems: "center",
         justifyContent: "space-between",
-        flexWrap: "wrap",
+        flexWrap: "nowrap",
         minWidth: 0,
         px: 1,
         pt: 1,
@@ -453,6 +463,57 @@ const SpecTaskViewToolbar: React.FC<SpecTaskViewToolbarProps> = ({
           flexShrink: 0,
         }}
       >
+        {statusIndicator}
+        {workspaceLayout && onWorkspaceLayoutChange && (
+          <ToggleButtonGroup
+            value={workspaceLayout}
+            exclusive
+            size="small"
+            aria-label="Workspace layout"
+            onChange={(_, layout) => {
+              if (layout) onWorkspaceLayoutChange(layout as WorkspaceLayout);
+            }}
+            sx={{
+              mr: 0.5,
+              flexShrink: 0,
+              "& .MuiToggleButton-root": {
+                width: density === "comfortable" ? 52 : 30,
+                height: 30,
+                minWidth: density === "comfortable" ? 52 : 30,
+                p: 0,
+                gap: 0.5,
+                borderColor: "divider",
+                color: "text.secondary",
+                textTransform: "none",
+                "&.Mui-selected": {
+                  color: "text.primary",
+                  backgroundColor: "action.selected",
+                },
+              },
+            }}
+          >
+            {([
+              { value: "chat", label: "Chat", icon: MessageSquare },
+              { value: "split", label: "Split", icon: Columns2 },
+              { value: "task", label: "Task", icon: PanelRight },
+            ] as const).map(({ value, label, icon: Icon }) => (
+              <ToggleButton
+                key={value}
+                value={value}
+                aria-label={value === "split" ? "Split view" : `${label} only`}
+                title={density === "comfortable" ? undefined : label}
+              >
+                <Icon size={controlIconSize} />
+                {density === "comfortable" && (
+                  <Typography sx={{ fontSize: "0.65rem", lineHeight: 1 }}>
+                    {label}
+                  </Typography>
+                )}
+              </ToggleButton>
+            ))}
+          </ToggleButtonGroup>
+        )}
+
         {keepInline.map((control) => (
           <Tooltip key={control.key} title={control.tooltip ?? control.label}>
             <span style={{ display: "inline-flex" }}>
