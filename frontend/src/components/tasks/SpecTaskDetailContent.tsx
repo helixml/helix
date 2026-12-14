@@ -137,6 +137,7 @@ import useLightTheme from "../../hooks/useLightTheme";
 import {
   ArchiveRestore,
   ChartNoAxesCombined,
+  MonitorPlay,
   PanelLeft,
   PanelRight,
   Wand2,
@@ -462,16 +463,57 @@ const SpecTaskDetailContent: FC<SpecTaskDetailContentProps> = ({
 
   // Chat panel collapse state - when true, uses mobile-style tab layout even on desktop
   const [chatCollapsed, setChatCollapsed] = useState(false);
-  const [contentCollapsed, setContentCollapsed] = useState(false);
   const contentPanelRef = useRef<PanelImperativeHandle>(null);
   const collapseContentAfterSplitRef = useRef(false);
   const [contentPanelPreference, setContentPanelPreference] = useState(() => ({
     taskId,
     open: loadSpecTaskContentPanelOpen(taskId),
   }));
-  const headlessContentPanelOpen = contentPanelPreference.taskId === taskId
+  const contentPanelPreferenceOpen = contentPanelPreference.taskId === taskId
     ? contentPanelPreference.open
     : loadSpecTaskContentPanelOpen(taskId);
+  const preferredContentCollapsed = shouldStartSpecTaskContentPanelCollapsed({
+    allowContentCollapse,
+    collapseAfterSplit: false,
+    isHeadless,
+    isPlanningWorkspace: planningWorkspace,
+    preferenceOpen: contentPanelPreferenceOpen,
+  });
+  const [contentPanelCollapseState, setContentPanelCollapseState] = useState(() => ({
+    taskId,
+    isHeadless,
+    planningWorkspace,
+    preferenceOpen: contentPanelPreferenceOpen,
+    collapsed: preferredContentCollapsed,
+  }));
+  const collapseStateMatchesTask =
+    contentPanelCollapseState.taskId === taskId &&
+    contentPanelCollapseState.isHeadless === isHeadless &&
+    contentPanelCollapseState.planningWorkspace === planningWorkspace &&
+    contentPanelCollapseState.preferenceOpen === contentPanelPreferenceOpen;
+  const contentCollapsed = collapseStateMatchesTask
+    ? contentPanelCollapseState.collapsed
+    : preferredContentCollapsed;
+  const setContentCollapsed = (collapsed: boolean) => {
+    setContentPanelCollapseState({
+      taskId,
+      isHeadless,
+      planningWorkspace,
+      preferenceOpen: contentPanelPreferenceOpen,
+      collapsed,
+    });
+  };
+
+  useEffect(() => {
+    setContentCollapsed(preferredContentCollapsed);
+  }, [
+    allowContentCollapse,
+    contentPanelPreferenceOpen,
+    isHeadless,
+    planningWorkspace,
+    preferredContentCollapsed,
+    taskId,
+  ]);
 
   const [terminalDrawerState, setTerminalDrawerState] = useState(() =>
     loadSpecTaskTerminalDrawerState(taskId),
@@ -605,8 +647,8 @@ const SpecTaskDetailContent: FC<SpecTaskDetailContentProps> = ({
     [currentView, router, syncViewWithUrl],
   );
 
-  const rememberHeadlessContentPanelOpen = (open: boolean) => {
-    if (!isHeadless || !allowContentCollapse) return;
+  const rememberContentPanelOpen = (open: boolean) => {
+    if (!allowContentCollapse) return;
     setContentPanelPreference((current) => (
       current.taskId === taskId && current.open === open
         ? current
@@ -616,7 +658,7 @@ const SpecTaskDetailContent: FC<SpecTaskDetailContentProps> = ({
   };
 
   const collapseContentPanel = () => {
-    rememberHeadlessContentPanelOpen(false);
+    rememberContentPanelOpen(false);
     if (chatCollapsed) {
       collapseContentAfterSplitRef.current = true;
       setContentCollapsed(true);
@@ -633,7 +675,7 @@ const SpecTaskDetailContent: FC<SpecTaskDetailContentProps> = ({
   const showContentPanel = () => {
     const panel = contentPanelRef.current;
     if (!panel) return;
-    rememberHeadlessContentPanelOpen(true);
+    rememberContentPanelOpen(true);
     if (isHeadless) handleViewChange(planningWorkspace ? "plan" : "changes");
     const restoredSize = lastExpandedContentSizeRef.current || 50;
     panel.expand();
@@ -2794,19 +2836,19 @@ const SpecTaskDetailContent: FC<SpecTaskDetailContentProps> = ({
                 collapseAfterSplit: collapseContentAfterSplitRef.current,
                 isHeadless,
                 isPlanningWorkspace: planningWorkspace,
-                headlessPreferenceOpen: headlessContentPanelOpen,
+                preferenceOpen: contentPanelPreferenceOpen,
               }),
             )}
             onLayoutChange={(layout) => {
               if (layout["spec-task-content"] === 0) {
                 collapseContentAfterSplitRef.current = false;
-                rememberHeadlessContentPanelOpen(false);
+                rememberContentPanelOpen(false);
               }
-              // Keep the last useful split separate from the headless panel's
-              // task-specific visibility preference.
+              // Keep the last useful split separate from the task-specific
+              // visibility preference.
               if (layout["spec-task-chat"] > 0 && layout["spec-task-content"] > 0) {
                 lastExpandedContentSizeRef.current = layout["spec-task-content"];
-                rememberHeadlessContentPanelOpen(true);
+                rememberContentPanelOpen(true);
                 savePanelLayout(SPEC_TASK_CHAT_LAYOUT_KEY, layout, SPEC_TASK_CHAT_PANEL_IDS);
               }
             }}
@@ -2887,15 +2929,46 @@ const SpecTaskDetailContent: FC<SpecTaskDetailContentProps> = ({
                   </Box>
                   <SandboxStatusIndicator state={sandboxIndicatorState} />
                   {contentCollapsed ? (
-                    <Tooltip title="Show task panel">
-                      <IconButton
+                    <Tooltip
+                      title={
+                        !isHeadless && (currentView === "desktop" || currentView === "chat")
+                          ? "Desktop stream is paused while hidden"
+                          : "Show task panel"
+                      }
+                    >
+                      <Button
                         size="small"
-                        aria-label="Show task panel"
+                        variant="outlined"
+                        aria-label={
+                          !isHeadless && (currentView === "desktop" || currentView === "chat")
+                            ? "Show desktop panel"
+                            : "Show task panel"
+                        }
                         onClick={showContentPanel}
-                        sx={taskToolbarIconButtonSx}
+                        startIcon={
+                          !isHeadless && (currentView === "desktop" || currentView === "chat")
+                            ? <MonitorPlay size={18} />
+                            : <PanelRight size={18} />
+                        }
+                        sx={{
+                          ml: 0.75,
+                          minWidth: 0,
+                          px: 1,
+                          height: 40,
+                          flexShrink: 0,
+                          whiteSpace: "nowrap",
+                          color: "text.secondary",
+                          borderColor: "divider",
+                          "&:hover": {
+                            color: "text.primary",
+                            borderColor: "text.secondary",
+                          },
+                        }}
                       >
-                        <PanelRight size={18} />
-                      </IconButton>
+                        {!isHeadless && (currentView === "desktop" || currentView === "chat")
+                          ? "Show desktop"
+                          : "Show task panel"}
+                      </Button>
                     </Tooltip>
                   ) : (
                     <Tooltip title="Collapse chat panel">
@@ -2982,7 +3055,10 @@ const SpecTaskDetailContent: FC<SpecTaskDetailContentProps> = ({
               collapsedSize={0}
               panelRef={contentPanelRef}
               onResize={(size) => setContentCollapsed(size.asPercentage === 0)}
-              style={{ overflow: "hidden" }}
+              style={{
+                overflow: "hidden",
+                visibility: contentCollapsed ? "hidden" : "visible",
+              }}
             >
               <Box
                 sx={{
@@ -3056,7 +3132,7 @@ const SpecTaskDetailContent: FC<SpecTaskDetailContentProps> = ({
                     )}
                   </Box>
                 )}
-                {!isHeadless && (currentView === "desktop" || currentView === "chat") &&
+                {!contentCollapsed && !isHeadless && (currentView === "desktop" || currentView === "chat") &&
                   (isTaskCompleted && isDesktopPaused ? (
                     <TaskSessionPlaceholder
                       tone="finished"

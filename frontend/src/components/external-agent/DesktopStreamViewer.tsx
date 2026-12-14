@@ -323,6 +323,7 @@ const DesktopStreamViewer: React.FC<DesktopStreamViewerProps> = ({
   const containerRef = useRef<HTMLDivElement>(null);
   const hiddenInputRef = useRef<HTMLInputElement>(null); // Hidden input for iOS/iPad virtual keyboard
   const streamRef = useRef<WebSocketStream | null>(null); // WebSocket stream instance
+  const connectGenerationRef = useRef(0); // Invalidates async setup when disconnecting or reconnecting
   const retryAttemptRef = useRef(0); // Use ref to avoid closure issues
   const retryTimeoutRef = useRef<NodeJS.Timeout | null>(null); // AlreadyStreaming retry timeout
   const retryIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null); // AlreadyStreaming countdown interval
@@ -860,6 +861,10 @@ const DesktopStreamViewer: React.FC<DesktopStreamViewerProps> = ({
 
   // Connect to stream
   const connect = useCallback(async () => {
+    const connectGeneration = ++connectGenerationRef.current;
+    const isCurrentConnect = () =>
+      connectGenerationRef.current === connectGeneration;
+
     // CRITICAL: Close any existing stream FIRST to prevent duplicate streams
     // This is a belt-and-suspenders check - reconnect() should have called disconnect(),
     // but this ensures we never have two streams active at once even if connect() is
@@ -936,6 +941,7 @@ const DesktopStreamViewer: React.FC<DesktopStreamViewerProps> = ({
         // Try to get from backend config
         try {
           const configResponse = await apiClient.v1ConfigList();
+          if (!isCurrentConnect()) return;
           const configData = configResponse.data as typeof configResponse.data & { streaming_bitrate_mbps?: number };
           if (configData.streaming_bitrate_mbps) {
             streamingBitrateMbps = configData.streaming_bitrate_mbps;
@@ -944,6 +950,7 @@ const DesktopStreamViewer: React.FC<DesktopStreamViewerProps> = ({
             );
           }
         } catch (err) {
+          if (!isCurrentConnect()) return;
           console.warn(
             "[DesktopStreamViewer] Failed to fetch streaming bitrate config, using default:",
             err,
@@ -986,6 +993,7 @@ const DesktopStreamViewer: React.FC<DesktopStreamViewerProps> = ({
         "[DesktopStreamViewer] Detecting WebCodecs supported codecs...",
       );
       const supportedFormats = await getWebCodecsSupportedVideoFormats();
+      if (!isCurrentConnect()) return;
       console.log(
         "[DesktopStreamViewer] WebCodecs supported formats:",
         supportedFormats,
@@ -1512,6 +1520,7 @@ const DesktopStreamViewer: React.FC<DesktopStreamViewerProps> = ({
 
       setStatus("Stream connected");
     } catch (err: any) {
+      if (!isCurrentConnect()) return;
       const errorMsg = err.message || "Failed to initialize stream";
       console.error("Stream connection error:", errorMsg);
 
@@ -1559,6 +1568,7 @@ const DesktopStreamViewer: React.FC<DesktopStreamViewerProps> = ({
   // preserveState: if true, don't reset status/isConnecting (used during planned reconnects)
   const disconnect = useCallback(
     (preserveState = false) => {
+      connectGenerationRef.current += 1;
       console.log(
         "[DesktopStreamViewer] disconnect() called, cleaning up stream resources, preserveState:",
         preserveState,
