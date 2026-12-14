@@ -27,6 +27,7 @@
 #   GPU_FLAGS      - docker run hardware flags (--gpus all on nvidia)
 #   DEVICE_FLAGS   - docker run --device flags (NVIDIA DRI nodes on nvidia)
 #   MAX_SANDBOXES  - per-runner sandbox cap (-1 means unlimited)
+#   SANDBOX_PLACEMENT_DISABLED - true for an inference-only runner (default false)
 #
 # When Helix grows multi-profile support these become first-class
 # Provider.Spec fields and the Provider populates the task Environment
@@ -58,6 +59,7 @@ if [ -z "${GPU_VENDOR:-}" ]; then
   done
 fi
 MAX_SANDBOXES="${MAX_SANDBOXES:--1}"
+SANDBOX_PLACEMENT_DISABLED="${SANDBOX_PLACEMENT_DISABLED:-false}"
 # GPU_FLAGS / DEVICE_FLAGS are unquoted on use - operator-provided
 # strings are tokenised by the shell to become individual docker run args.
 if [ "$GPU_VENDOR" = "neuron" ]; then
@@ -86,7 +88,7 @@ echo "helix_url=$HELIX_URL"
 echo "image=$IMG"
 echo "container_name=$CONTAINER_NAME"
 echo "sandbox_id=$SANDBOX_ID"
-echo "gpu_vendor=$GPU_VENDOR gpu_flags=$GPU_FLAGS device_flags=$DEVICE_FLAGS max_sandboxes=$MAX_SANDBOXES"
+echo "gpu_vendor=$GPU_VENDOR gpu_flags=$GPU_FLAGS device_flags=$DEVICE_FLAGS max_sandboxes=$MAX_SANDBOXES sandbox_placement_disabled=$SANDBOX_PLACEMENT_DISABLED"
 
 # Cleanup on task abort or normal exit. Without this, a YD task cancel
 # leaves the helix-sandbox container running, holding the GPU slot
@@ -185,6 +187,7 @@ sudo docker run --rm --name "$CONTAINER_NAME" \
   -e SANDBOX_INSTANCE_ID="$SANDBOX_ID" \
   -e GPU_VENDOR="$GPU_VENDOR" \
   -e MAX_SANDBOXES="$MAX_SANDBOXES" \
+  -e SANDBOX_PLACEMENT_DISABLED="$SANDBOX_PLACEMENT_DISABLED" \
   ${EXTRA_ENV[@]+"${EXTRA_ENV[@]}"} \
   "$IMG" &
 DOCKER_PID=$!

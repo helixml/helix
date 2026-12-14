@@ -278,6 +278,7 @@ services:
       - SANDBOX_INSTANCE_ID=local
       - RUNNER_TOKEN=${RUNNER_TOKEN-oh-hallo-insecure-token}
       - MAX_SANDBOXES=${MAX_SANDBOXES:--1}
+      - SANDBOX_PLACEMENT_DISABLED=${SANDBOX_PLACEMENT_DISABLED:-false}
       # Hydra multi-Docker isolation (per-scope dockerd for each agent session)
       - HYDRA_ENABLED=${HYDRA_ENABLED:-true}
       - HYDRA_PRIVILEGED_MODE_ENABLED=${HYDRA_PRIVILEGED_MODE_ENABLED:-true}
@@ -384,6 +385,7 @@ services:
       - SANDBOX_INSTANCE_ID=local
       - RUNNER_TOKEN=${RUNNER_TOKEN-oh-hallo-insecure-token}
       - MAX_SANDBOXES=${MAX_SANDBOXES:--1}
+      - SANDBOX_PLACEMENT_DISABLED=${SANDBOX_PLACEMENT_DISABLED:-false}
       # Hydra multi-Docker isolation (per-scope dockerd for each agent session)
       - HYDRA_ENABLED=${HYDRA_ENABLED:-true}
       - HYDRA_PRIVILEGED_MODE_ENABLED=${HYDRA_PRIVILEGED_MODE_ENABLED:-true}
@@ -485,6 +487,7 @@ services:
       - SANDBOX_INSTANCE_ID=local
       - RUNNER_TOKEN=${RUNNER_TOKEN-oh-hallo-insecure-token}
       - MAX_SANDBOXES=${MAX_SANDBOXES:--1}
+      - SANDBOX_PLACEMENT_DISABLED=${SANDBOX_PLACEMENT_DISABLED:-false}
       # Hydra multi-Docker isolation (per-scope dockerd for each agent session)
       - HYDRA_ENABLED=${HYDRA_ENABLED:-true}
       - HYDRA_PRIVILEGED_MODE_ENABLED=${HYDRA_PRIVILEGED_MODE_ENABLED:-true}
@@ -580,6 +583,7 @@ services:
       - SANDBOX_INSTANCE_ID=local
       - RUNNER_TOKEN=${RUNNER_TOKEN-oh-hallo-insecure-token}
       - MAX_SANDBOXES=${MAX_SANDBOXES:--1}
+      - SANDBOX_PLACEMENT_DISABLED=${SANDBOX_PLACEMENT_DISABLED:-false}
       # Hydra multi-Docker isolation (per-scope dockerd for each agent session)
       - HYDRA_ENABLED=${HYDRA_ENABLED:-true}
       - HYDRA_PRIVILEGED_MODE_ENABLED=${HYDRA_PRIVILEGED_MODE_ENABLED:-true}

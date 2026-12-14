@@ -83,6 +83,8 @@ spec:
                   fieldPath: metadata.name
             - name: MAX_SANDBOXES
               value: {{ .Values.sandbox.maxSandboxes | quote }}
+            - name: SANDBOX_PLACEMENT_DISABLED
+              value: {{ .Values.sandbox.placementDisabled | default false | quote }}
 
             # Helix hostname for display
             - name: HELIX_HOSTNAME
