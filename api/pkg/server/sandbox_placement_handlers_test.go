@@ -1,11 +1,14 @@
 package server
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"testing"
 
 	"github.com/gorilla/mux"
+	"github.com/helixml/helix/api/pkg/config"
+	"github.com/helixml/helix/api/pkg/inferencerouter"
 	"github.com/helixml/helix/api/pkg/store"
 	"github.com/helixml/helix/api/pkg/types"
 	"github.com/stretchr/testify/require"
@@ -74,4 +77,35 @@ func TestSetSandboxPlacement_Validation(t *testing.T) {
 	mockStore.EXPECT().SetSandboxPlacementDisabled(gomock.Any(), "missing", true).Return(store.ErrNotFound)
 	rec = serveRegistry(router, http.MethodPut, "/sandboxes/missing/placement", `{"disabled":true}`)
 	require.Equal(t, http.StatusNotFound, rec.Code)
+}
+
+// Inference routing is independent of sandbox placement: a heartbeat from an
+// inference-only runner (either flag) still keeps it routable for its
+// profile's models, and the placement flag reaches the store unchanged.
+func TestHeartbeatFromInferenceOnlyRunnerStaysRoutable(t *testing.T) {
+	ctrl := gomock.NewController(t)
+	mockStore := store.NewMockStore(ctrl)
+	mockStore.EXPECT().UpdateSandboxHeartbeat(gomock.Any(), "gpu-1", gomock.Any(), gomock.Any()).
+		DoAndReturn(func(_ context.Context, _ string, req *types.SandboxHeartbeatRequest, _ int) error {
+			require.True(t, req.SandboxPlacementDisabled)
+			return nil
+		})
+	mockStore.EXPECT().GetRunnerAssignment(gomock.Any(), "gpu-1").
+		Return(&types.RunnerAssignment{RunnerID: "gpu-1", ProfileID: "prof-1"}, nil)
+	mockStore.EXPECT().GetRunnerProfile(gomock.Any(), "prof-1").
+		Return(&types.RunnerProfile{ID: "prof-1", Models: []types.ProfileModel{{Name: "qwen-test"}}}, nil)
+
+	apiServer := &HelixAPIServer{
+		Store:           mockStore,
+		Cfg:             &config.ServerConfig{SandboxMaxDevContainers: -1},
+		inferenceRouter: inferencerouter.NewRouter(),
+	}
+	router := newSandboxRegistryTestRouter(apiServer, &registryTestRunner)
+	rec := serveRegistry(router, http.MethodPost, "/sandboxes/gpu-1/heartbeat",
+		`{"sandbox_placement_disabled":true,"profile_status":"running"}`)
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+
+	picked, err := apiServer.inferenceRouter.PickRunner("qwen-test")
+	require.NoError(t, err)
+	require.Equal(t, "gpu-1", picked.ID)
 }

@@ -48,9 +48,13 @@ type SandboxInstanceInfo struct {
 	// Hardware reported by the sandbox heartbeat — drives the admin UI's
 	// per-runner architecture display so an operator can pick a compatible
 	// profile. InstanceType is empty on bare-metal hosts (e.g. prime).
-	InstanceType string            `json:"instance_type,omitempty"` // e.g. "inf2.8xlarge"
-	GPUVendor    string            `json:"gpu_vendor,omitempty"`    // nvidia | amd | neuron
-	GPUs         []types.GPUStatus `json:"gpus,omitempty"`          // per-accelerator inventory
+	InstanceType string `json:"instance_type,omitempty"` // e.g. "inf2.8xlarge"
+	GPUVendor    string `json:"gpu_vendor,omitempty"`    // nvidia | amd | neuron
+	// Inference-only state: admin toggle and runner SANDBOX_PLACEMENT_DISABLED.
+	SandboxPlacementDisabled         bool              `json:"sandbox_placement_disabled"`
+	SandboxPlacementDisabledByRunner bool              `json:"sandbox_placement_disabled_by_runner"`
+	ActiveSandboxes                  int               `json:"active_sandboxes"`
+	GPUs                             []types.GPUStatus `json:"gpus,omitempty"` // per-accelerator inventory
 }
 
 // DevContainerWithClients extends DevContainerResponse with connected clients and video stats
@@ -151,6 +155,10 @@ func (apiServer *HelixAPIServer) getAgentSandboxesDebug(rw http.ResponseWriter, 
 			ProfileError:    sb.ProfileError,
 			InstanceType:    sb.InstanceType,
 			GPUVendor:       sb.GPUVendor,
+
+			SandboxPlacementDisabled:         sb.SandboxPlacementDisabled,
+			SandboxPlacementDisabledByRunner: sb.SandboxPlacementDisabledByRunner,
+			ActiveSandboxes:                  sb.ActiveSandboxes,
 		}
 		// jsonb columns deserialise as []byte; unmarshal best-effort.
 		if len(sb.ServiceHealth) > 0 {

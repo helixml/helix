@@ -37,8 +37,8 @@ import (
 // they place on CPU-only hosts happily. Callers should surface it as a 4xx —
 // it is a property of the deployment's hardware, not a transient failure.
 var ErrNoDisplayCapableHost = errors.New(
-	"this deployment has no sandbox host with a display/render node, so desktop runtimes are unavailable; " +
-		"use a headless runtime, or add a sandbox host with a GPU")
+	"this deployment has no sandbox host with a display/render node accepting new sandboxes, so desktop runtimes are unavailable; " +
+		"use a headless runtime, add a sandbox host with a GPU, or re-enable placement on a runner marked inference only")
 
 // RecoveryTeardownUnconfirmedError means automatic recovery could not confirm
 // that Hydra removed the old container, so the sandbox row remains authoritative.
