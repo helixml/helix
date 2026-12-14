@@ -24,6 +24,8 @@ type fakeGoldenBuilds struct {
 	rows map[string]*types.SandboxCacheState
 	// sandboxNoGoldenCache makes every sandbox report GoldenCacheUnavailable.
 	sandboxNoGoldenCache bool
+	// placementDisabled marks every sandbox inference only.
+	placementDisabled bool
 }
 
 func (f *fakeGoldenBuilds) get(projectID, sandboxID string) *types.SandboxCacheState {
@@ -49,7 +51,7 @@ func (f *fakeGoldenBuilds) install(m *store.MockStore) {
 		func(_ context.Context, id string) (*types.SandboxInstance, error) {
 			f.mu.Lock()
 			defer f.mu.Unlock()
-			return &types.SandboxInstance{ID: id, Status: "online", GoldenCacheUnavailable: f.sandboxNoGoldenCache}, nil
+			return &types.SandboxInstance{ID: id, Status: "online", GoldenCacheUnavailable: f.sandboxNoGoldenCache, SandboxPlacementDisabled: f.placementDisabled}, nil
 		}).AnyTimes()
 	m.EXPECT().UpdateGoldenBuild(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).DoAndReturn(
 		func(_ context.Context, projectID, sandboxID string, update func(*types.SandboxCacheState) bool) (*types.SandboxCacheState, error) {
@@ -157,8 +159,12 @@ func (s *GoldenBuildServiceSuite) SetupTest() {
 
 	s.store.EXPECT().GetProject(gomock.Any(), "prj_test").DoAndReturn(
 		func(context.Context, string) (*types.Project, error) { return s.project, nil }).AnyTimes()
-	s.store.EXPECT().ListSandboxInstances(gomock.Any()).Return(
-		[]*types.SandboxInstance{{ID: "sb_1", Status: "online"}}, nil).AnyTimes()
+	s.store.EXPECT().ListSandboxInstances(gomock.Any()).DoAndReturn(
+		func(context.Context) ([]*types.SandboxInstance, error) {
+			s.builds.mu.Lock()
+			defer s.builds.mu.Unlock()
+			return []*types.SandboxInstance{{ID: "sb_1", Status: "online", SandboxPlacementDisabled: s.builds.placementDisabled}}, nil
+		}).AnyTimes()
 	s.store.EXPECT().GetSession(gomock.Any(), gomock.Any()).Return(
 		&types.Session{Metadata: types.SessionMetadata{ExternalAgentStatus: "running", GoldenBuild: true}}, nil).AnyTimes()
 }
@@ -294,6 +300,34 @@ func (s *GoldenBuildServiceSuite) TestBuildFailsFastOnSandboxWithoutGoldenCache(
 
 	row := s.waitFor("failed", func(r *types.SandboxCacheState) bool { return r.Status == types.GoldenBuildStatusFailed })
 	assert.Contains(s.T(), row.Error, "/container-docker")
+	s.assertNoStart()
+}
+
+// Inference-only runners never host sandboxes, so no cache is built there.
+func (s *GoldenBuildServiceSuite) TestTriggerSkipsPlacementDisabledSandboxes() {
+	s.builds.placementDisabled = true
+
+	s.service.TriggerGoldenBuild(context.Background(), s.project)
+	assert.Nil(s.T(), s.builds.get("prj_test", "sb_1"))
+
+	err := s.service.TriggerManualGoldenBuild(context.Background(), s.project)
+	require.Error(s.T(), err)
+	assert.Contains(s.T(), err.Error(), "inference only")
+	assert.Nil(s.T(), s.builds.get("prj_test", "sb_1"))
+}
+
+// A retry of a build claimed before the runner was marked inference only
+// fails instead of building a cache that would never be used.
+func (s *GoldenBuildServiceSuite) TestBuildFailsOnPlacementDisabledSandbox() {
+	s.allowBuildStarts(s.service)
+	s.builds.placementDisabled = true
+	// startBuild (also used by the reconcile retry path) does not filter.
+	claimed, _, err := s.service.startBuild(context.Background(), s.project, "sb_1", triggerNew)
+	require.NoError(s.T(), err)
+	require.True(s.T(), claimed)
+
+	row := s.waitFor("failed", func(r *types.SandboxCacheState) bool { return r.Status == types.GoldenBuildStatusFailed })
+	assert.Contains(s.T(), row.Error, "inference only")
 	s.assertNoStart()
 }
 
