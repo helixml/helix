@@ -26,7 +26,6 @@ import {
   MessageSquare,
   MonitorPlay,
   PanelBottom,
-  PanelRight,
   GitCompare,
   Play,
   RotateCw,
@@ -111,8 +110,8 @@ const VIEW_TABS: ViewTab[] = [
 ];
 
 /**
- * Which primary tabs fit inline. Keeps the order, always keeps Chat and the
- * active tab, and folds the rest into More from the end. `room` of 0 means
+ * Which primary tabs fit inline. Keeps the order, prefers the active tab and
+ * then Chat, and folds the rest into More from the end. `room` of 0 means
  * "not measured yet": everything stays inline for that first frame.
  */
 export function fitPrimaryTabs<T extends { value: TaskView }>(
@@ -123,14 +122,14 @@ export function fitPrimaryTabs<T extends { value: TaskView }>(
   if (room <= 0) return { inline: tabs, folded: [] };
   const capacity = Math.max(1, Math.floor((room + TAB_GAP) / (TAB_WIDTH + TAB_GAP)));
   if (tabs.length <= capacity) return { inline: tabs, folded: [] };
-  const keep = new Set<TaskView>();
-  for (const tab of tabs) {
-    if (tab.value === "chat" || tab.value === currentView) keep.add(tab.value);
-  }
-  for (const tab of tabs) {
-    if (keep.size >= capacity) break;
-    keep.add(tab.value);
-  }
+  // Priority: the active view, then Chat, then the rest in order — never more
+  // than fit, so the tab group cannot overflow into the trailing cluster.
+  const priority = [
+    ...tabs.filter((tab) => tab.value === currentView),
+    ...tabs.filter((tab) => tab.value === "chat" && tab.value !== currentView),
+    ...tabs.filter((tab) => tab.value !== "chat" && tab.value !== currentView),
+  ];
+  const keep = new Set<TaskView>(priority.slice(0, capacity).map((tab) => tab.value));
   return {
     inline: tabs.filter((tab) => keep.has(tab.value)),
     folded: tabs.filter((tab) => !keep.has(tab.value)),
@@ -230,8 +229,12 @@ export interface SpecTaskViewToolbarProps {
   /** Extra items appended to the overflow menu (Share, Clone, …). */
   renderMenuItems?: (closeMenu: () => void) => ReactNode;
 
-  /** Trailing control: collapse the content panel. Takes precedence over close. */
-  onCollapsePanel?: () => void;
+  /**
+   * Render only the trailing cluster (status, actions, desktop controls,
+   * overflow menu, layout) for a host header, without the view tabs. Used in
+   * Chat only, where the workspace pane and its header are hidden.
+   */
+  headerOnly?: boolean;
   /** Trailing control: close the task view. */
   onClosePanel?: () => void;
   /** Label for the "details" view; org agents call it Settings. */
@@ -277,7 +280,7 @@ const SpecTaskViewToolbar: React.FC<SpecTaskViewToolbarProps> = ({
   onWorkspaceLayoutChange,
   statusIndicator,
   renderMenuItems,
-  onCollapsePanel,
+  headerOnly = false,
   onClosePanel,
   detailsLabel,
 }) => {
@@ -289,7 +292,9 @@ const SpecTaskViewToolbar: React.FC<SpecTaskViewToolbarProps> = ({
   const isPhone = useIsPhone();
   const [toolbarRef, toolbarWidth] = useElementWidth<HTMLDivElement>();
   const [trailingRef, trailingWidth] = useElementWidth<HTMLDivElement>();
-  const density = toolbarDensityForWidth(toolbarWidth);
+  // A host header gives no width to measure against: keep the primary desktop
+  // control inline and fold the rest into the overflow menu.
+  const density: ToolbarDensity = headerOnly ? "compact" : toolbarDensityForWidth(toolbarWidth);
 
   const availableTabs = VIEW_TABS
     .map((t) => (t.value === "details" && detailsLabel ? { ...t, label: detailsLabel } : t))
@@ -397,8 +402,13 @@ const SpecTaskViewToolbar: React.FC<SpecTaskViewToolbarProps> = ({
     <Box
       ref={toolbarRef}
       role="toolbar"
-      aria-label="Workspace"
-      sx={{
+      aria-label={headerOnly ? "Task controls" : "Workspace"}
+      sx={headerOnly ? {
+        display: "flex",
+        alignItems: "center",
+        flexWrap: "nowrap",
+        flexShrink: 0,
+      } : {
         display: "flex",
         alignItems: "center",
         justifyContent: "space-between",
@@ -416,6 +426,7 @@ const SpecTaskViewToolbar: React.FC<SpecTaskViewToolbarProps> = ({
         gap: 1,
       }}
     >
+      {!headerOnly && (
       <Box sx={{ display: "flex", alignItems: "center", gap: 0.25, minWidth: 0, flexShrink: 1 }}>
         <ToggleButtonGroup
           value={currentView}
@@ -453,6 +464,7 @@ const SpecTaskViewToolbar: React.FC<SpecTaskViewToolbarProps> = ({
           </Tooltip>
         )}
       </Box>
+      )}
 
       <Box
         ref={trailingRef}
@@ -502,18 +514,7 @@ const SpecTaskViewToolbar: React.FC<SpecTaskViewToolbarProps> = ({
             <WorkspaceLayoutMenu value={workspaceLayout} onChange={onWorkspaceLayoutChange} />
           )}
 
-          {onCollapsePanel ? (
-            <Tooltip title="Collapse workspace">
-              <IconButton
-                size="small"
-                aria-label="Collapse workspace"
-                onClick={onCollapsePanel}
-                sx={workspaceIconButtonSx}
-              >
-                <PanelRight size={18} />
-              </IconButton>
-            </Tooltip>
-          ) : onClosePanel && !isPhone ? (
+          {onClosePanel && !isPhone ? (
             <Tooltip title="Close">
               <IconButton
                 size="small"

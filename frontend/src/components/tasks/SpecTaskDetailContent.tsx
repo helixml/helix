@@ -149,7 +149,6 @@ import {
   ACTION_BUTTON_SX,
   NEUTRAL_ACTION_BUTTON_SX,
 } from "../../styles/actionButtons";
-import WorkspaceLayoutMenu from "./WorkspaceLayoutMenu";
 import SpecTaskViewToolbar, {
   TaskView,
   ToolbarDensity,
@@ -2804,8 +2803,9 @@ const SpecTaskDetailContent: FC<SpecTaskDetailContentProps> = ({
     ? { workspaceLayout, onWorkspaceLayoutChange: handleWorkspaceLayoutChange }
     : {};
   const taskStatusIndicator = <SandboxStatusIndicator state={sandboxIndicatorState} />;
-  const renderWorkspaceToolbar = () => (
+  const renderWorkspaceToolbar = (headerOnly = false) => (
     <SpecTaskViewToolbar
+      headerOnly={headerOnly}
       currentView={currentView}
       onViewChange={handleViewChange}
       hasSession
@@ -2989,20 +2989,10 @@ const SpecTaskDetailContent: FC<SpecTaskDetailContentProps> = ({
                       );
                     })()}
                   </Box>
-                  {/* Chat only: the workspace header is hidden, so its global
-                      status, task actions and layout control come here. */}
-                  {contentCollapsed && (
-                    <Box sx={{ display: "flex", alignItems: "center", gap: 1, flexShrink: 0 }}>
-                      <Box sx={{ display: "flex", alignItems: "center", gap: 0.75 }}>
-                        {taskStatusIndicator}
-                        {renderTaskActions("inline", "compact")}
-                      </Box>
-                      <WorkspaceLayoutMenu
-                        value={workspaceLayout}
-                        onChange={handleWorkspaceLayoutChange}
-                      />
-                    </Box>
-                  )}
+                  {/* Chat only: the workspace header is hidden, so its status,
+                      task actions, desktop controls, overflow menu and layout
+                      control come here. */}
+                  {contentCollapsed && renderWorkspaceToolbar(true)}
                   </Box>
                 )}
                 <AgentChat

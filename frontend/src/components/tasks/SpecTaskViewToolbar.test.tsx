@@ -66,21 +66,58 @@ describe("SpecTaskViewToolbar", () => {
     expect(more).toHaveTextContent("Files");
   });
 
-  it("hides the desktop view for a headless task and keeps panel collapse available", () => {
-    const collapse = vi.fn();
+  it("hides the desktop view for a headless task", () => {
     render(
       <SpecTaskViewToolbar
         currentView="changes"
         onViewChange={vi.fn()}
         hasSession
         showDesktop={false}
-        onCollapsePanel={collapse}
       />,
     );
 
     expect(screen.queryByRole("button", { name: "Desktop view" })).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "Collapse workspace" }));
-    expect(collapse).toHaveBeenCalledOnce();
+  });
+
+  it("renders every control but no view tabs as a host header in Chat only", () => {
+    const onToggleTerminal = vi.fn();
+    render(
+      <SpecTaskViewToolbar
+        currentView="desktop"
+        onViewChange={vi.fn()}
+        hasSession
+        headerOnly
+        statusIndicator={<span>status</span>}
+        renderActions={() => <button type="button">PR: #7</button>}
+        onToggleTerminal={onToggleTerminal}
+        showStop
+        onStop={vi.fn()}
+        showRestart
+        onRestart={vi.fn()}
+        showKeepAlive
+        onToggleKeepAlive={vi.fn()}
+        showUpload
+        onUpload={vi.fn()}
+        renderMenuItems={() => <li role="menuitem">Clone Task</li>}
+        workspaceLayout="chat"
+        onWorkspaceLayoutChange={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByRole("toolbar", { name: "Task controls" })).toBeInTheDocument();
+    expect(screen.queryByRole("group", { name: "Workspace views" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /^More views/ })).not.toBeInTheDocument();
+    expect(screen.getByText("status")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "PR: #7" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Stop desktop" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Layout: Chat only" })).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "More actions" }));
+    for (const item of ["Terminal", "Restart agent session", "Keep Alive OFF", "Upload files to sandbox", "Clone Task"]) {
+      expect(screen.getByRole("menuitem", { name: item })).toBeInTheDocument();
+    }
+    fireEvent.click(screen.getByRole("menuitem", { name: "Terminal" }));
+    expect(onToggleTerminal).toHaveBeenCalledOnce();
   });
 
   it("offers the usage view only when the page asks for it", () => {
@@ -186,6 +223,12 @@ describe("fitPrimaryTabs", () => {
 
   it("keeps everything inline before the first measurement", () => {
     expect(fitPrimaryTabs(tabs, "browser", 0).folded).toEqual([]);
+  });
+
+  it("keeps only the active view when a single tab fits", () => {
+    const { inline, folded } = fitPrimaryTabs(tabs, "plan", 60);
+    expect(inline.map((t) => t.value)).toEqual(["plan"]);
+    expect(folded.map((t) => t.value)).toEqual(["chat", "desktop", "browser", "changes"]);
   });
 
   it("keeps chat and the active view, then fills in order", () => {

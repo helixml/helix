@@ -8,6 +8,7 @@ import Tooltip from '@mui/material/Tooltip'
 import { FolderGit2, GitBranch, GitPullRequest, Kanban } from 'lucide-react'
 
 import useSnackbar from '../../hooks/useSnackbar'
+import { copyTextToClipboard } from '../../utils/clipboard'
 import type { TypesGitRepository, TypesRepoPR } from '../../api/api'
 import { workspaceIconButtonSx } from './WorkspaceLayoutMenu'
 
@@ -111,7 +112,9 @@ const TaskChatMetadata: FC<TaskChatMetadataProps> = ({
             aria-label={`Copy working branch ${branchName}`}
             onClick={() => {
               close()
-              void navigator.clipboard?.writeText(branchName).then(
+              // The shared helper falls back to execCommand outside secure
+              // contexts, and reports a real failure instead of staying silent.
+              copyTextToClipboard(branchName).then(
                 () => snackbar.success('Branch name copied'),
                 () => snackbar.error('Could not copy the branch name'),
               )

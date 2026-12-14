@@ -263,5 +263,10 @@ describe("SpecTaskDetailContent panel lifecycle", () => {
     );
     expect(screen.getByRole("button", { name: "Layout: Chat only" })).toBeInTheDocument();
     expect(screen.getByTestId("task-actions")).toBeInTheDocument();
+    // Desktop controls and the overflow menu stay reachable without leaving Chat only.
+    expect(screen.getByRole("toolbar", { name: "Task controls" })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "More actions" }));
+    expect(screen.getByRole("menuitem", { name: "Terminal" })).toBeInTheDocument();
+    expect(screen.getByRole("menuitem", { name: "Mark done" })).toBeInTheDocument();
   });
 });

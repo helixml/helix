@@ -39,7 +39,6 @@ import DiffViewer from '../tasks/DiffViewer'
 import SandboxBrowser from '../tasks/SandboxBrowser'
 import SandboxStatusIndicator, { SandboxIndicatorState } from '../tasks/SandboxStatusIndicator'
 import SpecTaskViewToolbar, { TaskView, WorkspaceLayout } from '../tasks/SpecTaskViewToolbar'
-import WorkspaceLayoutMenu from '../tasks/WorkspaceLayoutMenu'
 import TaskSessionPlaceholder from '../tasks/TaskSessionPlaceholder'
 import OrgAgentSettingsPane from './OrgAgentSettingsPane'
 import SessionUsagePanel from '../usage/SessionUsagePanel'
@@ -269,8 +268,9 @@ const OrgAgentSessionWorkspaceContent: FC<OrgAgentSessionWorkspaceProps> = ({
     showContentPanel()
   }
 
-  const toolbar = () => (
+  const toolbar = (headerOnly = false) => (
     <SpecTaskViewToolbar
+      headerOnly={headerOnly}
       currentView={view}
       onViewChange={handleViewChange}
       hasSession={!!sessionId}
@@ -461,12 +461,12 @@ const OrgAgentSessionWorkspaceContent: FC<OrgAgentSessionWorkspaceProps> = ({
           }}
         >
           {bot ? <BotProfile bot={bot} expanded={expandedBotProfile} /> : <Box />}
-          {/* Chat only: the workspace header is hidden, so its status and
-              layout control come here, as on a task. */}
+          {/* Chat only: the workspace header is hidden, so its status,
+              desktop controls, overflow menu and layout control come here,
+              as on a task. */}
           {contentCollapsed && (
             <Box sx={{ position: bot ? 'absolute' : 'static', top: 8, right: 8, display: 'flex', alignItems: 'center', gap: 1, flexShrink: 0 }}>
-              {hasLifecycle && !bot && <SandboxStatusIndicator state={indicatorState} />}
-              <WorkspaceLayoutMenu value={workspaceLayout} onChange={handleWorkspaceLayoutChange} />
+              {toolbar(true)}
             </Box>
           )}
         </Box>

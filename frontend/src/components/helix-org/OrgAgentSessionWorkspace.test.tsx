@@ -288,6 +288,11 @@ describe('OrgAgentSessionWorkspace', () => {
 
     chooseLayout('Chat only')
     expect(screen.getByRole('button', { name: 'Layout: Chat only' })).toBeInTheDocument()
+    // The terminal stays one click away in Chat only.
+    expect(screen.getByRole('toolbar', { name: 'Task controls' })).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'More actions' }))
+    expect(screen.getByRole('menuitem', { name: 'Terminal' })).toBeInTheDocument()
+    fireEvent.keyDown(screen.getByRole('menu'), { key: 'Escape' })
 
     chooseLayout('Side-by-side')
     expect(screen.getByRole('button', { name: 'Layout: Side-by-side' })).toBeInTheDocument()
