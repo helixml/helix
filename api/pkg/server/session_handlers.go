@@ -2441,6 +2441,15 @@ func (s *HelixAPIServer) resumeSession(rw http.ResponseWriter, req *http.Request
 func (s *HelixAPIServer) resumeSessionInternal(ctx context.Context, user *types.User, session *types.Session) (*types.SessionResumeResponse, error) {
 	id := session.ID
 	specTaskID := session.Metadata.SpecTaskID
+	if specTaskID != "" {
+		task, err := s.Store.GetSpecTask(ctx, specTaskID)
+		if err != nil {
+			return nil, fmt.Errorf("load task for resume authorization: %w", err)
+		}
+		if err := s.authorizeSpecTaskExecutionAs(ctx, task, session.Owner); err != nil {
+			return nil, fmt.Errorf("task resume authorization failed: %w", err)
+		}
+	}
 	if err := s.reopenDoneTaskForAgentStart(ctx, specTaskID); err != nil {
 		return nil, err
 	}

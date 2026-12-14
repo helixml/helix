@@ -168,6 +168,7 @@ See [`local-development.md`](./local-development.md) for comprehensive setup ins
 - **[Overview](https://helix.ml/docs)** - Platform introduction
 - **[Getting Started](https://helix.ml/docs)** - Build your first agent
 - **[Manage your backlog on the Kanban board](https://helix.ml/docs)** - Projects and spec tasks
+- **[Task launch project access](./helix-design-docs/design/2026-12-07-task-launch-project-access.md)** - Task execution permissions and self-service project access
 - **[Control Plane Deployment](https://helix.ml/docs)** - Production deployment guide
 - **[Runner Deployment](https://helix.ml/docs)** - GPU runner setup
 - **[API Reference](https://helix.ml/docs)** - REST API documentation

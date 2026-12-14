@@ -126,6 +126,8 @@ func (s *ForegroundThreadHandlerSuite) TestNoopWhenNotConnected_DoesNotAutoStart
 
 	session := &types.Session{ID: sessionID, Owner: user.ID, Metadata: types.SessionMetadata{AgentType: "zed_external", ZedThreadID: "thr-9", SpecTaskID: "spt_x"}}
 	s.store.EXPECT().GetSession(gomock.Any(), sessionID).Return(session, nil).AnyTimes()
+	s.store.EXPECT().GetSpecTask(gomock.Any(), "spt_x").Return(&types.SpecTask{ID: "spt_x", ProjectID: "prj_x"}, nil)
+	s.store.EXPECT().GetProject(gomock.Any(), "prj_x").Return(&types.Project{ID: "prj_x", UserID: user.ID}, nil)
 
 	rr := s.callHandler(sessionID, user)
 	s.Require().Equal(http.StatusOK, rr.Code)

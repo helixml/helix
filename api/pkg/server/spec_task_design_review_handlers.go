@@ -1386,22 +1386,24 @@ func (s *HelixAPIServer) startDevContainerForSession(ctx context.Context, sessio
 
 	// Resolve project context. Priority: spec task → session.Metadata.ProjectID → session.ProjectID.
 	specTaskID := session.Metadata.SpecTaskID
-	if err := s.reopenDoneTaskForAgentStart(ctx, specTaskID); err != nil {
-		return err
-	}
 	if specTaskID != "" {
 		specTask, err := s.Store.GetSpecTask(ctx, specTaskID)
 		if err != nil {
-			log.Warn().Err(err).
-				Str("spec_task_id", specTaskID).
-				Str("session_id", session.ID).
-				Msg("startDevContainerForSession: failed to load spec task, falling back to session metadata")
-		} else if specTask != nil {
-			agent.SpecTaskID = specTask.ID
-			agent.ProjectID = specTask.ProjectID
-			agent.OrganizationID = specTask.OrganizationID
-			agent.ApplySandboxDisplay(specTask.SandboxDisplay)
+			return fmt.Errorf("load spec task %s: %w", specTaskID, err)
 		}
+		if specTask == nil {
+			return fmt.Errorf("load spec task %s: task not found", specTaskID)
+		}
+		if err := s.authorizeSpecTaskExecutionAs(ctx, specTask, session.Owner); err != nil {
+			return fmt.Errorf("authorize task session owner: %w", err)
+		}
+		if err := s.reopenDoneTaskForAgentStart(ctx, specTaskID); err != nil {
+			return err
+		}
+		agent.SpecTaskID = specTask.ID
+		agent.ProjectID = specTask.ProjectID
+		agent.OrganizationID = specTask.OrganizationID
+		agent.ApplySandboxDisplay(specTask.SandboxDisplay)
 	}
 	if agent.ProjectID == "" && session.Metadata.ProjectID != "" {
 		agent.ProjectID = session.Metadata.ProjectID

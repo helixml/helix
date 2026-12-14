@@ -1019,7 +1019,9 @@ func (s *HelixAPIServer) user(w http.ResponseWriter, r *http.Request) {
 				}
 				dbUser, err := s.Store.GetUser(ctx, &store.GetUserQuery{ID: user.ID})
 				if err == nil && dbUser != nil {
-					response := userResponse(dbUser, "")
+					responseUser := *dbUser
+					responseUser.Admin = user.Admin
+					response := userResponse(&responseUser, "")
 					writeResponse(w, response, http.StatusOK)
 					return
 				}
@@ -1038,13 +1040,17 @@ func (s *HelixAPIServer) user(w http.ResponseWriter, r *http.Request) {
 				http.Error(w, "Failed to get user info", http.StatusInternalServerError)
 				return
 			}
+			responseUser := *user
+			if s.authMiddleware != nil {
+				responseUser.Admin = s.authMiddleware.isAdminWithContext(ctx, user.ID)
+			}
 
 			log.Debug().
 				Str("session_id", session.ID).
 				Str("user_id", session.UserID).
 				Msg("User info retrieved via BFF session")
 
-			response := userResponse(user, "")
+			response := userResponse(&responseUser, "")
 			writeResponse(w, response, http.StatusOK)
 			return
 		}
