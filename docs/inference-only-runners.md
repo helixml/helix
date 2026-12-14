@@ -69,8 +69,10 @@ With placement off, the runner:
   a preferred runner can be placed elsewhere. An existing session keeps its
   runner affinity so its workspace, home disk and agent thread remain together;
   resuming it while placement is disabled fails with an error telling you to
-  re-enable placement on the runner. A persistent sandbox or Org Bot home that
-  lives on this runner's disk is handled the same way and is not moved;
+  re-enable placement on the runner. If that runner is no longer registered,
+  the session also refuses relocation for the same reason. A persistent sandbox
+  or Org Bot home that lives on this runner's disk is handled the same way and
+  is not moved;
 - adds no capacity to the spec-task capacity gate or to the autoscaler's
   headroom and "fleet at cap" checks, so queues and provisioning don't count
   slots that can't be used;
@@ -78,8 +80,18 @@ With placement off, the runner:
 - does not count as a display-capable host for desktop runtimes.
 
 It is unaffected for inference: requests for its profile's models are still
-routed to it. Idle-shed by the autoscaler still skips runners with an assigned
-profile.
+routed to it. Idle-shed by the autoscaler skips inference-only runners and
+profile-assigned runners remain protected from idle-shed, as before. D4
+preserves the configured Floor of placement-enabled Ready runners. D1's
+physical healthy-host Floor and existing Max provisioning ceiling remain
+unchanged and are separate from D4 dispatch eligibility; a fleet with every
+host inference-only is therefore an intentional no-placement configuration
+rather than an autoscaler failure.
+
+When a runner reconnects, its placement setting is saved before liveness is
+reset. If the liveness reset fails, the inference tunnel remains available and
+the next heartbeat repairs status and `last_seen`. A runner list or placement
+configuration write failure fails closed instead of making the runner eligible.
 
 When placement is off on every runner, new sandboxes fail with an error that
 mentions runners marked inference only, not "all runners at capacity".

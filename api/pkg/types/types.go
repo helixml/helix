@@ -3847,8 +3847,9 @@ type SandboxInstance struct {
 	// written by heartbeats or registration, so it survives runner reconnects.
 	// SandboxPlacementDisabledByRunner mirrors the runner's
 	// SANDBOX_PLACEMENT_DISABLED env var and is rewritten on every heartbeat.
-	// Either one excludes the runner from new placement and from capacity
-	// accounting; existing containers keep running. See AcceptsNewSandboxes.
+	// Either one excludes the runner from new dispatch and dispatch-capacity
+	// accounting; physical fleet health accounting and existing containers are
+	// unaffected. See AcceptsNewSandboxes.
 	SandboxPlacementDisabled         bool `json:"sandbox_placement_disabled" gorm:"default:false"`
 	SandboxPlacementDisabledByRunner bool `json:"sandbox_placement_disabled_by_runner" gorm:"default:false"`
 	PrivilegedMode         bool `json:"privileged_mode" gorm:"default:false"`
@@ -3983,8 +3984,9 @@ func (s *SandboxInstance) EligibleForPlacement(versionKey string, requiresDispla
 
 // AcceptsNewSandboxes reports whether new sandboxes may be placed on this
 // Runner. False when an admin marked it inference-only or the Runner reports
-// SANDBOX_PLACEMENT_DISABLED. Every placement path and every capacity sum must
-// honour this; it never affects containers already running on the Runner.
+// SANDBOX_PLACEMENT_DISABLED. Every dispatch path and dispatch-capacity sum
+// must honour this; it never affects physical fleet health or containers
+// already running on the Runner.
 func (s *SandboxInstance) AcceptsNewSandboxes() bool {
 	return !s.SandboxPlacementDisabled && !s.SandboxPlacementDisabledByRunner
 }

@@ -370,6 +370,9 @@ func (h *HydraExecutor) StartDesktop(ctx context.Context, agent *types.DesktopAg
 		} else if err == nil {
 			maxSandboxes = sandbox.MaxSandboxes
 		} else if errors.Is(err, store.ErrNotFound) || errors.Is(err, gorm.ErrRecordNotFound) {
+			if persistedSandboxID == sandboxID {
+				return nil, fmt.Errorf("session %s is bound to runner %s, which is no longer registered; refusing to move it because its workspace and agent state are on that runner", agent.SessionID, sandboxID)
+			}
 			sandboxID = ""
 		} else {
 			return nil, fmt.Errorf("failed to load sandbox runner %s: %w", sandboxID, err)
@@ -939,14 +942,6 @@ func (h *HydraExecutor) UpdateDesktopResources(ctx context.Context, sessionID st
 		}
 	}
 	return nil
-}
-
-func (h *HydraExecutor) attachSessionBootstrap(ctx context.Context, agent *types.DesktopAgent) error {
-	session, err := h.store.GetSession(ctx, agent.SessionID)
-	if err != nil {
-		return fmt.Errorf("load session bootstrap state for %s: %w", agent.SessionID, err)
-	}
-	return h.attachStoredSessionBootstrap(session, agent)
 }
 
 func (h *HydraExecutor) attachStoredSessionBootstrap(session *types.Session, agent *types.DesktopAgent) error {

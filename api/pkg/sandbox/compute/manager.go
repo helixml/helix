@@ -434,14 +434,9 @@ func (m *Manager) demandPressureExists(rows []*types.SandboxInstance) bool {
 	return (readyCapacity - readyDemand) < m.cfg.ScaleUpHeadroomMin
 }
 
-// tryDeprovisionIdle is the D4 scale-down arm. Updates the idle-since
-// tracker against the current Ready rows, then deprovisions one host
-// per cycle if a Ready host has been continuously idle for >= IdleTimeout
-// AND deprovisioning won't drop ready_count below Floor.
-//
-// One host per cycle (mirrors D3's single-step) so a fleet doesn't
-// drain abruptly; sustained low demand walks the cluster down toward
-// Floor over multiple cycles.
+// tryDeprovisionIdle is D4 scale-down: shed one idle Ready host per cycle
+// while preserving the configured Floor of placement-enabled Ready runners.
+// D1 physical-host Floor and Max provisioning accounting remain independent.
 //
 // Uses isReadyState (ComputeState only, not Status) for both the
 // candidate set and the idleSince tracker. This is intentional:
@@ -469,7 +464,7 @@ func (m *Manager) tryDeprovisionIdle(ctx context.Context, rows []*types.SandboxI
 
 	now := m.now()
 	readyByID := make(map[string]*types.SandboxInstance)
-	readyCount := 0
+	placeableReadyCount := 0
 	// fleetAtCap tracks whether ANY Ready+online host is currently at or
 	// over its MaxSandboxes. Used below to inhibit shedding so we don't
 	// reclaim an idle pre-warm Runner while another Runner is still
@@ -487,7 +482,9 @@ func (m *Manager) tryDeprovisionIdle(ctx context.Context, rows []*types.SandboxI
 			continue
 		}
 		readyByID[r.ID] = r
-		readyCount++
+		if r.AcceptsNewSandboxes() {
+			placeableReadyCount++
+		}
 		if isReadyAndOnline(r) && r.CanHostDesktop() && r.AcceptsNewSandboxes() && r.MaxSandboxes > 0 && r.ActiveSandboxes >= r.MaxSandboxes {
 			fleetAtCap = true
 		}
@@ -528,8 +525,9 @@ func (m *Manager) tryDeprovisionIdle(ctx context.Context, rows []*types.SandboxI
 		}
 	}
 
-	// Can we shed any? Only above Floor.
-	if readyCount <= m.cfg.Floor {
+	// This D4 guard protects placement-enabled Ready capacity; D1 physical-host
+	// Floor and Max provisioning accounting are unchanged.
+	if placeableReadyCount <= m.cfg.Floor {
 		return nil
 	}
 
@@ -589,6 +587,9 @@ func (m *Manager) tryDeprovisionIdle(ctx context.Context, rows []*types.SandboxI
 		if r == nil {
 			continue
 		}
+		if !r.AcceptsNewSandboxes() {
+			continue
+		}
 		// `<` is strict, so equal timestamps keep the candidate
 		// already chosen - which is the first match in sorted-ID
 		// order. Stable across runs.
@@ -629,7 +630,7 @@ func (m *Manager) tryDeprovisionIdle(ctx context.Context, rows []*types.SandboxI
 		Str("sandbox_id", candidate.ID).
 		Str("provider_id", candidate.ProviderID).
 		Dur("idle_for", idleFor).
-		Int("ready_count_before", readyCount).
+		Int("placeable_ready_count_before", placeableReadyCount).
 		Int("floor", m.cfg.Floor).
 		Msg("compute manager deprovisioning idle host (D4)")
 

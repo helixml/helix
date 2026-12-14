@@ -2755,7 +2755,9 @@ func (apiServer *HelixAPIServer) ensureSandboxRegistered(ctx context.Context, sa
 				Int("previous_container_count", instance.ActiveSandboxes).
 				Msg("Reset sandbox on reconnect (flipped status to online; container count is preserved and will be resynced from hydra by DiscoverContainersFromSandbox)")
 		}
-		return err
+		// Placement config is already persisted above. Keep the tunnel available
+		// for inference; the next heartbeat repairs status and last_seen.
+		return nil
 	}
 
 	// Not registered - auto-register it.

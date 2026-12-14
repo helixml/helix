@@ -169,6 +169,32 @@ func TestEnsureSandboxRegistered_RejectsReconnectWhenRunnerPlacementWriteFails(t
 	require.ErrorContains(t, err, "set runner placement config: database unavailable")
 }
 
+func TestEnsureSandboxRegistered_ToleratesResetFailureAfterPlacementWrite(t *testing.T) {
+	ctrl := gomock.NewController(t)
+	mockStore := store.NewMockStore(ctrl)
+	server := &HelixAPIServer{Store: mockStore, Cfg: &config.ServerConfig{SandboxMaxDevContainers: 20}}
+	disabled := true
+	existing := &types.SandboxInstance{ID: "sbx_existing", Status: "offline", ComputeState: string(compute.StateReady)}
+
+	mockStore.EXPECT().ListSandboxInstances(gomock.Any()).Return([]*types.SandboxInstance{existing}, nil)
+	gomock.InOrder(
+		mockStore.EXPECT().SetSandboxPlacementDisabledByRunner(gomock.Any(), "sbx_existing", true).Return(nil),
+		mockStore.EXPECT().ResetSandboxOnReconnect(gomock.Any(), "sbx_existing").Return(errors.New("database unavailable")),
+	)
+
+	require.NoError(t, server.ensureSandboxRegistered(context.Background(), "sbx_existing", "10.0.0.1", &disabled))
+}
+
+func TestEnsureSandboxRegistered_RejectsListFailure(t *testing.T) {
+	ctrl := gomock.NewController(t)
+	mockStore := store.NewMockStore(ctrl)
+	server := &HelixAPIServer{Store: mockStore, Cfg: &config.ServerConfig{SandboxMaxDevContainers: 20}}
+	mockStore.EXPECT().ListSandboxInstances(gomock.Any()).Return(nil, errors.New("database unavailable"))
+
+	err := server.ensureSandboxRegistered(context.Background(), "sbx_existing", "10.0.0.1", nil)
+	require.EqualError(t, err, "database unavailable")
+}
+
 func TestEnsureSandboxRegistered_LegacyReconnectForEmptyComputeState(t *testing.T) {
 	// A row with empty ComputeState is a legacy self-registered host
 	// (Manager-provisioned rows always have ComputeState set). The

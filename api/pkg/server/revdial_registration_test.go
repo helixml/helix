@@ -152,6 +152,29 @@ func TestHandleRevDial_RefusesTunnelWhenRunnerPlacementWriteFails(t *testing.T) 
 	}
 }
 
+func TestHandleRevDial_AcceptsTunnelWhenReconnectResetFails(t *testing.T) {
+	ctrl := gomock.NewController(t)
+	st := store.NewMockStore(ctrl)
+	existing := &types.SandboxInstance{ID: "host1", Status: "offline"}
+	st.EXPECT().ListSandboxInstances(gomock.Any()).Return([]*types.SandboxInstance{existing}, nil)
+	gomock.InOrder(
+		st.EXPECT().SetSandboxPlacementDisabledByRunner(gomock.Any(), "host1", true).Return(nil),
+		st.EXPECT().ResetSandboxOnReconnect(gomock.Any(), "host1").Return(errors.New("database unavailable")),
+	)
+
+	cm := connman.New()
+	t.Cleanup(cm.Stop)
+	srv := revDialTestServer(t, &HelixAPIServer{connman: cm, Store: st, Cfg: &config.ServerConfig{}},
+		types.User{Token: "runner-token", TokenType: types.TokenTypeRunner, RunnerID: "host1"})
+	header := http.Header{revdial.SandboxPlacementDisabledHeader: []string{"true"}}
+
+	control, status := dialRevDialControlWithHeader(t, srv, "hydra-host1", header)
+	if control == nil {
+		t.Fatalf("registration failed with status %d", status)
+	}
+	defer control.Close()
+}
+
 func TestHandleRevDial_BoundRunnerCannotChangeAnotherRunnersPlacement(t *testing.T) {
 	ctrl := gomock.NewController(t)
 	st := store.NewMockStore(ctrl)
