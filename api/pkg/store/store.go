@@ -13,9 +13,14 @@ import (
 )
 
 type ListProjectsQuery struct {
-	UserID         string
-	OrganizationID string
-	IncludeStats   bool
+	UserID            string
+	OrganizationID    string
+	IncludeStats      bool
+	SidebarSummary    bool
+	SidebarOwnerID    string
+	SidebarSpecTaskID string
+	SidebarArchived   bool
+	FilterSidebarWork bool
 	// AllScopes lists every project of every user and organization. Only
 	// for admin maintenance; UserID and OrganizationID must be empty.
 	AllScopes bool

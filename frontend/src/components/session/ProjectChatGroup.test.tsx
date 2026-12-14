@@ -8,6 +8,7 @@ import ProjectChatGroup from './ProjectChatGroup'
 const mocks = vi.hoisted(() => ({
   emptySessions: false,
   isPhone: false,
+  isVisible: true,
   tasks: [] as SpecTask[],
   sessionOptions: [] as any[],
   taskOptions: [] as any[],
@@ -24,6 +25,10 @@ vi.mock('../../hooks/useLightTheme', () => ({
 
 vi.mock('../../hooks/useIsPhone', () => ({
   default: () => mocks.isPhone,
+}))
+
+vi.mock('../../hooks/useElementVisibility', () => ({
+  default: () => ({ elementRef: vi.fn(), isVisible: mocks.isVisible }),
 }))
 
 vi.mock('../../services/sessionService', () => ({
@@ -66,6 +71,7 @@ vi.mock('../../services/projectService', () => ({
 afterEach(() => {
   mocks.emptySessions = false
   mocks.isPhone = false
+  mocks.isVisible = true
   mocks.tasks = []
   mocks.sessionOptions = []
   mocks.taskOptions = []
@@ -142,13 +148,13 @@ describe('ProjectChatGroup', () => {
     await waitFor(() => expect(screen.getByText('Empty project')).toBeInTheDocument())
   })
 
-  it('shows a collapsed empty project after probing its visible items', async () => {
+  it('shows a collapsed empty project without querying its items', async () => {
     mocks.emptySessions = true
     renderEmptyProject(true)
 
     await waitFor(() => expect(screen.getByText('Empty project')).toBeInTheDocument())
-    expect(mocks.sessionOptions.at(-1)?.enabled).toBe(true)
-    expect(mocks.taskOptions.at(-1)?.enabled).toBe(true)
+    expect(mocks.sessionOptions.at(-1)?.enabled).toBe(false)
+    expect(mocks.taskOptions.at(-1)?.enabled).toBe(false)
   })
 
   it('shows an empty project owned by another user when the current user has access', async () => {
@@ -158,11 +164,11 @@ describe('ProjectChatGroup', () => {
     await waitFor(() => expect(screen.getByText('Accessible empty project')).toBeInTheDocument())
   })
 
-  it('hides a project with no archived sessions or tasks in the archived view', async () => {
+  it('keeps a server-filtered archived project mounted while its items are empty', async () => {
     mocks.emptySessions = true
     renderAccessibleEmptyProject(true)
 
-    await waitFor(() => expect(screen.queryByText('Accessible empty project')).not.toBeInTheDocument())
+    await waitFor(() => expect(screen.getByText('Accessible empty project')).toBeInTheDocument())
   })
 
   it('queries one member\'s chats and tasks when a user filter is set', () => {
@@ -183,20 +189,49 @@ describe('ProjectChatGroup', () => {
     expect(mocks.taskOptions.at(-1)?.participantIds).toBeUndefined()
   })
 
-  it('hides a project with nothing left for the filtered user', async () => {
+  it('keeps a server-filtered user project mounted while its items are empty', async () => {
     mocks.emptySessions = true
     renderUserFilteredProject('user-one')
 
-    await waitFor(() => expect(screen.queryByText('User filtered project')).not.toBeInTheDocument())
+    await waitFor(() => expect(screen.getByText('User filtered project')).toBeInTheDocument())
   })
 
-  it('stops querying after a collapsed group proves it has visible items', async () => {
+  it('does not query a collapsed group', async () => {
     renderEmptyProject(true)
 
-    expect(mocks.sessionOptions.some((options) => options.enabled === true)).toBe(true)
-    expect(mocks.taskOptions.some((options) => options.enabled === true)).toBe(true)
-    await waitFor(() => expect(mocks.sessionOptions.at(-1)?.enabled).toBe(false))
+    expect(mocks.sessionOptions.every((options) => options.enabled === false)).toBe(true)
     expect(mocks.taskOptions.at(-1)?.enabled).toBe(false)
+  })
+
+  it('does not query an expanded project until it is visible', () => {
+    mocks.isVisible = false
+    const view = renderEmptyProject(false)
+
+    expect(mocks.sessionOptions.at(-1)?.enabled).toBe(false)
+    expect(mocks.taskOptions.at(-1)?.enabled).toBe(false)
+
+    mocks.isVisible = true
+    view.rerender(
+      <ProjectChatGroup
+        orgId="org-one"
+        project={{ id: 'project-one', name: 'Empty project' }}
+        collapsed={false}
+        query=""
+        activeItemId=""
+        relativeTimeNow={Date.now()}
+        enabled
+        participantIds={[]}
+        organizationMembers={[]}
+        archivingItemId={null}
+        onToggle={vi.fn()}
+        onOpenItem={vi.fn()}
+        onOpenItemContextMenu={vi.fn()}
+        onArchiveItem={vi.fn()}
+      />,
+    )
+
+    expect(mocks.sessionOptions.at(-1)?.enabled).toBe(true)
+    expect(mocks.taskOptions.at(-1)?.enabled).toBe(true)
   })
 
   it('queries once expanded', () => {

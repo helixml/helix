@@ -1,4 +1,4 @@
-import { FC, MouseEvent, MutableRefObject, useEffect, useState } from 'react'
+import { FC, MouseEvent, MutableRefObject } from 'react'
 import { useQueries } from '@tanstack/react-query'
 import Box from '@mui/material/Box'
 import CircularProgress from '@mui/material/CircularProgress'
@@ -16,6 +16,7 @@ import type { TypesOrganizationMembership, TypesProject, TypesSessionSummary, Ty
 import type { TypesPinnedChat } from '../../api/api'
 import useIsPhone from '../../hooks/useIsPhone'
 import useLightTheme from '../../hooks/useLightTheme'
+import useElementVisibility from '../../hooks/useElementVisibility'
 import useApi from '../../hooks/useApi'
 import { useListSessions } from '../../services/sessionService'
 import { useSpecTasks } from '../../services/specTaskService'
@@ -35,8 +36,6 @@ import ProjectChatItemRow from './ProjectChatItemRow'
 import ProjectChatShowMore from './ProjectChatShowMore'
 import { SidebarTreeChildren, SidebarTreeIconSlot, sidebarTreeChevronSize, sidebarTreeHeaderSx } from './SidebarTree'
 import { useSidebarItemPagination, windowSidebarItems } from './useSidebarItemPagination'
-
-type GroupVisibility = 'unknown' | 'visible' | 'empty'
 
 type ProjectChatGroupProps = {
   orgId: string
@@ -106,16 +105,13 @@ const ProjectChatGroup: FC<ProjectChatGroupProps> = ({
   const lightTheme = useLightTheme()
   const sidebarColors = getSidebarColors(lightTheme.isLight)
   const isPhone = useIsPhone()
-  const [visibility, setVisibility] = useState<GroupVisibility>('unknown')
+  const { elementRef, isVisible } = useElementVisibility<HTMLDivElement>()
   const projectId = project?.id
   const groupId = projectId || 'default'
   const groupName = project?.name || 'Untitled project'
   const pagination = useSidebarItemPagination(visibleThreadCount)
   const requestCount = pagination.requestCount
-  // A collapsed group probes once to determine whether the current participant
-  // filter can see anything. Visible collapsed groups then stop querying; empty
-  // ones keep watching so a newly assigned task can make the project reappear.
-  const queriesEnabled = enabled && (!collapsed || visibility !== 'visible')
+  const queriesEnabled = enabled && !collapsed && (isVisible || !!query)
 
   const sessionsQuery = useListSessions(
     orgId,
@@ -208,30 +204,10 @@ const ProjectChatGroup: FC<ProjectChatGroupProps> = ({
   // Archived groups have no "new task", so there the name keeps its old job.
   const activateGroup = onNewTask || onToggle
 
-  const participantScope = (participantIds || []).join('\u0000')
-  const ownerScope = ownerId || ''
-  useEffect(() => {
-    setVisibility('unknown')
-  }, [archived, participantScope, ownerScope])
-
-  const hasVisibleItems = items.length > 0 || hasMore
-  useEffect(() => {
-    if (!projectId || isLoading || hasError) return
-    setVisibility(hasVisibleItems ? 'visible' : 'empty')
-  }, [hasError, hasVisibleItems, isLoading, projectId])
-
-  // The archived view and a user filter both narrow the list to matching
-  // threads, so a project with nothing left stops taking up the sidebar.
-  if (projectId && (archived || !!ownerId) && !isLoading && !hasError && !hasVisibleItems) {
-    return null
-  }
-
-  if (query && !isLoading && !hasError && !hasMore && filteredItems.length === 0) {
-    return null
-  }
+  const hiddenBySearch = !!query && queriesEnabled && !isLoading && !hasError && !hasMore && filteredItems.length === 0
 
   return (
-    <Box sx={{ mb: 0.5 }}>
+    <Box ref={elementRef} sx={{ mb: 0.5, display: hiddenBySearch ? 'none' : undefined }}>
       <Box
         role="button"
         tabIndex={0}

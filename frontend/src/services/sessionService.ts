@@ -322,6 +322,7 @@ export function useArchiveSession() {
     onSuccess: (_, { sessionId }) => {
       queryClient.invalidateQueries({ queryKey: GET_SESSION_QUERY_KEY(sessionId) })
       queryClient.invalidateQueries({ queryKey: ["sessions"] })
+      queryClient.invalidateQueries({ queryKey: ["projects"] })
     },
   })
 }

@@ -420,6 +420,7 @@ const Layout: FC<{
       default:
         return (
           <ProjectChatSidebar
+            key={`${account.user?.id || ''}:${account.organizationTools.organization?.id || ''}`}
             onCollapse={() => {
               if (isBigScreen) setChatSidebarCollapsedAndPersist(true);
               else account.setMobileMenuOpen(false);

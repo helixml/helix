@@ -295,11 +295,28 @@ type Project struct {
 	CreatedAt time.Time `json:"created_at"`
 	UpdatedAt time.Time `json:"updated_at"`
 	// LastActivityAt is the latest active task or chat activity for sidebar ordering.
-	LastActivityAt *time.Time      `json:"last_activity_at,omitempty" gorm:"-"`
-	DeletedAt      gorm.DeletedAt  `json:"deleted_at,omitempty" gorm:"index"` // Soft delete timestamp
-	Metadata       ProjectMetadata `json:"metadata,omitempty" gorm:"type:jsonb;serializer:json"`
+	LastActivityAt *time.Time `json:"last_activity_at,omitempty" gorm:"-"`
+	// HasMatchingSidebarWork is populated by compact sidebar project listings.
+	HasMatchingSidebarWork *bool           `json:"has_matching_sidebar_work,omitempty" gorm:"-"`
+	DeletedAt              gorm.DeletedAt  `json:"deleted_at,omitempty" gorm:"index"` // Soft delete timestamp
+	Metadata               ProjectMetadata `json:"metadata,omitempty" gorm:"type:jsonb;serializer:json"`
 
 	Stats ProjectStats `json:"stats,omitempty" gorm:"-"` // Computed
+}
+
+// ProjectSidebarSummary is the compact project shape needed to build the chat sidebar.
+type ProjectSidebarSummary struct {
+	ID                     string     `json:"id"`
+	Name                   string     `json:"name"`
+	Description            string     `json:"description"`
+	GitHubRepoURL          string     `json:"github_repo_url"`
+	DefaultBranch          string     `json:"default_branch"`
+	DefaultRepoID          string     `json:"default_repo_id"`
+	DefaultHelixAppID      string     `json:"default_helix_app_id"`
+	CreatedAt              time.Time  `json:"created_at"`
+	UpdatedAt              time.Time  `json:"updated_at"`
+	LastActivityAt         *time.Time `json:"last_activity_at,omitempty"`
+	HasMatchingSidebarWork *bool      `json:"has_matching_sidebar_work,omitempty"`
 }
 
 // ProjectSpecTaskAgent is the safe, minimal agent shape exposed to project

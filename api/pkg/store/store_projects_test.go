@@ -133,6 +133,67 @@ func (suite *PostgresStoreTestSuite) TestListProjects_PopulatesLastActiveTaskOrC
 	suite.WithinDuration(activeAt, *projects[0].LastActivityAt, time.Microsecond)
 }
 
+func (suite *PostgresStoreTestSuite) TestListProjects_SidebarWorkMatchesOwnerAndArchiveState() {
+	orgID := "org-sidebar-" + system.GenerateUUID()
+	ownerID := "user-sidebar-" + system.GenerateUUID()
+	activeProject, err := suite.db.CreateProject(suite.ctx, &types.Project{
+		ID: system.GenerateUUID(), Name: "Active", UserID: ownerID, OrganizationID: orgID,
+	})
+	suite.Require().NoError(err)
+	archivedProject, err := suite.db.CreateProject(suite.ctx, &types.Project{
+		ID: system.GenerateUUID(), Name: "Archived", UserID: ownerID, OrganizationID: orgID,
+	})
+	suite.Require().NoError(err)
+
+	suite.Require().NoError(suite.db.CreateSpecTask(suite.ctx, &types.SpecTask{
+		ID: system.GenerateUUID(), ProjectID: activeProject.ID,
+		AssigneeID: ownerID, Name: "Active task",
+	}))
+	archivedSession, err := suite.db.CreateSession(suite.ctx, types.Session{
+		ID: system.GenerateSessionID(), ProjectID: archivedProject.ID, OrganizationID: orgID,
+		Owner: ownerID, OwnerType: types.OwnerTypeUser, Name: "Archived chat", Archived: true,
+	})
+	suite.Require().NoError(err)
+	suite.T().Cleanup(func() {
+		_, _ = suite.db.DeleteSession(context.Background(), archivedSession.ID)
+		_ = suite.db.DeleteProject(context.Background(), activeProject.ID)
+		_ = suite.db.DeleteProject(context.Background(), archivedProject.ID)
+	})
+
+	active, err := suite.db.ListProjects(suite.ctx, &ListProjectsQuery{
+		OrganizationID: orgID, SidebarSummary: true, FilterSidebarWork: true, SidebarOwnerID: ownerID,
+	})
+	suite.Require().NoError(err)
+	activeByID := make(map[string]*types.Project, len(active))
+	for _, project := range active {
+		activeByID[project.ID] = project
+	}
+	suite.Require().NotNil(activeByID[activeProject.ID].HasMatchingSidebarWork)
+	suite.True(*activeByID[activeProject.ID].HasMatchingSidebarWork)
+	suite.Require().NotNil(activeByID[archivedProject.ID].HasMatchingSidebarWork)
+	suite.False(*activeByID[archivedProject.ID].HasMatchingSidebarWork)
+	otherOwner, err := suite.db.ListProjects(suite.ctx, &ListProjectsQuery{
+		OrganizationID: orgID, SidebarSummary: true, FilterSidebarWork: true, SidebarOwnerID: "user_other",
+	})
+	suite.Require().NoError(err)
+	for _, project := range otherOwner {
+		suite.Require().NotNil(project.HasMatchingSidebarWork)
+		suite.False(*project.HasMatchingSidebarWork)
+	}
+
+	archived, err := suite.db.ListProjects(suite.ctx, &ListProjectsQuery{
+		OrganizationID: orgID, SidebarSummary: true, FilterSidebarWork: true,
+		SidebarOwnerID: ownerID, SidebarArchived: true,
+	})
+	suite.Require().NoError(err)
+	archivedByID := make(map[string]*types.Project, len(archived))
+	for _, project := range archived {
+		archivedByID[project.ID] = project
+	}
+	suite.False(*archivedByID[activeProject.ID].HasMatchingSidebarWork)
+	suite.True(*archivedByID[archivedProject.ID].HasMatchingSidebarWork)
+}
+
 func (suite *PostgresStoreTestSuite) TestListProjects_WithStats_BasicCounts() {
 	project := &types.Project{
 		ID:     "proj-stats-basic-" + system.GenerateUUID(),

@@ -32,7 +32,7 @@ import { useSettingsDialog } from '../../contexts/settingsDialog'
 import { useCreateGitRepository, useGitRepositories } from '../../services/gitRepositoryService'
 import { useDeleteBotInstance, useListHelixOrgBots } from '../../services/helixOrgService'
 import { useOrganizationMembers } from '../../services/orgService'
-import { useListProjects } from '../../services/projectService'
+import { useSidebarProjectSummaries } from '../../services/projectService'
 import { useArchiveSession } from '../../services/sessionService'
 import { useArchiveSpecTask } from '../../services/specTaskService'
 import { usePinnedChats } from '../../services/chatPinService'
@@ -203,9 +203,22 @@ const ProjectChatSidebar: FC<{
     return () => window.clearInterval(interval)
   }, [])
 
-  const { data: allProjects = [], isLoading: projectsLoading } = useListProjects(orgId, {
-    enabled: !!account.user?.id && !!orgId,
-    refetchInterval: 10000,
+  const sidebarOwnerId = groupBy === 'project' && userFilter !== ALL_USERS_FILTER
+    ? userFilter
+    : undefined
+  const {
+    data: allProjects = [],
+    isLoading: projectsLoading,
+    isError: projectsError,
+    refetch: refetchProjects,
+  } = useSidebarProjectSummaries({
+    userId: currentUserId,
+    orgId,
+    ownerId: sidebarOwnerId,
+    archived: showArchived,
+    enabled: !!currentUserId && !!orgId,
+    refetchInterval: 30000,
+    staleTime: 30000,
   })
   // Polled so a bot starting or stopping (and its session appearing) shows
   // without a reload; the same list drives the org chart's status dots.
@@ -231,19 +244,23 @@ const ProjectChatSidebar: FC<{
     : sidebarProjects.find((project) => project.id === projectFilter)
   const resolvedProjectFilter = resolveSidebarProjectFilter(projectFilter, sidebarProjects)
   const focusMode = projectFilter !== ALL_PROJECTS_FILTER && !!focusedProject
-  const displayedProjects = focusMode && focusedProject
-    ? [focusedProject]
+  const filterProjectsByWork = showArchived || !!sidebarOwnerId
+  const matchingSortedProjects = filterProjectsByWork
+    ? sortedProjects.filter((project) => project.has_matching_sidebar_work)
     : sortedProjects
+  const displayedProjects = focusMode && focusedProject
+    ? (!filterProjectsByWork || focusedProject.has_matching_sidebar_work ? [focusedProject] : [])
+    : matchingSortedProjects
 
   useEffect(() => {
-    if (projectsLoading || resolvedProjectFilter === projectFilter) return
+    if (projectsLoading || projectsError || resolvedProjectFilter === projectFilter) return
     setProjectFilter(resolvedProjectFilter)
     try {
       window.localStorage.setItem(projectFilterStorageKey, resolvedProjectFilter)
     } catch {
       // Persistence is optional when browser storage is unavailable.
     }
-  }, [projectFilter, projectFilterStorageKey, projectsLoading, resolvedProjectFilter])
+  }, [projectFilter, projectFilterStorageKey, projectsError, projectsLoading, resolvedProjectFilter])
   const orgAgentAppIds = new Set(orgAgents.flatMap((agent) => [
     agent.legacy_app_id,
   ]).filter((appId): appId is string => !!appId))
@@ -644,9 +661,7 @@ const ProjectChatSidebar: FC<{
   // The user filter narrows the project view to one member's chats and tasks;
   // it is chosen inside the project filter's menu. The person grouping already
   // is a per-user view, so it does not apply there.
-  const userFilterId = groupBy === 'project' && userFilter !== ALL_USERS_FILTER
-    ? userFilter
-    : undefined
+  const userFilterId = sidebarOwnerId
   // The desktop toolbar's controls, reused verbatim in the phone's filter sheet
   // so the two surfaces cannot offer different filters.
   const filterControls = (
@@ -874,6 +889,15 @@ const ProjectChatSidebar: FC<{
         {projectsLoading || (botsLoading && sidebarBots.length === 0) ? (
           <Box sx={{ display: 'flex', justifyContent: 'center', py: 4 }}>
             <CircularProgress size={22} />
+          </Box>
+        ) : projectsError && allProjects.length === 0 ? (
+          <Box sx={{ px: 1.25, py: 3, textAlign: 'center' }}>
+            <Typography sx={{ color: sidebarColors.mutedForeground, fontSize: TYPOGRAPHY.sidebar.metadataFontSize }}>
+              Projects could not be loaded
+            </Typography>
+            <Button size="small" onClick={() => refetchProjects()} sx={{ mt: 0.5, textTransform: 'none' }}>
+              Retry
+            </Button>
           </Box>
         ) : (
           <>

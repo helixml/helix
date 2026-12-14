@@ -395,7 +395,15 @@ const ProjectsListView: FC<ProjectsListViewProps> = ({
         }
       />
 
-      {projects.length === 0 && !isLoading ? (
+      {isLoading ? (
+        <Grid container spacing={{ xs: 2, sm: 3 }} aria-label="Loading projects">
+          {[0, 1, 2].map((index) => (
+            <Grid item xs={12} sm={6} lg={4} key={index}>
+              <Skeleton variant="rounded" height={280} />
+            </Grid>
+          ))}
+        </Grid>
+      ) : projects.length === 0 ? (
         <Box sx={{ textAlign: 'center', py: 8 }}>
           <Box sx={{ color: lightTheme.isLight ? 'rgba(0,0,0,0.2)' : 'rgba(255,255,255,0.2)', mb: 2 }}>
             <Kanban size={80} />

@@ -11,6 +11,7 @@ func init() {
 		"POST /api/v1/projects/{id}/secret-intakes/{intake_id}/submissions": object("secretIntakeForProject"),
 		"POST /api/v1/projects/{id}/secret-intakes/{intake_id}/consume":     object("secretIntakeForProject"),
 		"GET /api/v1/projects":                                              object("listOrganizationProjects"),
+		"GET /api/v1/projects/sidebar-summary":                              object("authorizeOrgMember", "visibleOrganizationProjectsWithQuery"),
 		"POST /api/v1/projects":                                             object("authorizeOrgMember", "authorizeUserToApp", "authorizeUserToRepository"),
 		"PUT /api/v1/projects/apply":                                        object("authorizeOrgMember", "authorizeUserToProject", "authorizeUserToProjectForTaskExecution"),
 		"GET /api/v1/projects/{id}":                                         object("authorizeUserToProject"),

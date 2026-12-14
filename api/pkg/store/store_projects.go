@@ -81,6 +81,9 @@ func (s *PostgresStore) ListProjects(ctx context.Context, req *ListProjectsQuery
 	var projects []*types.Project
 
 	q := s.gdb.WithContext(ctx).Model(&types.Project{})
+	if req.SidebarSummary {
+		q = q.Select("id", "name", "description", "git_hub_repo_url", "default_branch", "user_id", "organization_id", "default_repo_id", "default_helix_app_id", "created_at", "updated_at", "metadata")
+	}
 
 	if req.UserID != "" {
 		q = q.Where("user_id = ?", req.UserID)
@@ -102,6 +105,12 @@ func (s *PostgresStore) ListProjects(ctx context.Context, req *ListProjectsQuery
 		return nil, fmt.Errorf("error populating project activity: %w", err)
 	}
 
+	if req.FilterSidebarWork {
+		if err := s.populateProjectSidebarWork(ctx, projects, req.SidebarOwnerID, req.SidebarSpecTaskID, req.SidebarArchived); err != nil {
+			return nil, fmt.Errorf("error populating sidebar project work: %w", err)
+		}
+	}
+
 	if req.IncludeStats {
 		err = s.populateProjectStats(ctx, projects)
 		if err != nil {
@@ -110,6 +119,77 @@ func (s *PostgresStore) ListProjects(ctx context.Context, req *ListProjectsQuery
 	}
 
 	return projects, nil
+}
+
+type projectSidebarWorkRow struct {
+	ProjectID string `gorm:"column:project_id"`
+	HasWork   bool   `gorm:"column:has_work"`
+}
+
+func (s *PostgresStore) populateProjectSidebarWork(ctx context.Context, projects []*types.Project, ownerID, specTaskID string, archived bool) error {
+	projectIDs := make([]string, 0, len(projects))
+	for _, project := range projects {
+		if project != nil && project.ID != "" {
+			projectIDs = append(projectIDs, project.ID)
+		}
+	}
+	if len(projectIDs) == 0 {
+		return nil
+	}
+
+	ownerSessionClause := ""
+	ownerTaskClause := ""
+	taskScopeClause := ""
+	args := []any{archived}
+	if ownerID != "" {
+		ownerSessionClause = " AND sessions.owner = ? AND sessions.owner_type = ?"
+		ownerTaskClause = " AND spec_tasks.assignee_id = ?"
+		args = append(args, ownerID, types.OwnerTypeUser)
+	}
+	if specTaskID != "" {
+		ownerSessionClause += " AND 1 = 0"
+		taskScopeClause = " AND spec_tasks.id = ?"
+	}
+	args = append(args, archived)
+	if ownerID != "" {
+		args = append(args, ownerID)
+	}
+	if specTaskID != "" {
+		args = append(args, specTaskID)
+	}
+	args = append(args, projectIDs)
+
+	var rows []projectSidebarWorkRow
+	err := s.gdb.WithContext(ctx).Raw(`
+		SELECT projects.id AS project_id,
+			(EXISTS (
+				SELECT 1 FROM sessions
+				WHERE sessions.project_id = projects.id
+					AND sessions.deleted_at IS NULL
+					AND sessions.organization_id = projects.organization_id
+					AND COALESCE(sessions.archived, false) = ?
+					AND COALESCE(sessions.config->>'spec_task_id', '') = ''`+ownerSessionClause+`
+			) OR EXISTS (
+				SELECT 1 FROM spec_tasks
+				WHERE spec_tasks.project_id = projects.id
+					AND COALESCE(spec_tasks.archived, false) = ?`+ownerTaskClause+taskScopeClause+`
+			)) AS has_work
+		FROM projects
+		WHERE projects.id IN ?
+	`, args...).Scan(&rows).Error
+	if err != nil {
+		return err
+	}
+
+	workByProjectID := make(map[string]bool, len(rows))
+	for _, row := range rows {
+		workByProjectID[row.ProjectID] = row.HasWork
+	}
+	for _, project := range projects {
+		hasWork := workByProjectID[project.ID]
+		project.HasMatchingSidebarWork = &hasWork
+	}
+	return nil
 }
 
 type projectActivityRow struct {

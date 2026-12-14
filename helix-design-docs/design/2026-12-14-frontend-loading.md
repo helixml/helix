@@ -24,3 +24,6 @@ Focused tests cover lazy surfaces, scoped queries, visibility reads, streamed
 Markdown and syntax aliases. A production build and TypeScript check are
 required before merging. Browser smoke checks against a read-only fixture do
 not establish deployed India latency, CDN behavior or desktop streaming health.
+
+The sidebar-specific loading contract is documented in the
+[sidebar loading boundaries](2026-12-14-sidebar-loading.md) leaf.

@@ -163,6 +163,7 @@ export function useCreateSpecTaskFromPrompt() {
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: QUERY_KEYS.specTasksBase });
+      queryClient.invalidateQueries({ queryKey: ["projects"] });
     },
   });
 }
@@ -443,6 +444,7 @@ export function useUpdateSpecTask() {
     onSuccess: (_, { taskId }) => {
       queryClient.invalidateQueries({ queryKey: QUERY_KEYS.specTask(taskId) });
       queryClient.invalidateQueries({ queryKey: QUERY_KEYS.specTasksBase });
+      queryClient.invalidateQueries({ queryKey: ["projects"] });
     },
   });
 }
@@ -494,6 +496,7 @@ export function useArchiveSpecTask() {
     onSuccess: (_, { taskId }) => {
       queryClient.invalidateQueries({ queryKey: QUERY_KEYS.specTask(taskId) });
       queryClient.invalidateQueries({ queryKey: QUERY_KEYS.specTasksBase });
+      queryClient.invalidateQueries({ queryKey: ["projects"] });
     },
   });
 }
