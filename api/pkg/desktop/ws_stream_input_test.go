@@ -41,12 +41,17 @@ func TestStreamReadLoopDoesNotBlockInputBehindPong(t *testing.T) {
 	defer cancel()
 	go streamer.heartbeat(ctx)
 
-	ping := make([]byte, 13)
-	ping[0] = StreamMsgPing
-	binary.BigEndian.PutUint32(ping[1:5], 42)
-	binary.BigEndian.PutUint64(ping[5:13], 123456)
-	if err := client.WriteMessage(websocket.BinaryMessage, ping); err != nil {
-		t.Fatal(err)
+	ping := func(sequence uint32, clientTime uint64) []byte {
+		message := make([]byte, 13)
+		message[0] = StreamMsgPing
+		binary.BigEndian.PutUint32(message[1:5], sequence)
+		binary.BigEndian.PutUint64(message[5:13], clientTime)
+		return message
+	}
+	for _, message := range [][]byte{ping(41, 123455), ping(42, 123456)} {
+		if err := client.WriteMessage(websocket.BinaryMessage, message); err != nil {
+			t.Fatal(err)
+		}
 	}
 	mouseMove := []byte{
 		StreamMsgMouseAbsolute, 1,
