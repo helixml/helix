@@ -173,6 +173,7 @@ See [`local-development.md`](./local-development.md) for comprehensive setup ins
 - **[Control Plane Deployment](https://helix.ml/docs)** - Production deployment guide
 - **[Runner Deployment](https://helix.ml/docs)** - GPU runner setup
 - **[API Reference](https://helix.ml/docs)** - REST API documentation
+- **[Design and investigation notes](./helix-design-docs/design/)** - Engineering rationale and incident records
 - **[Contributing Guide](./CONTRIBUTING.md)** - How to contribute
 - **[Upgrading Guide](./charts/helix-controlplane/UPGRADE.md)** - Control plane upgrade instructions
 
