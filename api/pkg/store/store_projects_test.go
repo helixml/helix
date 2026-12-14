@@ -194,6 +194,186 @@ func (suite *PostgresStoreTestSuite) TestListProjects_SidebarWorkMatchesOwnerAnd
 	suite.True(*archivedByID[archivedProject.ID].HasMatchingSidebarWork)
 }
 
+func (suite *PostgresStoreTestSuite) TestListProjects_SidebarWorkTreatsPlanningSessionsAsTaskWork() {
+	orgID := "org-sidebar-planning-" + system.GenerateUUID()
+	taskOwnerID := "user-task-owner-" + system.GenerateUUID()
+	chatOwnerID := "user-chat-owner-" + system.GenerateUUID()
+	archivedTaskProject, err := suite.db.CreateProject(suite.ctx, &types.Project{
+		ID: system.GenerateUUID(), Name: "Archived task", UserID: taskOwnerID, OrganizationID: orgID,
+	})
+	suite.Require().NoError(err)
+	activeTaskProject, err := suite.db.CreateProject(suite.ctx, &types.Project{
+		ID: system.GenerateUUID(), Name: "Active task", UserID: taskOwnerID, OrganizationID: orgID,
+	})
+	suite.Require().NoError(err)
+	ownerMismatchProject, err := suite.db.CreateProject(suite.ctx, &types.Project{
+		ID: system.GenerateUUID(), Name: "Owner mismatch", UserID: taskOwnerID, OrganizationID: orgID,
+	})
+	suite.Require().NoError(err)
+	plainChatProject, err := suite.db.CreateProject(suite.ctx, &types.Project{
+		ID: system.GenerateUUID(), Name: "Plain chat", UserID: chatOwnerID, OrganizationID: orgID,
+	})
+	suite.Require().NoError(err)
+
+	archivedTaskSession, err := suite.db.CreateSession(suite.ctx, types.Session{
+		ID: system.GenerateSessionID(), ProjectID: archivedTaskProject.ID, OrganizationID: orgID,
+		Owner: taskOwnerID, OwnerType: types.OwnerTypeUser, Name: "Active session for archived task",
+	})
+	suite.Require().NoError(err)
+	activeTaskSession, err := suite.db.CreateSession(suite.ctx, types.Session{
+		ID: system.GenerateSessionID(), ProjectID: activeTaskProject.ID, OrganizationID: orgID,
+		Owner: taskOwnerID, OwnerType: types.OwnerTypeUser, Name: "Archived session for active task", Archived: true,
+	})
+	suite.Require().NoError(err)
+	ownerMismatchSession, err := suite.db.CreateSession(suite.ctx, types.Session{
+		ID: system.GenerateSessionID(), ProjectID: ownerMismatchProject.ID, OrganizationID: orgID,
+		Owner: chatOwnerID, OwnerType: types.OwnerTypeUser, Name: "Task session with another owner",
+	})
+	suite.Require().NoError(err)
+	plainChatSession, err := suite.db.CreateSession(suite.ctx, types.Session{
+		ID: system.GenerateSessionID(), ProjectID: plainChatProject.ID, OrganizationID: orgID,
+		Owner: chatOwnerID, OwnerType: types.OwnerTypeUser, Name: "Plain chat",
+	})
+	suite.Require().NoError(err)
+
+	suite.Require().NoError(suite.db.CreateSpecTask(suite.ctx, &types.SpecTask{
+		ID: system.GenerateUUID(), ProjectID: archivedTaskProject.ID, AssigneeID: taskOwnerID,
+		Name: "Archived task", PlanningSessionID: archivedTaskSession.ID, Archived: true,
+	}))
+	suite.Require().NoError(suite.db.CreateSpecTask(suite.ctx, &types.SpecTask{
+		ID: system.GenerateUUID(), ProjectID: activeTaskProject.ID, AssigneeID: taskOwnerID,
+		Name: "Active task", PlanningSessionID: activeTaskSession.ID,
+	}))
+	suite.Require().NoError(suite.db.CreateSpecTask(suite.ctx, &types.SpecTask{
+		ID: system.GenerateUUID(), ProjectID: ownerMismatchProject.ID, AssigneeID: taskOwnerID,
+		Name: "Task assigned to another owner", PlanningSessionID: ownerMismatchSession.ID,
+	}))
+	suite.T().Cleanup(func() {
+		_, _ = suite.db.DeleteSession(context.Background(), archivedTaskSession.ID)
+		_, _ = suite.db.DeleteSession(context.Background(), activeTaskSession.ID)
+		_, _ = suite.db.DeleteSession(context.Background(), ownerMismatchSession.ID)
+		_, _ = suite.db.DeleteSession(context.Background(), plainChatSession.ID)
+		_ = suite.db.DeleteProject(context.Background(), archivedTaskProject.ID)
+		_ = suite.db.DeleteProject(context.Background(), activeTaskProject.ID)
+		_ = suite.db.DeleteProject(context.Background(), ownerMismatchProject.ID)
+		_ = suite.db.DeleteProject(context.Background(), plainChatProject.ID)
+	})
+
+	active, err := suite.db.ListProjects(suite.ctx, &ListProjectsQuery{
+		OrganizationID: orgID, SidebarSummary: true, FilterSidebarWork: true,
+	})
+	suite.Require().NoError(err)
+	activeByID := make(map[string]*types.Project, len(active))
+	for _, project := range active {
+		activeByID[project.ID] = project
+	}
+	suite.False(*activeByID[archivedTaskProject.ID].HasMatchingSidebarWork)
+	suite.True(*activeByID[activeTaskProject.ID].HasMatchingSidebarWork)
+
+	chatOwner, err := suite.db.ListProjects(suite.ctx, &ListProjectsQuery{
+		OrganizationID: orgID, SidebarSummary: true, FilterSidebarWork: true, SidebarOwnerID: chatOwnerID,
+	})
+	suite.Require().NoError(err)
+	chatOwnerByID := make(map[string]*types.Project, len(chatOwner))
+	for _, project := range chatOwner {
+		chatOwnerByID[project.ID] = project
+	}
+	suite.False(*chatOwnerByID[ownerMismatchProject.ID].HasMatchingSidebarWork)
+	suite.True(*chatOwnerByID[plainChatProject.ID].HasMatchingSidebarWork)
+
+	archived, err := suite.db.ListProjects(suite.ctx, &ListProjectsQuery{
+		OrganizationID: orgID, SidebarSummary: true, FilterSidebarWork: true,
+		SidebarOwnerID: taskOwnerID, SidebarArchived: true,
+	})
+	suite.Require().NoError(err)
+	archivedByID := make(map[string]*types.Project, len(archived))
+	for _, project := range archived {
+		archivedByID[project.ID] = project
+	}
+	suite.True(*archivedByID[archivedTaskProject.ID].HasMatchingSidebarWork)
+	suite.False(*archivedByID[activeTaskProject.ID].HasMatchingSidebarWork)
+}
+
+func (suite *PostgresStoreTestSuite) TestListProjects_SidebarWorkRestrictsSpecTaskScope() {
+	orgID := "org-sidebar-task-scope-" + system.GenerateUUID()
+	ownerID := "user-sidebar-task-scope-" + system.GenerateUUID()
+	targetProject, err := suite.db.CreateProject(suite.ctx, &types.Project{
+		ID: system.GenerateUUID(), Name: "Target task", UserID: ownerID, OrganizationID: orgID,
+	})
+	suite.Require().NoError(err)
+	otherTaskProject, err := suite.db.CreateProject(suite.ctx, &types.Project{
+		ID: system.GenerateUUID(), Name: "Other task", UserID: ownerID, OrganizationID: orgID,
+	})
+	suite.Require().NoError(err)
+	plainChatProject, err := suite.db.CreateProject(suite.ctx, &types.Project{
+		ID: system.GenerateUUID(), Name: "Plain chat", UserID: ownerID, OrganizationID: orgID,
+	})
+	suite.Require().NoError(err)
+
+	targetTaskID := system.GenerateUUID()
+	targetTask := &types.SpecTask{
+		ID: targetTaskID, ProjectID: targetProject.ID, AssigneeID: ownerID, Name: "Target task",
+	}
+	suite.Require().NoError(suite.db.CreateSpecTask(suite.ctx, targetTask))
+	suite.Require().NoError(suite.db.CreateSpecTask(suite.ctx, &types.SpecTask{
+		ID: system.GenerateUUID(), ProjectID: otherTaskProject.ID, AssigneeID: ownerID, Name: "Other task",
+	}))
+	plainChatSession, err := suite.db.CreateSession(suite.ctx, types.Session{
+		ID: system.GenerateSessionID(), ProjectID: plainChatProject.ID, OrganizationID: orgID,
+		Owner: ownerID, OwnerType: types.OwnerTypeUser, Name: "Plain chat",
+	})
+	suite.Require().NoError(err)
+	suite.T().Cleanup(func() {
+		_, _ = suite.db.DeleteSession(context.Background(), plainChatSession.ID)
+		_ = suite.db.DeleteProject(context.Background(), targetProject.ID)
+		_ = suite.db.DeleteProject(context.Background(), otherTaskProject.ID)
+		_ = suite.db.DeleteProject(context.Background(), plainChatProject.ID)
+	})
+
+	for _, query := range []*ListProjectsQuery{
+		{OrganizationID: orgID, SidebarSummary: true, FilterSidebarWork: true, SidebarSpecTaskID: targetTaskID},
+		{OrganizationID: orgID, SidebarSummary: true, FilterSidebarWork: true, SidebarSpecTaskID: targetTaskID, SidebarOwnerID: ownerID},
+	} {
+		projects, err := suite.db.ListProjects(suite.ctx, query)
+		suite.Require().NoError(err)
+		byID := make(map[string]*types.Project, len(projects))
+		for _, project := range projects {
+			byID[project.ID] = project
+		}
+		suite.True(*byID[targetProject.ID].HasMatchingSidebarWork)
+		suite.False(*byID[otherTaskProject.ID].HasMatchingSidebarWork)
+		suite.False(*byID[plainChatProject.ID].HasMatchingSidebarWork)
+	}
+
+	for _, query := range []*ListProjectsQuery{
+		{OrganizationID: orgID, SidebarSummary: true, FilterSidebarWork: true, SidebarSpecTaskID: targetTaskID, SidebarOwnerID: "another-user"},
+		{OrganizationID: orgID, SidebarSummary: true, FilterSidebarWork: true, SidebarSpecTaskID: targetTaskID, SidebarArchived: true},
+	} {
+		projects, err := suite.db.ListProjects(suite.ctx, query)
+		suite.Require().NoError(err)
+		for _, project := range projects {
+			suite.False(*project.HasMatchingSidebarWork)
+		}
+	}
+
+	targetTask.Archived = true
+	suite.Require().NoError(suite.db.UpdateSpecTask(suite.ctx, targetTask))
+	for _, query := range []*ListProjectsQuery{
+		{OrganizationID: orgID, SidebarSummary: true, FilterSidebarWork: true, SidebarSpecTaskID: targetTaskID, SidebarArchived: true},
+		{OrganizationID: orgID, SidebarSummary: true, FilterSidebarWork: true, SidebarSpecTaskID: targetTaskID, SidebarOwnerID: ownerID, SidebarArchived: true},
+	} {
+		projects, err := suite.db.ListProjects(suite.ctx, query)
+		suite.Require().NoError(err)
+		byID := make(map[string]*types.Project, len(projects))
+		for _, project := range projects {
+			byID[project.ID] = project
+		}
+		suite.True(*byID[targetProject.ID].HasMatchingSidebarWork)
+		suite.False(*byID[otherTaskProject.ID].HasMatchingSidebarWork)
+		suite.False(*byID[plainChatProject.ID].HasMatchingSidebarWork)
+	}
+}
+
 func (suite *PostgresStoreTestSuite) TestListProjects_WithStats_BasicCounts() {
 	project := &types.Project{
 		ID:     "proj-stats-basic-" + system.GenerateUUID(),

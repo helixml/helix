@@ -168,7 +168,7 @@ func (s *PostgresStore) populateProjectSidebarWork(ctx context.Context, projects
 					AND sessions.deleted_at IS NULL
 					AND sessions.organization_id = projects.organization_id
 					AND COALESCE(sessions.archived, false) = ?
-					AND COALESCE(sessions.config->>'spec_task_id', '') = ''`+ownerSessionClause+`
+					AND `+projectChatSessionCondition+ownerSessionClause+`
 			) OR EXISTS (
 				SELECT 1 FROM spec_tasks
 				WHERE spec_tasks.project_id = projects.id

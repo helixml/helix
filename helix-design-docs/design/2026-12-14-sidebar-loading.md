@@ -8,6 +8,12 @@ queries then load chat, task and repository rows only for groups the user has
 expanded and that are visible in the sidebar. An active search deliberately
 opens the discovery path for groups outside the viewport.
 
+Project chat uses one shared session predicate for the summary and direct
+project listings. A session is task-owned when its task metadata identifies a
+task or a persisted task points to the planning session; incomplete metadata
+must not turn task history into a plain chat or bypass task archive and
+assignee rules. Unscoped session history keeps its broader behavior.
+
 The inventory is served by the typed `GET /api/v1/projects/sidebar-summary`
 response. It carries the small set of fields needed for project names, chooser
 search, branch details and ordering. A bulk store query marks active or
@@ -29,6 +35,7 @@ already appeared.
 Implementation pointers:
 
 - Summary route and authorization: [project handlers](../../api/pkg/server/project_handlers.go), [route registration](../../api/pkg/server/server.go), and [project store queries](../../api/pkg/store/store_projects.go).
+- Shared project-chat session predicate: [session store queries](../../api/pkg/store/store_sessions.go).
 - Summary shape: [project types](../../api/pkg/types/project.go).
 - Sidebar query and detail boundary: [project service](../../frontend/src/services/projectService.ts), [sidebar](../../frontend/src/components/session/ProjectChatSidebar.tsx), and [group](../../frontend/src/components/session/ProjectChatGroup.tsx).
 - Pin first-paint boundary: [Projects page](../../frontend/src/pages/Projects.tsx) and [project list](../../frontend/src/components/project/ProjectsListView.tsx).
