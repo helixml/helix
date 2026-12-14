@@ -241,7 +241,7 @@ const EmbedProjectPage: FC = () => {
 
         {view === 'board' && taskId && (
           <Box sx={{ flex: 1, minHeight: 0, overflow: 'hidden' }}>
-            <SpecTaskDetailContent taskId={taskId} enableForegroundPRRefresh={false} />
+            <SpecTaskDetailContent taskId={taskId} enableForegroundPRRefresh={false} allowContentCollapse />
           </Box>
         )}
       </Box>

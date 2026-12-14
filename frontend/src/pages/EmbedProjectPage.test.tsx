@@ -14,6 +14,7 @@ const buildPath = (name: string, params: Record<string, string>) => realRouter.b
 const mocks = vi.hoisted(() => ({
   query: {} as Record<string, string>,
   project: undefined as unknown,
+  detailProps: vi.fn(),
 }))
 
 vi.mock('react-router5', () => ({
@@ -37,7 +38,12 @@ vi.mock('../services', () => ({
 vi.mock('../components/session/AgentChat', () => ({ default: () => <div>agent chat</div> }))
 vi.mock('../components/external-agent/ExternalAgentDesktopViewer', () => ({ default: () => <div>desktop</div> }))
 vi.mock('../components/tasks/SpecTaskKanbanBoard', () => ({ default: () => <div>board</div> }))
-vi.mock('../components/tasks/SpecTaskDetailContent', () => ({ default: () => <div>task workspace</div> }))
+vi.mock('../components/tasks/SpecTaskDetailContent', () => ({
+  default: (props: unknown) => {
+    mocks.detailProps(props)
+    return <div>task workspace</div>
+  },
+}))
 vi.mock('../components/tasks/NewSpecTaskForm', () => ({ default: () => <div>new task</div> }))
 
 describe('EmbedProjectPage — Open in Helix', () => {
@@ -57,6 +63,9 @@ describe('EmbedProjectPage — Open in Helix', () => {
     render(<EmbedProjectPage />)
 
     expect(screen.getByText('task workspace')).toBeTruthy()
+    expect(mocks.detailProps).toHaveBeenCalledWith(expect.objectContaining({
+      allowContentCollapse: true,
+    }))
     expect(screen.queryByRole('link', { name: /Open in Helix/ })).toBeNull()
   })
 

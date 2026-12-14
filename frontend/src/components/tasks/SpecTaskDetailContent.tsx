@@ -137,9 +137,6 @@ import useLightTheme from "../../hooks/useLightTheme";
 import {
   ArchiveRestore,
   ChartNoAxesCombined,
-  MonitorPlay,
-  PanelLeft,
-  PanelRight,
   Wand2,
   Share,
   Flag,
@@ -155,6 +152,7 @@ import {
 import SpecTaskViewToolbar, {
   TaskView,
   ToolbarDensity,
+  WorkspaceLayout,
 } from "./SpecTaskViewToolbar";
 
 import { getAutoOpenedSpecTasks, addAutoOpenedSpecTask } from "../../lib/specTaskAutoOpen";
@@ -196,27 +194,6 @@ const SpecTaskTerminalDrawer = lazy(() => import("./SpecTaskTerminalDrawer"));
 const SPEC_TASK_CHAT_PANEL_IDS = ["spec-task-chat", "spec-task-content"] as const;
 const SPEC_TASK_CHAT_LAYOUT_KEY = "helix.specTaskChat.layout";
 const NO_WORKSPACE_REVIEW_COMMENTS: readonly WorkspaceReviewComment[] = [];
-const taskToolbarIconButtonSx = {
-  width: 30,
-  height: 30,
-  minWidth: 30,
-  minHeight: 30,
-  p: 0.75,
-  flexShrink: 0,
-  color: "text.secondary",
-  "& svg": {
-    width: 18,
-    height: 18,
-  },
-  "&:hover": {
-    color: "text.primary",
-    backgroundColor: "action.hover",
-  },
-  '&[aria-pressed="true"]': {
-    backgroundColor: "action.selected",
-  },
-} as const;
-
 const taskDetailsSectionSx = {
   border: "1px solid",
   borderColor: "divider",
@@ -680,6 +657,37 @@ const SpecTaskDetailContent: FC<SpecTaskDetailContentProps> = ({
     const restoredSize = lastExpandedContentSizeRef.current || 50;
     panel.expand();
     panel.resize(`${restoredSize}%`);
+  };
+
+  const workspaceLayout: WorkspaceLayout = contentCollapsed
+    ? "chat"
+    : chatCollapsed
+      ? "task"
+      : "split";
+
+  const handleWorkspaceLayoutChange = (layout: WorkspaceLayout) => {
+    if (layout === workspaceLayout) return;
+    if (layout === "chat") {
+      collapseContentPanel();
+      return;
+    }
+
+    rememberContentPanelOpen(true);
+    collapseContentAfterSplitRef.current = false;
+    setContentCollapsed(false);
+    if (layout === "task") {
+      setChatCollapsed(true);
+      if (currentView === "chat") {
+        handleViewChange(isHeadless ? "changes" : "desktop");
+      }
+      return;
+    }
+
+    if (chatCollapsed) {
+      setChatCollapsed(false);
+      return;
+    }
+    showContentPanel();
   };
 
 
@@ -2765,6 +2773,11 @@ const SpecTaskDetailContent: FC<SpecTaskDetailContentProps> = ({
     return items.length > 0 ? items : null;
   };
 
+  const hasExtraThreads = zedThreadsData?.zed_threads?.some(
+    (thread) => thread.work_session?.helix_session_id
+      && thread.work_session.helix_session_id !== task?.planning_session_id,
+  );
+
   if (!task) {
     return (
       <Box
@@ -2812,6 +2825,44 @@ const SpecTaskDetailContent: FC<SpecTaskDetailContentProps> = ({
       >
         {/* Desktop layout: left panel (chat always visible) + right panel (content toggleable) */}
         {/* When chatCollapsed is true, use mobile-style tab layout even on desktop */}
+        {!launchPhase && activeSessionId && isBigScreen && (
+          <SpecTaskViewToolbar
+            currentView={currentView}
+            onViewChange={handleViewChange}
+            hasSession
+            showPlan={planningWorkspace || !!latestDesignReview?.id}
+            showDesktop={!isHeadless}
+            showBrowser={!planningWorkspace}
+            showUsage
+            renderActions={(density) => renderTaskActions("inline", density)}
+            onToggleTerminal={toggleTerminalDrawer}
+            terminalOpen={terminalDrawerState.open}
+            showStart={effectiveIsDesktopPaused}
+            onStart={handleStartSession}
+            startBusy={isStarting || isDesktopStarting}
+            showStop={isDesktopRunning}
+            onStop={() => setStopConfirmOpen(true)}
+            stopBusy={isStopping}
+            showRestart={isDesktopRunning}
+            onRestart={() => setRestartConfirmOpen(true)}
+            restartBusy={isRestarting || isDesktopStarting}
+            showKeepAlive={isDesktopRunning}
+            keepAlive={task.keep_alive}
+            onToggleKeepAlive={handleToggleKeepAlive}
+            keepAliveBusy={updateSpecTask.isPending}
+            showUpload={isDesktopRunning}
+            onUpload={handleUploadClick}
+            uploadBusy={isUploading}
+            renderMenuItems={renderTaskMenuItems}
+            workspaceLayout={allowContentCollapse ? workspaceLayout : undefined}
+            onWorkspaceLayoutChange={
+              allowContentCollapse ? handleWorkspaceLayoutChange : undefined
+            }
+            statusIndicator={<SandboxStatusIndicator state={sandboxIndicatorState} />}
+            onClosePanel={allowContentCollapse ? undefined : onClose}
+            {...(hideControls ? embedControlOverrides : {})}
+          />
+        )}
         {launchPhase ? (
           <SpecTaskLaunchWindow
             phase={launchPhase}
@@ -2852,7 +2903,7 @@ const SpecTaskDetailContent: FC<SpecTaskDetailContentProps> = ({
                 savePanelLayout(SPEC_TASK_CHAT_LAYOUT_KEY, layout, SPEC_TASK_CHAT_PANEL_IDS);
               }
             }}
-            style={{ height: "100%", flex: 1 }}
+            style={{ height: "100%", flex: 1, minHeight: 0 }}
           >
             {/* Left: Chat panel - always visible on desktop */}
             <Panel id="spec-task-chat" defaultSize="50%" minSize="15%" style={{ overflow: "hidden" }}>
@@ -2864,9 +2915,8 @@ const SpecTaskDetailContent: FC<SpecTaskDetailContentProps> = ({
                   minHeight: 0,
                 }}
               >
-                {/* Chat panel header with collapse button */}
-                <Box
-                  sx={{
+                {hasExtraThreads && (
+                  <Box sx={{
                     display: "flex",
                     alignItems: "center",
                     justifyContent: "space-between",
@@ -2927,68 +2977,8 @@ const SpecTaskDetailContent: FC<SpecTaskDetailContentProps> = ({
                       );
                     })()}
                   </Box>
-                  <SandboxStatusIndicator state={sandboxIndicatorState} />
-                  {contentCollapsed ? (
-                    <Tooltip
-                      title={
-                        !isHeadless && (currentView === "desktop" || currentView === "chat")
-                          ? "Desktop stream is paused while hidden"
-                          : "Show task panel"
-                      }
-                    >
-                      <Button
-                        size="small"
-                        variant="outlined"
-                        aria-label={
-                          !isHeadless && (currentView === "desktop" || currentView === "chat")
-                            ? "Show desktop panel"
-                            : "Show task panel"
-                        }
-                        onClick={showContentPanel}
-                        startIcon={
-                          !isHeadless && (currentView === "desktop" || currentView === "chat")
-                            ? <MonitorPlay size={18} />
-                            : <PanelRight size={18} />
-                        }
-                        sx={{
-                          ml: 0.75,
-                          minWidth: 0,
-                          px: 1,
-                          height: 40,
-                          flexShrink: 0,
-                          whiteSpace: "nowrap",
-                          color: "text.secondary",
-                          borderColor: "divider",
-                          "&:hover": {
-                            color: "text.primary",
-                            borderColor: "text.secondary",
-                          },
-                        }}
-                      >
-                        {!isHeadless && (currentView === "desktop" || currentView === "chat")
-                          ? "Show desktop"
-                          : "Show task panel"}
-                      </Button>
-                    </Tooltip>
-                  ) : (
-                    <Tooltip title="Collapse chat panel">
-                      <IconButton
-                        size="small"
-                        aria-label="Collapse chat panel"
-                        onClick={() => {
-                          setChatCollapsed(true);
-                          // Switch to desktop view when collapsing chat
-                          if (currentView === "chat") {
-                            handleViewChange(isHeadless ? "changes" : "desktop");
-                          }
-                        }}
-                        sx={taskToolbarIconButtonSx}
-                      >
-                        <PanelLeft size={18} />
-                      </IconButton>
-                    </Tooltip>
-                  )}
-                </Box>
+                  </Box>
+                )}
                 <AgentChat
                   sessionId={activeSessionId}
                   specTaskId={task.id}
@@ -3068,44 +3058,6 @@ const SpecTaskDetailContent: FC<SpecTaskDetailContentProps> = ({
                   overflow: "hidden",
                 }}
               >
-                {/* View toggle header - above content area only */}
-                <SpecTaskViewToolbar
-                  currentView={currentView}
-                  onViewChange={handleViewChange}
-                  hasSession
-                  showPlan={planningWorkspace || !!latestDesignReview?.id}
-                  showDesktop={!isHeadless}
-                  showBrowser={!planningWorkspace}
-                  showUsage
-                  renderActions={(density) =>
-                    renderTaskActions("inline", density)
-                  }
-                  onToggleTerminal={toggleTerminalDrawer}
-                  terminalOpen={terminalDrawerState.open}
-                  showStart={effectiveIsDesktopPaused}
-                  onStart={handleStartSession}
-                  startBusy={isStarting || isDesktopStarting}
-                  showStop={isDesktopRunning}
-                  onStop={() => setStopConfirmOpen(true)}
-                  stopBusy={isStopping}
-                  showRestart={isDesktopRunning}
-                  onRestart={() => setRestartConfirmOpen(true)}
-                  restartBusy={isRestarting || isDesktopStarting}
-                  showKeepAlive={isDesktopRunning}
-                  keepAlive={task.keep_alive}
-                  onToggleKeepAlive={handleToggleKeepAlive}
-                  keepAliveBusy={updateSpecTask.isPending}
-                  showUpload={isDesktopRunning}
-                  onUpload={handleUploadClick}
-                  uploadBusy={isUploading}
-                  renderMenuItems={renderTaskMenuItems}
-                  onCollapsePanel={
-                    allowContentCollapse ? collapseContentPanel : undefined
-                  }
-                  onClosePanel={allowContentCollapse ? undefined : onClose}
-                  {...(hideControls ? embedControlOverrides : {})}
-                />
-
                 {/* In split-view layout, "chat" falls through to desktop since chat
                     is already visible in the left panel */}
                 {currentView === "agents" && (
@@ -3232,7 +3184,7 @@ const SpecTaskDetailContent: FC<SpecTaskDetailContentProps> = ({
           <>
             {/* Mobile layout OR no active session: single view at a time */}
             {/* A toolbar is useful only when there are multiple session views. */}
-            {activeSessionId && (
+            {activeSessionId && !isBigScreen && (
               <SpecTaskViewToolbar
                 currentView={currentView}
                 onViewChange={handleViewChange}

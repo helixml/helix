@@ -42,8 +42,27 @@ vi.mock("react-resizable-panels", () => ({
 }));
 
 vi.mock("./SpecTaskViewToolbar", () => ({
-  default: ({ onCollapsePanel }: { onCollapsePanel?: () => void }) => (
-    <button onClick={onCollapsePanel}>Collapse task panel</button>
+  default: ({
+    workspaceLayout,
+    onWorkspaceLayoutChange,
+  }: {
+    workspaceLayout?: "chat" | "split" | "task";
+    onWorkspaceLayoutChange?: (layout: "chat" | "split" | "task") => void;
+  }) => (
+    <>
+      <button
+        aria-pressed={workspaceLayout === "chat"}
+        onClick={() => onWorkspaceLayoutChange?.("chat")}
+      >
+        Chat only
+      </button>
+      <button
+        aria-pressed={workspaceLayout === "split"}
+        onClick={() => onWorkspaceLayoutChange?.("split")}
+      >
+        Split view
+      </button>
+    </>
   ),
 }));
 vi.mock("../external-agent/ExternalAgentDesktopViewer", () => ({
@@ -176,12 +195,12 @@ describe("SpecTaskDetailContent panel lifecycle", () => {
     render(<SpecTaskDetailContent taskId={mocks.task.id} allowContentCollapse />);
     expect(await screen.findByTestId("desktop-stream")).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole("button", { name: "Collapse task panel" }));
+    fireEvent.click(screen.getByRole("button", { name: "Chat only" }));
     await waitFor(() => expect(screen.queryByTestId("desktop-stream")).not.toBeInTheDocument());
     expect(window.localStorage.getItem(specTaskContentPanelStorageKey(mocks.task.id)))
       .toBe("closed");
 
-    fireEvent.click(screen.getByRole("button", { name: "Show desktop panel" }));
+    fireEvent.click(screen.getByRole("button", { name: "Split view" }));
     expect(await screen.findByTestId("desktop-stream")).toBeInTheDocument();
     expect(window.localStorage.getItem(specTaskContentPanelStorageKey(mocks.task.id)))
       .toBe("open");
@@ -192,7 +211,7 @@ describe("SpecTaskDetailContent panel lifecycle", () => {
 
     render(<SpecTaskDetailContent taskId={mocks.task.id} allowContentCollapse />);
 
-    expect(await screen.findByRole("button", { name: "Show desktop panel" }))
+    expect(await screen.findByRole("button", { name: "Chat only", pressed: true }))
       .toBeInTheDocument();
     expect(screen.queryByTestId("desktop-stream")).not.toBeInTheDocument();
   });
@@ -213,7 +232,7 @@ describe("SpecTaskDetailContent panel lifecycle", () => {
       <SpecTaskDetailContent taskId={closedTaskId} allowContentCollapse />,
     );
 
-    expect(await screen.findByRole("button", { name: "Show desktop panel" }))
+    expect(await screen.findByRole("button", { name: "Chat only", pressed: true }))
       .toBeInTheDocument();
     expect(screen.queryByTestId("desktop-stream")).not.toBeInTheDocument();
     expect(mocks.desktopSessionEffects).not.toContain(`ses_${closedTaskId}`);
