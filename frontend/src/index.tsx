@@ -10,6 +10,7 @@ import { copyTextToClipboard } from './utils/clipboard'
 import { escapeHtml } from './utils/escapeHtml'
 import { isOpaqueScriptError, isResizeObserverLoopError } from './utils/mobileErrorNoise'
 import { installPlainTextPasteFix } from './utils/plainTextPaste'
+import { installChunkLoadRecovery } from './utils/chunkLoadRecovery'
 
 const win = (window as any)
 win.setUserFunctions = []
@@ -197,6 +198,7 @@ if (window.parent !== window) {
 }
 
 installPlainTextPasteFix()
+installChunkLoadRecovery()
 
 const container = document.getElementById('root');
 if (container) {
