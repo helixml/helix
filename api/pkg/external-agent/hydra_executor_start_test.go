@@ -26,7 +26,7 @@ func TestStartDesktopRejectsMissingEligibleSandboxRunner(t *testing.T) {
 		SessionID:   "ses_1",
 		DesktopType: "headless",
 	})
-	require.EqualError(t, err, `no eligible sandbox runner available for container type "headless" (required image "ubuntu"); check runner status, heartbeat, and advertised desktop image versions`)
+	require.EqualError(t, err, `no eligible sandbox runner available for container type "headless" (required image "ubuntu"); check runner status, heartbeat, advertised desktop image versions, and whether runners are marked inference only`)
 }
 
 func TestStartDesktopMissingPinnedRunnerFallsBackToPlacement(t *testing.T) {
@@ -44,7 +44,33 @@ func TestStartDesktopMissingPinnedRunnerFallsBackToPlacement(t *testing.T) {
 		SandboxID:   "runner-gone",
 		DesktopType: "headless",
 	})
-	require.EqualError(t, err, `no eligible sandbox runner available for container type "headless" (required image "ubuntu"); check runner status, heartbeat, and advertised desktop image versions`)
+	require.EqualError(t, err, `no eligible sandbox runner available for container type "headless" (required image "ubuntu"); check runner status, heartbeat, advertised desktop image versions, and whether runners are marked inference only`)
+}
+
+// An explicitly requested runner marked inference only is not used for a new
+// container; placement falls back to auto-selection, which also skips it.
+func TestStartDesktopPinnedPlacementDisabledRunnerFallsBackToPlacement(t *testing.T) {
+	for _, runner := range []*types.SandboxInstance{
+		{ID: "gpu-runner", Status: "online", SandboxPlacementDisabled: true},
+		{ID: "gpu-runner", Status: "online", SandboxPlacementDisabledByRunner: true},
+	} {
+		ctrl := gomock.NewController(t)
+		mockStore := store.NewMockStore(ctrl)
+		executor := newTestExecutor(mockStore)
+		session := &types.Session{ID: "ses_1"}
+
+		mockStore.EXPECT().GetSession(gomock.Any(), "ses_1").Return(session, nil).Times(2)
+		mockStore.EXPECT().GetSandboxInstance(gomock.Any(), "gpu-runner").Return(runner, nil)
+		mockStore.EXPECT().FindAvailableSandboxInstance(gomock.Any(), "ubuntu", false).Return(nil, nil)
+
+		_, err := executor.StartDesktop(context.Background(), &types.DesktopAgent{
+			SessionID:   "ses_1",
+			SandboxID:   "gpu-runner",
+			DesktopType: "headless",
+		})
+		require.ErrorContains(t, err, "no eligible sandbox runner available")
+		ctrl.Finish()
+	}
 }
 
 func TestStartDesktopPinnedRunnerLookupFailureDoesNotReselect(t *testing.T) {

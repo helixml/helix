@@ -337,7 +337,18 @@ func (h *HydraExecutor) StartDesktop(ctx context.Context, agent *types.DesktopAg
 	maxSandboxes := 0
 	if sandboxID != "" && sandboxID != "local" && !agent.GoldenBuild {
 		sandbox, err := h.store.GetSandboxInstance(ctx, sandboxID)
-		if err == nil {
+		if err == nil && !sandbox.AcceptsNewSandboxes() {
+			// Inference-only runner: creating a container is new placement.
+			// A bot home lives on that runner's disk, so it cannot move.
+			if botHome != nil && botHome.record.State != BotHomeNone {
+				return nil, fmt.Errorf("bot %s home is on runner %s, which has sandbox placement disabled (inference only); re-enable placement on that runner to start this bot", agent.OrgWorkerID, sandboxID)
+			}
+			log.Warn().
+				Str("session_id", agent.SessionID).
+				Str("requested_sandbox_id", sandboxID).
+				Msg("Requested sandbox runner has placement disabled (inference only); auto-selecting another runner")
+			sandboxID = ""
+		} else if err == nil {
 			maxSandboxes = sandbox.MaxSandboxes
 		} else if errors.Is(err, store.ErrNotFound) || errors.Is(err, gorm.ErrRecordNotFound) {
 			sandboxID = ""
@@ -369,7 +380,7 @@ func (h *HydraExecutor) StartDesktop(ctx context.Context, agent *types.DesktopAg
 				Str("container_type", containerType).
 				Msg("Auto-selected available sandbox")
 		} else {
-			return nil, fmt.Errorf("no eligible sandbox runner available for container type %q (required image %q); check runner status, heartbeat, and advertised desktop image versions", containerType, placementImage)
+			return nil, fmt.Errorf("no eligible sandbox runner available for container type %q (required image %q); check runner status, heartbeat, advertised desktop image versions, and whether runners are marked inference only", containerType, placementImage)
 		}
 	}
 	hydraRunnerID := fmt.Sprintf("hydra-%s", sandboxID)
