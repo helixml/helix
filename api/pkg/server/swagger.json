@@ -14630,6 +14630,94 @@
                 }
             }
         },
+        "/api/v1/projects/sidebar-summary": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Returns every project visible to the caller with optional active or archived work matching for one organization member",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Projects"
+                ],
+                "summary": "List compact project summaries for the chat sidebar",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Organization ID",
+                        "name": "organization_id",
+                        "in": "query",
+                        "required": true
+                    },
+                    {
+                        "type": "boolean",
+                        "description": "Populate whether each project has work matching the filters",
+                        "name": "filter_work",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Match work assigned to or owned by this organization member",
+                        "name": "owner_id",
+                        "in": "query"
+                    },
+                    {
+                        "type": "boolean",
+                        "description": "Match archived work instead of active work",
+                        "name": "archived",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "type": "array",
+                            "items": {
+                                "$ref": "#/definitions/types.ProjectSidebarSummary"
+                            }
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/system.HTTPError"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/system.HTTPError"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/system.HTTPError"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/system.HTTPError"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/system.HTTPError"
+                        }
+                    }
+                }
+            }
+        },
         "/api/v1/projects/{id}": {
             "get": {
                 "security": [
@@ -31109,6 +31197,9 @@
                     "description": "Inference profile state — populated from the heartbeat. Empty for\npure-agent sandboxes with no profile assigned.",
                     "type": "string"
                 },
+                "active_sandboxes": {
+                    "type": "integer"
+                },
                 "container_id": {
                     "type": "string"
                 },
@@ -31141,6 +31232,13 @@
                 },
                 "profile_status": {
                     "type": "string"
+                },
+                "sandbox_placement_disabled": {
+                    "description": "Inference-only state: admin toggle and runner SANDBOX_PLACEMENT_DISABLED.",
+                    "type": "boolean"
+                },
+                "sandbox_placement_disabled_by_runner": {
+                    "type": "boolean"
                 },
                 "service_health": {
                     "type": "object",
@@ -32088,24 +32186,24 @@
         "transport.Kind": {
             "type": "string",
             "enum": [
+                "gitlab",
                 "webhook",
-                "slack",
                 "helix_events",
                 "cron",
+                "email",
                 "github",
                 "local",
-                "gitlab",
-                "email"
+                "slack"
             ],
             "x-enum-varnames": [
+                "KindGitLab",
                 "KindWebhook",
-                "KindSlack",
                 "KindHelixEvents",
                 "KindCron",
+                "KindEmail",
                 "KindGitHub",
                 "KindLocal",
-                "KindGitLab",
-                "KindEmail"
+                "KindSlack"
             ]
         },
         "transport.ResolvedActivation": {
@@ -39604,6 +39702,10 @@
                     "description": "Incremented on each update",
                     "type": "integer"
                 },
+                "has_matching_sidebar_work": {
+                    "description": "HasMatchingSidebarWork is populated by compact sidebar project listings.",
+                    "type": "boolean"
+                },
                 "helix_repo_pull_requests": {
                     "description": "HelixRepoPullRequests: agents deliver work on the project's Helix-hosted\nrepositories as pull requests (propose_pull_request, reviewed and merged\non the Helix PR page) instead of Accept landing their branch. External\nrepositories always use pull requests.",
                     "type": "boolean"
@@ -40006,6 +40108,44 @@
                     "type": "boolean"
                 },
                 "url": {
+                    "type": "string"
+                }
+            }
+        },
+        "types.ProjectSidebarSummary": {
+            "type": "object",
+            "properties": {
+                "created_at": {
+                    "type": "string"
+                },
+                "default_branch": {
+                    "type": "string"
+                },
+                "default_helix_app_id": {
+                    "type": "string"
+                },
+                "default_repo_id": {
+                    "type": "string"
+                },
+                "description": {
+                    "type": "string"
+                },
+                "github_repo_url": {
+                    "type": "string"
+                },
+                "has_matching_sidebar_work": {
+                    "type": "boolean"
+                },
+                "id": {
+                    "type": "string"
+                },
+                "last_activity_at": {
+                    "type": "string"
+                },
+                "name": {
+                    "type": "string"
+                },
+                "updated_at": {
                     "type": "string"
                 }
             }
@@ -42048,7 +42188,7 @@
                     "type": "string"
                 },
                 "sandbox_placement_disabled": {
-                    "description": "Sandbox placement opt-out (\"inference only\"). Independent of\nMaxSandboxes and of any runner profile (model setup) assignment.\nSandboxPlacementDisabled is set ONLY by the admin endpoint and is never\nwritten by heartbeats or registration, so it survives runner reconnects.\nSandboxPlacementDisabledByRunner mirrors the runner's\nSANDBOX_PLACEMENT_DISABLED env var and is rewritten on every heartbeat.\nEither one excludes the runner from new placement and from capacity\naccounting; existing containers keep running. See AcceptsNewSandboxes.",
+                    "description": "Sandbox placement opt-out (\"inference only\"). Independent of\nMaxSandboxes and of any runner profile (model setup) assignment.\nSandboxPlacementDisabled is set ONLY by the admin endpoint and is never\nwritten by heartbeats or registration, so it survives runner reconnects.\nSandboxPlacementDisabledByRunner mirrors the runner's\nSANDBOX_PLACEMENT_DISABLED env var and is rewritten on every heartbeat.\nEither one excludes the runner from new dispatch and dispatch-capacity\naccounting; physical fleet health accounting and existing containers are\nunaffected. See AcceptsNewSandboxes.",
                     "type": "boolean"
                 },
                 "sandbox_placement_disabled_by_runner": {

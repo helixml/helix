@@ -126,7 +126,10 @@ const Projects: FC = () => {
   const instantiateSampleMutation = useInstantiateSampleProject();
 
   // Pinned projects
-  const { data: pinnedProjectIds = [] } = usePinnedProjectIds(isLoggedIn);
+  const {
+    data: pinnedProjectIds = [],
+    isLoading: pinnedProjectsLoading,
+  } = usePinnedProjectIds(isLoggedIn);
   const pinProjectMutation = usePinProject();
   const unpinProjectMutation = useUnpinProject();
 
@@ -655,7 +658,7 @@ const Projects: FC = () => {
             <ProjectsListView
               projects={projects}
               error={isLoggedIn ? error : null}
-              isLoading={isProjectsLoading}
+              isLoading={isProjectsLoading || pinnedProjectsLoading}
               page={projectsPage}
               onPageChange={setProjectsPage}
               filteredProjects={filteredProjects}

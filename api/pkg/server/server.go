@@ -1692,6 +1692,7 @@ func (apiServer *HelixAPIServer) registerRoutes(ctx context.Context) (*mux.Route
 	// These routes are already set up by apiServer.setupOAuthRoutes(authRouter) above
 
 	// Project routes
+	authRouter.HandleFunc("/projects/sidebar-summary", system.Wrapper(apiServer.listProjectSidebarSummaries)).Methods(http.MethodGet)
 	authRouter.HandleFunc("/projects", system.Wrapper(apiServer.listProjects)).Methods(http.MethodGet)
 	authRouter.HandleFunc("/projects", system.Wrapper(apiServer.createProject)).Methods(http.MethodPost)
 	authRouter.HandleFunc("/projects/apply", system.Wrapper(apiServer.applyProject)).Methods(http.MethodPut)

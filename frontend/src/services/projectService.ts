@@ -1,9 +1,15 @@
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import useApi from '../hooks/useApi';
-import { TypesProject, TypesProjectCreateRequest, TypesProjectUpdateRequest, TypesBoardSettings, TypesSession, ServicesStartupScriptVersion, TypesGitRepository, TypesForkSimpleProjectRequest, TypesGuidelinesHistory, TypesAggregatedUsageMetric, ServerPinnedProjectsResponse, TypesProjectSpecTaskAgent } from '../api/api';
+import { TypesProject, TypesProjectCreateRequest, TypesProjectUpdateRequest, TypesBoardSettings, TypesSession, ServicesStartupScriptVersion, TypesGitRepository, TypesForkSimpleProjectRequest, TypesGuidelinesHistory, TypesAggregatedUsageMetric, ServerPinnedProjectsResponse, TypesProjectSpecTaskAgent, TypesProjectSidebarSummary } from '../api/api';
 
 // Query keys
 export const projectsListQueryKey = (orgId?: string) => ['projects', orgId];
+export const sidebarProjectsQueryKey = (
+  userId: string,
+  orgId: string,
+  ownerId: string | undefined,
+  archived: boolean,
+) => ['projects', orgId, 'sidebar', userId, ownerId || '', archived] as const;
 export const projectQueryKey = (id: string) => ['project', id];
 export const projectRepositoriesQueryKey = (projectId: string) => ['project-repositories', projectId];
 export const sampleProjectsListQueryKey = () => ['sample-projects'];
@@ -40,6 +46,35 @@ export const useListProjects = (
     },
     enabled: options?.enabled ?? true,
     refetchInterval: options?.refetchInterval,
+  });
+};
+
+export const useSidebarProjectSummaries = (options: {
+  userId: string;
+  orgId: string;
+  ownerId?: string;
+  archived: boolean;
+  enabled?: boolean;
+  refetchInterval?: number | false;
+  staleTime?: number;
+}) => {
+  const api = useApi();
+  const filterWork = options.archived || !!options.ownerId;
+
+  return useQuery<TypesProjectSidebarSummary[]>({
+    queryKey: sidebarProjectsQueryKey(options.userId, options.orgId, options.ownerId, options.archived),
+    queryFn: async () => {
+      const response = await api.getApiClient().v1ProjectsSidebarSummaryList({
+        organization_id: options.orgId,
+        filter_work: filterWork,
+        owner_id: options.ownerId,
+        archived: options.archived,
+      });
+      return response.data || [];
+    },
+    enabled: (options.enabled ?? true) && !!options.userId && !!options.orgId,
+    refetchInterval: options.refetchInterval,
+    staleTime: options.staleTime,
   });
 };
 

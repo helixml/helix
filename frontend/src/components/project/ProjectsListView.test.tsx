@@ -1,4 +1,4 @@
-import { act, render } from '@testing-library/react'
+import { act, render, screen } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 const queryCalls = vi.hoisted(() => new Map<string, boolean | undefined>())
@@ -141,5 +141,53 @@ describe('ProjectsListView project usage loading', () => {
     expect(rendered.getByText('Usage unavailable')).toBeInTheDocument()
     expect(rendered.container.querySelector('.MuiSkeleton-root')).toBeNull()
     expect(rendered.queryByText('tokens')).not.toBeInTheDocument()
+  })
+
+  it('does not display projects before their pin order is available', () => {
+    const projects = [
+      { id: 'project-pinned', name: 'Pinned project' },
+      { id: 'project-other', name: 'Other project' },
+    ] as TypesProject[]
+    const commonProps = {
+      projects,
+      error: null,
+      page: 0,
+      onPageChange: () => {},
+      totalPages: 1,
+      onViewProject: () => {},
+      onMenuOpen: () => {},
+      onNavigateToSettings: () => {},
+      onCreateEmpty: () => {},
+      onCreateFromSample: async () => {},
+      sampleProjects: [],
+      isCreating: false,
+    }
+    const rendered = render(
+      <ProjectsListView
+        {...commonProps}
+        isLoading
+        filteredProjects={projects}
+        paginatedProjects={projects}
+      />,
+    )
+
+    expect(screen.getByLabelText('Loading projects')).toBeInTheDocument()
+    expect(screen.queryByText('Pinned project')).not.toBeInTheDocument()
+    expect(screen.queryByText('Other project')).not.toBeInTheDocument()
+
+    rendered.rerender(
+      <ProjectsListView
+        {...commonProps}
+        isLoading={false}
+        filteredProjects={[projects[1]]}
+        paginatedProjects={[projects[1]]}
+        pinnedProjectIds={['project-pinned']}
+      />,
+    )
+
+    expect(screen.queryByLabelText('Loading projects')).not.toBeInTheDocument()
+    expect(screen.getByText('Pinned')).toBeInTheDocument()
+    expect(screen.getByText('Pinned project')).toBeInTheDocument()
+    expect(screen.getByText('Other project')).toBeInTheDocument()
   })
 })

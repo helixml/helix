@@ -2156,6 +2156,7 @@ export interface ServerSandboxInstanceInfo {
    * pure-agent sandboxes with no profile assigned.
    */
   active_profile_id?: string;
+  active_sandboxes?: number;
   container_id?: string;
   /** nvidia | amd | neuron */
   gpu_vendor?: string;
@@ -2171,6 +2172,9 @@ export interface ServerSandboxInstanceInfo {
   profile_error?: string;
   profile_progress?: Record<string, TypesServiceDownloadProgress>;
   profile_status?: string;
+  /** Inference-only state: admin toggle and runner SANDBOX_PLACEMENT_DISABLED. */
+  sandbox_placement_disabled?: boolean;
+  sandbox_placement_disabled_by_runner?: boolean;
   service_health?: Record<string, string>;
   session_id?: string;
   status?: string;
@@ -2617,14 +2621,14 @@ export enum TransportFieldType {
 }
 
 export enum TransportKind {
+  KindGitLab = "gitlab",
   KindWebhook = "webhook",
-  KindSlack = "slack",
   KindHelixEvents = "helix_events",
   KindCron = "cron",
+  KindEmail = "email",
   KindGitHub = "github",
   KindLocal = "local",
-  KindGitLab = "gitlab",
-  KindEmail = "email",
+  KindSlack = "slack",
 }
 
 export interface TransportResolvedActivation {
@@ -6096,6 +6100,8 @@ export interface TypesProject {
   guidelines_updated_by?: string;
   /** Incremented on each update */
   guidelines_version?: number;
+  /** HasMatchingSidebarWork is populated by compact sidebar project listings. */
+  has_matching_sidebar_work?: boolean;
   /**
    * HelixRepoPullRequests: agents deliver work on the project's Helix-hosted
    * repositories as pull requests (propose_pull_request, reviewed and merged
@@ -6275,6 +6281,20 @@ export interface TypesProjectRepositorySpec {
   default_branch?: string;
   primary?: boolean;
   url?: string;
+}
+
+export interface TypesProjectSidebarSummary {
+  created_at?: string;
+  default_branch?: string;
+  default_helix_app_id?: string;
+  default_repo_id?: string;
+  description?: string;
+  github_repo_url?: string;
+  has_matching_sidebar_work?: boolean;
+  id?: string;
+  last_activity_at?: string;
+  name?: string;
+  updated_at?: string;
 }
 
 export interface TypesProjectSpec {
@@ -7344,8 +7364,9 @@ export interface TypesSandboxInstance {
    * written by heartbeats or registration, so it survives runner reconnects.
    * SandboxPlacementDisabledByRunner mirrors the runner's
    * SANDBOX_PLACEMENT_DISABLED env var and is rewritten on every heartbeat.
-   * Either one excludes the runner from new placement and from capacity
-   * accounting; existing containers keep running. See AcceptsNewSandboxes.
+   * Either one excludes the runner from new dispatch and dispatch-capacity
+   * accounting; physical fleet health accounting and existing containers are
+   * unaffected. See AcceptsNewSandboxes.
    */
   sandbox_placement_disabled?: boolean;
   sandbox_placement_disabled_by_runner?: boolean;
@@ -18989,6 +19010,38 @@ export class Api<SecurityDataType extends unknown> extends HttpClient<SecurityDa
         path: `/api/v1/projects/quick-create`,
         method: "POST",
         body: request,
+        secure: true,
+        type: ContentType.Json,
+        format: "json",
+        ...params,
+      }),
+
+    /**
+     * @description Returns every project visible to the caller with optional active or archived work matching for one organization member
+     *
+     * @tags Projects
+     * @name V1ProjectsSidebarSummaryList
+     * @summary List compact project summaries for the chat sidebar
+     * @request GET:/api/v1/projects/sidebar-summary
+     * @secure
+     */
+    v1ProjectsSidebarSummaryList: (
+      query: {
+        /** Organization ID */
+        organization_id: string;
+        /** Populate whether each project has work matching the filters */
+        filter_work?: boolean;
+        /** Match work assigned to or owned by this organization member */
+        owner_id?: string;
+        /** Match archived work instead of active work */
+        archived?: boolean;
+      },
+      params: RequestParams = {},
+    ) =>
+      this.request<TypesProjectSidebarSummary[], SystemHTTPError>({
+        path: `/api/v1/projects/sidebar-summary`,
+        method: "GET",
+        query: query,
         secure: true,
         type: ContentType.Json,
         format: "json",

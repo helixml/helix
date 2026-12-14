@@ -3320,6 +3320,8 @@ definitions:
           Inference profile state — populated from the heartbeat. Empty for
           pure-agent sandboxes with no profile assigned.
         type: string
+      active_sandboxes:
+        type: integer
       container_id:
         type: string
       gpu_vendor:
@@ -3346,6 +3348,11 @@ definitions:
         type: object
       profile_status:
         type: string
+      sandbox_placement_disabled:
+        description: 'Inference-only state: admin toggle and runner SANDBOX_PLACEMENT_DISABLED.'
+        type: boolean
+      sandbox_placement_disabled_by_runner:
+        type: boolean
       service_health:
         additionalProperties:
           type: string
@@ -4032,24 +4039,24 @@ definitions:
     - FieldSlackChannel
   transport.Kind:
     enum:
+    - gitlab
     - webhook
-    - slack
     - helix_events
     - cron
+    - email
     - github
     - local
-    - gitlab
-    - email
+    - slack
     type: string
     x-enum-varnames:
+    - KindGitLab
     - KindWebhook
-    - KindSlack
     - KindHelixEvents
     - KindCron
+    - KindEmail
     - KindGitHub
     - KindLocal
-    - KindGitLab
-    - KindEmail
+    - KindSlack
   transport.ResolvedActivation:
     properties:
       address:
@@ -9587,6 +9594,10 @@ definitions:
       guidelines_version:
         description: Incremented on each update
         type: integer
+      has_matching_sidebar_work:
+        description: HasMatchingSidebarWork is populated by compact sidebar project
+          listings.
+        type: boolean
       helix_repo_pull_requests:
         description: |-
           HelixRepoPullRequests: agents deliver work on the project's Helix-hosted
@@ -9865,6 +9876,31 @@ definitions:
       primary:
         type: boolean
       url:
+        type: string
+    type: object
+  types.ProjectSidebarSummary:
+    properties:
+      created_at:
+        type: string
+      default_branch:
+        type: string
+      default_helix_app_id:
+        type: string
+      default_repo_id:
+        type: string
+      description:
+        type: string
+      github_repo_url:
+        type: string
+      has_matching_sidebar_work:
+        type: boolean
+      id:
+        type: string
+      last_activity_at:
+        type: string
+      name:
+        type: string
+      updated_at:
         type: string
     type: object
   types.ProjectSpec:
@@ -11475,8 +11511,9 @@ definitions:
           written by heartbeats or registration, so it survives runner reconnects.
           SandboxPlacementDisabledByRunner mirrors the runner's
           SANDBOX_PLACEMENT_DISABLED env var and is rewritten on every heartbeat.
-          Either one excludes the runner from new placement and from capacity
-          accounting; existing containers keep running. See AcceptsNewSandboxes.
+          Either one excludes the runner from new dispatch and dispatch-capacity
+          accounting; physical fleet health accounting and existing containers are
+          unaffected. See AcceptsNewSandboxes.
         type: boolean
       sandbox_placement_disabled_by_runner:
         type: boolean
@@ -28134,6 +28171,64 @@ paths:
       security:
       - ApiKeyAuth: []
       summary: Quick-create a project for a repository
+      tags:
+      - Projects
+  /api/v1/projects/sidebar-summary:
+    get:
+      consumes:
+      - application/json
+      description: Returns every project visible to the caller with optional active
+        or archived work matching for one organization member
+      parameters:
+      - description: Organization ID
+        in: query
+        name: organization_id
+        required: true
+        type: string
+      - description: Populate whether each project has work matching the filters
+        in: query
+        name: filter_work
+        type: boolean
+      - description: Match work assigned to or owned by this organization member
+        in: query
+        name: owner_id
+        type: string
+      - description: Match archived work instead of active work
+        in: query
+        name: archived
+        type: boolean
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            items:
+              $ref: '#/definitions/types.ProjectSidebarSummary'
+            type: array
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/system.HTTPError'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/system.HTTPError'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/system.HTTPError'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/system.HTTPError'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/system.HTTPError'
+      security:
+      - BearerAuth: []
+      summary: List compact project summaries for the chat sidebar
       tags:
       - Projects
   /api/v1/prompt-history:

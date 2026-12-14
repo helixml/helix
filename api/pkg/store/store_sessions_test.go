@@ -34,6 +34,64 @@ func (suite *PostgresStoreTestSuite) TestPostgresStore_CreateSession() {
 	suite.Equal(session, *createdSession)
 }
 
+func (suite *PostgresStoreTestSuite) TestListSessionsProjectScopeReturnsOnlyDirectChats() {
+	ctx := context.Background()
+	orgID := "org-project-chats-" + system.GenerateUUID()
+	ownerID := "user-project-chats-" + system.GenerateUUID()
+	project, err := suite.db.CreateProject(ctx, &types.Project{
+		ID: system.GenerateUUID(), Name: "Project chats", UserID: ownerID, OrganizationID: orgID,
+	})
+	suite.Require().NoError(err)
+	legacyPlanningSession := types.Session{
+		ID: system.GenerateSessionID(), ProjectID: project.ID, OrganizationID: orgID,
+		Owner: ownerID, OwnerType: types.OwnerTypeUser, Name: "Legacy planning session",
+	}
+	configuredTaskSession := types.Session{
+		ID: system.GenerateSessionID(), ProjectID: project.ID, OrganizationID: orgID,
+		Owner: ownerID, OwnerType: types.OwnerTypeUser, Name: "Configured task session",
+		Metadata: types.SessionMetadata{SpecTaskID: system.GenerateUUID()},
+	}
+	directChat := types.Session{
+		ID: system.GenerateSessionID(), ProjectID: project.ID, OrganizationID: orgID,
+		Owner: ownerID, OwnerType: types.OwnerTypeUser, Name: "Direct chat",
+	}
+	for _, session := range []types.Session{legacyPlanningSession, configuredTaskSession, directChat} {
+		_, err := suite.db.CreateSession(ctx, session)
+		suite.Require().NoError(err)
+	}
+	suite.Require().NoError(suite.db.CreateSpecTask(ctx, &types.SpecTask{
+		ID: system.GenerateUUID(), ProjectID: project.ID, AssigneeID: ownerID,
+		Name: "Legacy linked task", PlanningSessionID: legacyPlanningSession.ID,
+	}))
+	suite.T().Cleanup(func() {
+		_, _ = suite.db.DeleteSession(ctx, legacyPlanningSession.ID)
+		_, _ = suite.db.DeleteSession(ctx, configuredTaskSession.ID)
+		_, _ = suite.db.DeleteSession(ctx, directChat.ID)
+		_ = suite.db.DeleteProject(ctx, project.ID)
+	})
+
+	projectChats, total, err := suite.db.ListSessions(ctx, ListSessionsQuery{
+		OrganizationID: orgID, AnyOwner: true, ProjectID: project.ID, ProjectScope: "project",
+	})
+	suite.Require().NoError(err)
+	suite.Equal(int64(1), total)
+	suite.Require().Len(projectChats, 1)
+	suite.Equal(directChat.ID, projectChats[0].ID)
+
+	allProjectSessions, total, err := suite.db.ListSessions(ctx, ListSessionsQuery{
+		OrganizationID: orgID, AnyOwner: true, ProjectID: project.ID,
+	})
+	suite.Require().NoError(err)
+	suite.Equal(int64(3), total)
+	allIDs := make(map[string]bool, len(allProjectSessions))
+	for _, session := range allProjectSessions {
+		allIDs[session.ID] = true
+	}
+	suite.True(allIDs[legacyPlanningSession.ID])
+	suite.True(allIDs[configuredTaskSession.ID])
+	suite.True(allIDs[directChat.ID])
+}
+
 func (suite *PostgresStoreTestSuite) TestListSessionsFindsProviderRecoveryAcrossOrganizations() {
 	ctx := context.Background()
 	provider := "pe-" + system.GenerateUUID()

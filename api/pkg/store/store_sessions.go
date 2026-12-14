@@ -14,6 +14,14 @@ import (
 	"gorm.io/gorm/clause"
 )
 
+const projectChatSessionCondition = `
+	COALESCE(sessions.config->>'spec_task_id', '') = ''
+	AND NOT EXISTS (
+		SELECT 1
+		FROM spec_tasks linked_task
+		WHERE linked_task.planning_session_id = sessions.id
+	)`
+
 func (s *PostgresStore) ListSessions(ctx context.Context, query ListSessionsQuery) ([]*types.Session, int64, error) {
 	// Start with the basic query builder
 	q := s.gdb.WithContext(ctx).Model(&types.Session{})
@@ -68,7 +76,7 @@ func (s *PostgresStore) ListSessions(ctx context.Context, query ListSessionsQuer
 		q = q.Where("project_id IS NULL OR project_id = ''")
 	case "project":
 		q = q.Where(
-			"project_id = ? AND COALESCE(config->>'spec_task_id', '') = ''",
+			"sessions.project_id = ? AND "+projectChatSessionCondition,
 			query.ProjectID,
 		)
 	default:

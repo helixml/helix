@@ -83,6 +83,26 @@ func (s *HelixAPIServer) listProjects(_ http.ResponseWriter, r *http.Request) ([
 	return projects, nil
 }
 
+func projectSidebarSummaries(projects []*types.Project) []*types.ProjectSidebarSummary {
+	summaries := make([]*types.ProjectSidebarSummary, 0, len(projects))
+	for _, project := range projects {
+		summaries = append(summaries, &types.ProjectSidebarSummary{
+			ID:                     project.ID,
+			Name:                   project.Name,
+			Description:            project.Description,
+			GitHubRepoURL:          project.GitHubRepoURL,
+			DefaultBranch:          project.DefaultBranch,
+			DefaultRepoID:          project.DefaultRepoID,
+			DefaultHelixAppID:      project.DefaultHelixAppID,
+			CreatedAt:              project.CreatedAt,
+			UpdatedAt:              project.UpdatedAt,
+			LastActivityAt:         project.LastActivityAt,
+			HasMatchingSidebarWork: project.HasMatchingSidebarWork,
+		})
+	}
+	return summaries
+}
+
 // populateActiveAgentSessions gets active agent sessions from memory for each project and adds it to the project stats
 func (s *HelixAPIServer) populateActiveAgentSessions(projects []*types.Project) {
 	desktopSessions := s.externalAgentExecutor.ListSessions()
@@ -108,7 +128,6 @@ func (s *HelixAPIServer) listOrganizationProjects(ctx context.Context, user *typ
 	if err != nil {
 		return nil, system.NewHTTPError403(err.Error())
 	}
-
 	projects, err := s.visibleOrganizationProjects(ctx, user, org.ID, orgMembership, types.ActionGet, true)
 	if err != nil {
 		return nil, system.NewHTTPError500(err.Error())
@@ -116,6 +135,78 @@ func (s *HelixAPIServer) listOrganizationProjects(ctx context.Context, user *typ
 
 	s.populateProjectOwners(ctx, projects)
 	return projects, nil
+}
+
+// listProjectSidebarSummaries godoc
+// @Summary List compact project summaries for the chat sidebar
+// @Description Returns every project visible to the caller with optional active or archived work matching for one organization member
+// @Tags Projects
+// @Accept json
+// @Produce json
+// @Param organization_id query string true "Organization ID"
+// @Param filter_work query bool false "Populate whether each project has work matching the filters"
+// @Param owner_id query string false "Match work assigned to or owned by this organization member"
+// @Param archived query bool false "Match archived work instead of active work"
+// @Success 200 {array} types.ProjectSidebarSummary
+// @Failure 400 {object} system.HTTPError
+// @Failure 401 {object} system.HTTPError
+// @Failure 403 {object} system.HTTPError
+// @Failure 404 {object} system.HTTPError
+// @Failure 500 {object} system.HTTPError
+// @Security BearerAuth
+// @Router /api/v1/projects/sidebar-summary [get]
+func (s *HelixAPIServer) listProjectSidebarSummaries(_ http.ResponseWriter, r *http.Request) ([]*types.ProjectSidebarSummary, *system.HTTPError) {
+	ctx := r.Context()
+	user := getRequestUser(r)
+	orgRef := r.URL.Query().Get("organization_id")
+	if orgRef == "" && user.TokenType == types.TokenTypeAPIKey {
+		orgRef = user.OrganizationID
+	}
+	if orgRef == "" {
+		return nil, system.NewHTTPError400("organization_id is required")
+	}
+
+	org, err := s.lookupOrg(ctx, orgRef)
+	if err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			return nil, system.NewHTTPError404("organization not found")
+		}
+		return nil, system.NewHTTPError500("failed to look up organization")
+	}
+	membership, err := s.authorizeOrgMember(ctx, user, org.ID)
+	if err != nil {
+		return nil, system.NewHTTPError403(err.Error())
+	}
+
+	ownerID := r.URL.Query().Get("owner_id")
+	if ownerID != "" && ownerID != user.ID {
+		if _, err := s.Store.GetOrganizationMembership(ctx, &store.GetOrganizationMembershipQuery{
+			OrganizationID: org.ID,
+			UserID:         ownerID,
+		}); err != nil {
+			if errors.Is(err, store.ErrNotFound) {
+				return nil, system.NewHTTPError404("owner is not a member of this organization")
+			}
+			return nil, system.NewHTTPError500(err.Error())
+		}
+	}
+	specTaskID := ""
+	if user.TaskConfined {
+		specTaskID = user.SpecTaskID
+	}
+
+	projects, err := s.visibleOrganizationProjectsWithQuery(ctx, user, membership, types.ActionGet, &store.ListProjectsQuery{
+		OrganizationID:    org.ID,
+		SidebarSummary:    true,
+		FilterSidebarWork: r.URL.Query().Get("filter_work") == "true",
+		SidebarOwnerID:    ownerID,
+		SidebarSpecTaskID: specTaskID,
+		SidebarArchived:   r.URL.Query().Get("archived") == "true",
+	})
+	if err != nil {
+		return nil, system.NewHTTPError500(err.Error())
+	}
+	return projectSidebarSummaries(projects), nil
 }
 
 // visibleOrganizationProjects returns the org's projects the user may act on:
@@ -133,10 +224,20 @@ func (s *HelixAPIServer) visibleOrganizationProjects(
 	action types.Action,
 	includeStats bool,
 ) ([]*types.Project, error) {
-	projects, err := s.Store.ListProjects(ctx, &store.ListProjectsQuery{
+	return s.visibleOrganizationProjectsWithQuery(ctx, user, orgMembership, action, &store.ListProjectsQuery{
 		OrganizationID: orgID,
 		IncludeStats:   includeStats,
 	})
+}
+
+func (s *HelixAPIServer) visibleOrganizationProjectsWithQuery(
+	ctx context.Context,
+	user *types.User,
+	orgMembership *types.OrganizationMembership,
+	action types.Action,
+	query *store.ListProjectsQuery,
+) ([]*types.Project, error) {
+	projects, err := s.Store.ListProjects(ctx, query)
 	if err != nil {
 		return nil, err
 	}
