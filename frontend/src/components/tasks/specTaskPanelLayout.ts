@@ -31,12 +31,13 @@ export function shouldStartSpecTaskContentPanelCollapsed(input: {
   collapseAfterSplit: boolean;
   isHeadless: boolean;
   isPlanningWorkspace: boolean;
-  headlessPreferenceOpen: boolean;
+  preferenceOpen: boolean | null;
 }): boolean {
   if (!input.allowContentCollapse) return false;
+  if (input.preferenceOpen !== null) return !input.preferenceOpen;
   if (input.isHeadless && input.isPlanningWorkspace) return false;
   if (input.collapseAfterSplit) return true;
-  return input.isHeadless && !input.headlessPreferenceOpen;
+  return input.isHeadless && !input.isPlanningWorkspace;
 }
 
 export const specTaskContentPanelStorageKey = (taskId: string): string =>
@@ -45,11 +46,14 @@ export const specTaskContentPanelStorageKey = (taskId: string): string =>
 export function loadSpecTaskContentPanelOpen(
   taskId: string,
   storage: StorageLike = window.localStorage,
-): boolean {
+): boolean | null {
   try {
-    return storage.getItem(specTaskContentPanelStorageKey(taskId)) === "open";
+    const value = storage.getItem(specTaskContentPanelStorageKey(taskId));
+    if (value === "open") return true;
+    if (value === "closed") return false;
+    return null;
   } catch {
-    return false;
+    return null;
   }
 }
 

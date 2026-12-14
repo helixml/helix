@@ -92,6 +92,8 @@ export function SetVMConfig(arg1:main.VMConfig):Promise<void>;
 
 export function SetWindowTheme(arg1:string):Promise<void>;
 
+export function ShowPasswordPanel():Promise<void>;
+
 export function StartCombinedUpdate():Promise<void>;
 
 export function StartTrial():Promise<void>;

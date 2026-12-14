@@ -34,3 +34,15 @@ func TestDefaultCodeAgentModelForRuntimeWithoutAList(t *testing.T) {
 		t.Fatalf("opencode default = %q, want empty: it runs whatever provider the operator configured", got)
 	}
 }
+
+func TestCodexSubscriptionModelsIncludeGPT61Sol(t *testing.T) {
+	for _, model := range CodeAgentModels[CodeAgentRuntimeCodexCLI] {
+		if model.ID == "gpt-6.1-sol" {
+			if model.Name != "GPT-6.1 Sol" || !model.Current {
+				t.Fatalf("gpt-6.1-sol = %+v, want current GPT-6.1 Sol", model)
+			}
+			return
+		}
+	}
+	t.Fatal("Codex subscription models do not include gpt-6.1-sol")
+}

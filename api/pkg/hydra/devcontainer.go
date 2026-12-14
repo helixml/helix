@@ -99,6 +99,14 @@ type DevContainerManager struct {
 	creatingContainers map[string]chan struct{}
 	maxSandboxes       int
 
+	// fenceMu guards inflightCreates, activeDestroys, and destroyedSessions, which stop a
+	// create that is still running when its session is destroyed from
+	// starting a container afterwards (see create_fence.go).
+	fenceMu           sync.Mutex
+	inflightCreates   map[string]map[*inflightCreate]struct{}
+	activeDestroys    map[string]int
+	destroyedSessions map[string]time.Time
+
 	// Golden build results, keyed by projectID. Persists after container deletion
 	// so the API can query the outcome.
 	goldenBuildResults   map[string]*GoldenBuildResult
@@ -572,6 +580,12 @@ func (dm *DevContainerManager) CreateDevContainer(ctx context.Context, req *Crea
 		return nil, err
 	}
 
+	ctx, endCreate, err := dm.beginCreate(ctx, req.SessionID)
+	if err != nil {
+		return nil, err
+	}
+	defer endCreate()
+
 	// Resolve registry-based image ref if available
 	// This maps "helix-sway:abc123" to "ghcr.io/helixml/helix-sway:abc123"
 	// when the sandbox has pulled images from registry
@@ -805,6 +819,9 @@ func (dm *DevContainerManager) CreateDevContainer(ctx context.Context, req *Crea
 			}
 		}
 
+		if err := dm.abortIfDestroyed(ctx, dockerClient, req.SessionID, ""); err != nil {
+			return nil, err
+		}
 		if err := dockerClient.ContainerStart(dockerCtx, existingContainer.ID, container.StartOptions{}); err != nil {
 			// Failed to start - remove and create new
 			log.Warn().Err(err).
@@ -812,6 +829,9 @@ func (dm *DevContainerManager) CreateDevContainer(ctx context.Context, req *Crea
 				Msg("Failed to start existing container, removing and creating new")
 			dockerClient.ContainerRemove(dockerCtx, existingContainer.ID, container.RemoveOptions{Force: true})
 		} else {
+			if err := dm.abortIfDestroyed(ctx, dockerClient, req.SessionID, existingContainer.ID); err != nil {
+				return nil, err
+			}
 			// Started successfully - get updated info and return
 			inspect, err := dockerClient.ContainerInspect(dockerCtx, existingContainer.ID)
 			if err != nil {
@@ -910,11 +930,19 @@ func (dm *DevContainerManager) CreateDevContainer(ctx context.Context, req *Crea
 		Str("container_name", req.ContainerName).
 		Msg("Container created, starting...")
 
+	// A destroy may have run while this create was in flight; never start a
+	// container for a destroyed session.
+	if err := dm.abortIfDestroyed(ctx, dockerClient, req.SessionID, resp.ID); err != nil {
+		return nil, err
+	}
 	// Start container
 	if err := dockerClient.ContainerStart(dockerCtx, resp.ID, container.StartOptions{}); err != nil {
 		// Cleanup on failure
 		dockerClient.ContainerRemove(dockerCtx, resp.ID, container.RemoveOptions{Force: true})
 		return nil, fmt.Errorf("failed to start container: %w", err)
+	}
+	if err := dm.abortIfDestroyed(ctx, dockerClient, req.SessionID, resp.ID); err != nil {
+		return nil, err
 	}
 
 	// Get container IP from inspection
@@ -2027,6 +2055,40 @@ func gpuDevicePaths(vendor string, gpuIndex *int) []string {
 	return out
 }
 
+// persistencedHostDir is where the sandbox launchers bind the host's
+// /run/nvidia-persistenced DIRECTORY (see docker-compose.dev.yaml,
+// install.sh, the Helm chart). It is deliberately not the standard path:
+// sandbox cont-init 31-nvidia-persistenced.sh leaves the standard path
+// empty so the sandbox's own NVIDIA toolkit never finds the socket and
+// never file-mounts it into desktops. A file bind mount pins the socket
+// inode, so after the host restarts nvidia-persistenced the desktop (and
+// anything its own toolkit starts) would hold a deleted socket and runc
+// fails with "error mounting /run/nvidia-persistenced/socket". Var for tests.
+var persistencedHostDir = "/run/helix-host/nvidia-persistenced"
+
+// addPersistencedDirBind gives an NVIDIA desktop the host's persistenced
+// directory (not the socket file), so a socket the daemon recreates is
+// visible without recreating the desktop. persistenced is optional for
+// CUDA, so a missing directory just means no bind.
+//
+// The stock nvidia-persistenced unit runs `ExecStopPost=rm -rf
+// /var/run/nvidia-persistenced`, so a host restart can leave our bind
+// pointing at a deleted directory (nlink 0). runc cannot bind a deleted
+// directory and would fail the desktop, so skip it: the desktop starts
+// without the socket until the sandbox is restarted.
+func addPersistencedDirBind(hostConfig *container.HostConfig) {
+	fi, err := os.Stat(persistencedHostDir)
+	if err != nil || !fi.IsDir() {
+		return
+	}
+	if dirDeleted(fi) {
+		log.Warn().Str("path", persistencedHostDir).
+			Msg("host nvidia-persistenced directory was deleted (persistenced restarted without the Helix systemd drop-in); desktop starts without the persistenced socket")
+		return
+	}
+	hostConfig.Binds = append(hostConfig.Binds, persistencedHostDir+":/run/nvidia-persistenced")
+}
+
 // configureGPU adds GPU-specific Docker configuration. If gpuIndex is
 // non-nil, the dev container is pinned to that specific GPU (Decision 15
 // in the sandbox-absorbs-runner design): NVIDIA uses
@@ -2165,6 +2227,7 @@ func (dm *DevContainerManager) configureGPU(hostConfig *container.HostConfig, ve
 				)
 			}
 		}
+		addPersistencedDirBind(hostConfig)
 		log.Debug().
 			Strs("device_ids", deviceIDs).
 			Int("nv_drm_devs", len(nvDRM)).
@@ -2556,6 +2619,11 @@ func (dm *DevContainerManager) ReconcileGC(ctx context.Context, req GCReconcileR
 		liveSpecTasks[id] = true
 	}
 
+	dbLiveSessions := make(map[string]bool, len(liveSessions))
+	for id := range liveSessions {
+		dbLiveSessions[id] = true
+	}
+
 	// Union in sessions whose tracked container is still running
 	// (belt-and-braces against a stale database live-set).
 	running, gone := dm.runningTrackedSessions(ctx)
@@ -2604,7 +2672,7 @@ func (dm *DevContainerManager) ReconcileGC(ctx context.Context, req GCReconcileR
 	resp.FileCopyDirsSkipped = fSkipped
 
 	// Stopped containers and their docker-data volumes of dead sessions.
-	resp.ContainersReaped, resp.VolumesReaped = dm.reconcileOrphanDockerResources(ctx, liveSessions, grace, req.DryRun)
+	resp.ContainersReaped, resp.VolumesReaped = dm.reconcileOrphanDockerResources(ctx, liveSessions, dbLiveSessions, grace, req.DryRun)
 
 	// Instance disks of dead sessions, after their containers are gone.
 	resp.InstanceDisksReaped, resp.InstanceDisksSkipped = ReconcileOrphanInstanceDisks(ctx, liveSessions, grace, req.DryRun)

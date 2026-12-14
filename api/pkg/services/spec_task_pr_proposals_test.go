@@ -29,6 +29,11 @@ type proposalStore struct {
 	proposals   map[string]*types.SpecTaskPRProposal
 	dismissed   []string
 	taskUpdates int
+	// failUpdates makes UpdateSpecTaskPRProposal fail for these proposal ids.
+	failUpdates map[string]bool
+	// onOwnerList, if set, runs after an owner-scoped proposal list (the one
+	// propose decides from) has taken its snapshot, outside the store lock.
+	onOwnerList func()
 }
 
 func clone[T any](v *T) *T { c := *v; return &c }
@@ -96,6 +101,9 @@ func (s *proposalStore) GetSpecTaskPRProposal(_ context.Context, id string) (*ty
 	return clone(p), nil
 }
 func (s *proposalStore) ListSpecTaskPRProposals(_ context.Context, f *types.SpecTaskPRProposalFilter) ([]*types.SpecTaskPRProposal, error) {
+	if s.onOwnerList != nil && (f.SpecTaskID != "" || f.OrgBotID != "") && f.HeadBranch != "" {
+		defer s.onOwnerList() // after the snapshot is taken and the lock released
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	var out []*types.SpecTaskPRProposal
@@ -122,6 +130,9 @@ func (s *proposalStore) ListSpecTaskPRProposals(_ context.Context, f *types.Spec
 func (s *proposalStore) UpdateSpecTaskPRProposal(_ context.Context, p *types.SpecTaskPRProposal, from ...types.SpecTaskPRProposalStatus) (bool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.failUpdates[p.ID] {
+		return false, errors.New("database unavailable")
+	}
 	cur, ok := s.proposals[p.ID]
 	if !ok {
 		return false, nil
@@ -139,11 +150,18 @@ func (s *proposalStore) UpdateSpecTaskPRProposal(_ context.Context, p *types.Spe
 	return true, nil
 }
 
+type prUpdate struct {
+	number            int
+	title, body, user string
+}
+
 // fakeProvider stands in for the external git provider behind GitRepositoryService.
 type fakeProvider struct {
 	pushed    []string
 	created   []string
 	createErr error
+	updated   []prUpdate
+	updateErr error
 	oauthErr  error
 	nextPR    int
 	// onCreate, if set, runs inside CreatePullRequest (e.g. to pause it).
@@ -189,6 +207,13 @@ func (f *fakeProvider) CreatePullRequest(_ context.Context, _ string, title, _, 
 	f.nextPR++
 	f.created = append(f.created, head+":"+title)
 	return strconv.Itoa(f.nextPR), nil
+}
+func (f *fakeProvider) UpdatePullRequest(_ context.Context, _ string, prNumber int, title, description, userID string) error {
+	if f.updateErr != nil {
+		return f.updateErr
+	}
+	f.updated = append(f.updated, prUpdate{number: prNumber, title: title, body: description, user: userID})
+	return nil
 }
 func (f *fakeProvider) ValidateUserOAuth(context.Context, *types.GitRepository, string) error {
 	return f.oauthErr
@@ -345,8 +370,9 @@ func (s *PRProposalSuite) TestSeveralPRsPerTask() {
 	_, err = s.svc.Decide(s.ctx, s.user, first.ID, &types.PRProposalDecisionRequest{Decision: types.PRProposalDecisionApprove})
 	s.Require().NoError(err)
 
-	_, err = s.propose(ProposePRInput{Title: "Again"})
-	s.ErrorIs(err, ErrPRProposalConflict, "the open PR on the task branch is updated by pushing, not re-proposed")
+	again, err := s.propose(ProposePRInput{Title: "Again"})
+	s.Require().NoError(err)
+	s.Equal(first.ID, again.UpdatesProposalID, "re-proposing the open PR's branch proposes an update, not a second PR")
 
 	s.git("checkout", "-b", "feature/000001-slice-2", "feature/000001-task")
 	commit(s.T(), s.ctx, s.repoPath, "slice2.md", "slice 2", "slice 2")
@@ -672,4 +698,172 @@ func (s *PRProposalSuite) TestRejectDuringOpenWaitsAndIsRefused() {
 	got, _ := s.store.GetSpecTaskPRProposal(s.ctx, p.ID)
 	s.Equal(types.PRProposalStatusOpened, got.Status)
 	s.Require().Len(s.task("spt_1").RepoPullRequests, 1, "the opened PR is tracked on the task")
+}
+
+// openFirstPR opens a PR from the task branch and returns its proposal.
+func (s *PRProposalSuite) openFirstPR() *types.SpecTaskPRProposal {
+	p, err := s.propose(ProposePRInput{Title: "Old title", Body: "Old body"})
+	s.Require().NoError(err)
+	opened, err := s.svc.Decide(s.ctx, s.user, p.ID, &types.PRProposalDecisionRequest{Decision: types.PRProposalDecisionApprove})
+	s.Require().NoError(err)
+	s.Require().Equal(types.PRProposalStatusOpened, opened.Status)
+	s.messages = nil
+	return opened
+}
+
+func (s *PRProposalSuite) TestUpdatingOpenPRDescriptionNeedsApproval() {
+	opened := s.openFirstPR()
+
+	update, err := s.propose(ProposePRInput{Title: "New title", Body: "New body", Reason: "the design changed"})
+	s.Require().NoError(err)
+	s.Equal(types.PRProposalStatusPending, update.Status)
+	s.Equal(opened.ID, update.UpdatesProposalID)
+	s.Equal(opened.PRNumber, update.PRNumber)
+	s.Equal(opened.PRURL, update.PRURL)
+	s.Empty(s.provider.updated, "the open PR is not touched before the user approves")
+
+	refined, err := s.propose(ProposePRInput{Title: "Newer title", Body: "Newer body", Reason: "fixed a typo"})
+	s.Require().NoError(err)
+	s.Equal(update.ID, refined.ID, "a pending update is refined in place")
+
+	decided, err := s.svc.Decide(s.ctx, s.user, update.ID, &types.PRProposalDecisionRequest{
+		Decision:   types.PRProposalDecisionApprove,
+		HeadBranch: "feature/elsewhere",
+	})
+	s.Require().NoError(err)
+	s.Equal(types.PRProposalStatusOpened, decided.Status)
+	s.Equal("feature/000001-task", decided.HeadBranch, "an update keeps the open PR's branch")
+	s.Require().Len(s.provider.updated, 1)
+	s.Equal(opened.PRNumber, s.provider.updated[0].number)
+	s.Equal("Newer title", s.provider.updated[0].title)
+	s.Contains(s.provider.updated[0].body, "Newer body")
+	s.Equal("usr_reviewer", s.provider.updated[0].user, "the edit uses the approver's credentials")
+	s.Len(s.provider.created, 1, "no second pull request is opened")
+
+	original, err := s.store.GetSpecTaskPRProposal(s.ctx, opened.ID)
+	s.Require().NoError(err)
+	s.Equal("Newer title", original.Title, "the opening proposal records the PR's current title")
+	s.Equal("Newer body", original.Body)
+	s.Len(s.task("spt_1").RepoPullRequests, 1)
+
+	s.Require().Len(s.messages, 1)
+	s.Contains(s.messages[0], "Pull request description updated")
+
+	_, err = s.propose(ProposePRInput{Title: "Third title"})
+	s.Require().NoError(err, "an applied update does not block the next one")
+}
+
+func (s *PRProposalSuite) TestRejectedUpdateLeavesOpenPRAlone() {
+	opened := s.openFirstPR()
+	update, err := s.propose(ProposePRInput{Title: "New title"})
+	s.Require().NoError(err)
+
+	_, err = s.svc.Decide(s.ctx, s.user, update.ID, &types.PRProposalDecisionRequest{Decision: types.PRProposalDecisionReject, Comment: "keep it"})
+	s.Require().NoError(err)
+	s.Empty(s.provider.updated)
+	original, _ := s.store.GetSpecTaskPRProposal(s.ctx, opened.ID)
+	s.Equal("Old title", original.Title)
+	s.Equal(types.PRProposalStatusOpened, original.Status)
+	s.Require().Len(s.messages, 1)
+	s.Contains(s.messages[0], "Pull request update rejected")
+	s.NotContains(s.messages[0], "Do not push", "rejecting a description change does not withdraw the branch")
+}
+
+func (s *PRProposalSuite) TestFailedUpdateIsRetryable() {
+	s.openFirstPR()
+	s.provider.updateErr = errors.New("provider down")
+	update, err := s.propose(ProposePRInput{Title: "New title"})
+	s.Require().NoError(err)
+	failed, err := s.svc.Decide(s.ctx, s.user, update.ID, &types.PRProposalDecisionRequest{Decision: types.PRProposalDecisionApprove})
+	s.Require().NoError(err)
+	s.Equal(types.PRProposalStatusFailed, failed.Status)
+	s.Contains(failed.Error, "provider down")
+
+	restated, err := s.propose(ProposePRInput{Title: "New title again"})
+	s.Require().NoError(err)
+	s.Equal(update.ID, restated.ID, "the agent restating a failed update reuses it")
+	s.Equal(types.PRProposalStatusPending, restated.Status)
+
+	s.provider.updateErr = nil
+	retried, err := s.svc.Decide(s.ctx, s.user, update.ID, &types.PRProposalDecisionRequest{Decision: types.PRProposalDecisionApprove})
+	s.Require().NoError(err)
+	s.Equal(types.PRProposalStatusOpened, retried.Status)
+	s.Require().Len(s.provider.updated, 1)
+	s.Equal("New title again", s.provider.updated[0].title)
+}
+
+func (s *PRProposalSuite) TestAutoApprovedUpdateIsApplied() {
+	s.openFirstPR()
+	s.enableAutoApprove("usr_owner")
+	update, err := s.propose(ProposePRInput{Title: "New title"})
+	s.Require().NoError(err)
+	s.Equal(types.PRProposalStatusOpened, update.Status)
+	s.True(update.AutoApproved)
+	s.Require().Len(s.provider.updated, 1)
+	s.Equal("usr_owner", s.provider.updated[0].user)
+}
+
+func (s *PRProposalSuite) TestClosedPRBranchIsProposedAsANewPR() {
+	opened := s.openFirstPR()
+	task := s.task("spt_1")
+	task.RepoPullRequests[0].PRState = string(types.PullRequestStateMerged)
+	s.Require().NoError(s.store.UpdateSpecTask(s.ctx, task))
+
+	p, err := s.propose(ProposePRInput{Title: "Follow-up"})
+	s.Require().NoError(err)
+	s.Empty(p.UpdatesProposalID, "a merged PR cannot be edited; a new one is proposed")
+	s.NotEqual(opened.ID, p.ID)
+}
+
+// Two proposes racing on an open PR's branch must not both create an update:
+// both would be approvable and flip the PR's text back and forth.
+func (s *PRProposalSuite) TestConcurrentUpdatesOfOnePRCreateOneProposal() {
+	s.openFirstPR()
+	// Hold each propose just after it lists the branch's proposals until the
+	// other has listed too, so without serialization both decide from the
+	// same snapshot.
+	var arrived sync.WaitGroup
+	arrived.Add(2)
+	s.store.onOwnerList = func() {
+		arrived.Done()
+		done := make(chan struct{})
+		go func() { arrived.Wait(); close(done) }()
+		select {
+		case <-done:
+		case <-time.After(300 * time.Millisecond):
+		}
+	}
+	var wg sync.WaitGroup
+	for _, title := range []string{"Title A", "Title B"} {
+		wg.Add(1)
+		go func(title string) {
+			defer wg.Done()
+			_, err := s.propose(ProposePRInput{Title: title})
+			s.NoError(err)
+		}(title)
+	}
+	wg.Wait()
+	s.store.onOwnerList = nil
+
+	pending, err := s.store.ListSpecTaskPRProposals(s.ctx, &types.SpecTaskPRProposalFilter{
+		Statuses: []types.SpecTaskPRProposalStatus{types.PRProposalStatusPending},
+	})
+	s.Require().NoError(err)
+	s.Len(pending, 1, "the second propose refines the first update instead of creating another")
+}
+
+// Once the provider has edited the PR, a failure to record it must not
+// report the approval as failed or keep the agent from hearing about it.
+func (s *PRProposalSuite) TestUpdateReportedEvenIfRecordingFails() {
+	opened := s.openFirstPR()
+	update, err := s.propose(ProposePRInput{Title: "New title"})
+	s.Require().NoError(err)
+	s.store.failUpdates = map[string]bool{opened.ID: true}
+
+	decided, err := s.svc.Decide(s.ctx, s.user, update.ID, &types.PRProposalDecisionRequest{Decision: types.PRProposalDecisionApprove})
+	s.Require().NoError(err, "the pull request was edited, so the approval succeeded")
+	s.Equal(types.PRProposalStatusOpened, decided.Status)
+	s.Require().Len(s.provider.updated, 1)
+	s.Require().Len(s.messages, 1)
+	s.Contains(s.messages[0], "Pull request description updated")
 }

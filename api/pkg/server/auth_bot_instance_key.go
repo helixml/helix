@@ -37,6 +37,7 @@ var botInstanceSessionPaths = []struct{ method, suffix string }{
 	{http.MethodPost, "/zed-config/user"},
 	{http.MethodPost, "/agent-startup-error"},
 	{http.MethodPost, "/agent-config-applied"},
+	{http.MethodPost, "/worktrees"},
 }
 
 // botInstanceLLMPaths are the LLM proxy routes the harness and Zed call.

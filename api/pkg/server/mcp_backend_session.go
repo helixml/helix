@@ -115,6 +115,7 @@ func NewSessionMCPBackend(s store.Store, notifier notification.Notifier, authori
 		mcp.WithDescription("Ask the user to approve opening a pull request for your spec task, or — as an org bot — for changes you made to a repository, such as your own playbook. "+
 			"This is the ONLY way a pull request gets opened — never use gh, the GitHub API or other tools to create one, and never hand the user a compare link instead. "+
 			"You can have several pull requests: to ship work in slices, propose each one with its own head_branch. "+
+			"To change the title or description of a pull request that is already open, propose its head_branch again with the new title and body; the user approves the change the same way, and Helix edits the open pull request. "+
 			"A spec task may only push to its task branch and to branches the user approved through this tool, so it proposes a new branch BEFORE pushing to it; an org bot pushes its branch first, then proposes it. "+
 			"Returns immediately; the user's decision (and the PR link once opened) arrives later as a message in this session."),
 		mcp.WithString("reason", mcp.Required(),
@@ -287,6 +288,17 @@ func (b *SessionMCPBackend) handleProposePullRequest(ctx context.Context, reques
 	}
 	if err != nil {
 		return mcp.NewToolResultError(err.Error()), nil
+	}
+	if p.UpdatesProposalID != "" {
+		switch {
+		case p.AutoApproved && p.Status == types.PRProposalStatusOpened:
+			return mcp.NewToolResultText(fmt.Sprintf("Auto-approved: pull request #%d (%s) now has the new title and description.", p.PRNumber, p.PRURL)), nil
+		case p.AutoApproved && p.Status == types.PRProposalStatusFailed:
+			return mcp.NewToolResultText(fmt.Sprintf("Auto-approved, but updating pull request #%d failed: %s. The user can retry from Helix.", p.PRNumber, p.Error)), nil
+		}
+		return mcp.NewToolResultText(fmt.Sprintf(
+			"Proposal %s is awaiting the user's approval: change the title and description of open pull request #%d (%s) to %q and your new body. "+
+				"You will receive a message in this session when the user decides; keep working meanwhile.", p.ID, p.PRNumber, p.PRURL, p.Title)), nil
 	}
 	if p.AutoApproved {
 		switch p.Status {

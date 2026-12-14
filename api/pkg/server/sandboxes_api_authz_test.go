@@ -1,6 +1,8 @@
 package server
 
 import (
+	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -12,6 +14,7 @@ import (
 	"go.uber.org/mock/gomock"
 
 	"github.com/helixml/helix/api/pkg/connman"
+	"github.com/helixml/helix/api/pkg/orgstore"
 	"github.com/helixml/helix/api/pkg/sandbox"
 	"github.com/helixml/helix/api/pkg/store"
 	"github.com/helixml/helix/api/pkg/types"
@@ -82,6 +85,9 @@ func newSandboxAuthzServerWithProject(t *testing.T, projectV *types.Project) (*H
 	st.EXPECT().ListTeams(gomock.Any(), gomock.Any()).Return(nil, nil).AnyTimes()
 	st.EXPECT().ListAccessGrants(gomock.Any(), gomock.Any()).Return(nil, nil).AnyTimes()
 	st.EXPECT().GetProject(gomock.Any(), sbxProjectV).Return(projectV, nil).AnyTimes()
+	st.EXPECT().GetSpecTask(gomock.Any(), "spt_v").Return(&types.SpecTask{
+		ID: "spt_v", ProjectID: sbxProjectV, OrganizationID: sbxOrgA,
+	}, nil).AnyTimes()
 	srv := &HelixAPIServer{Store: st, sandboxController: sandbox.New(st, connman.New(), nil, "", "")}
 	return srv, st
 }
@@ -200,6 +206,105 @@ func TestOrgSandboxes_AllowedCallersReachTheSandbox(t *testing.T) {
 			assert.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 		})
 	}
+}
+
+func TestAuthorizeUserToSessionContainer_DeletedTaskUsesPersistedProjectAccess(t *testing.T) {
+	ctx := context.Background()
+	session := sbxTaskSession()
+	membership := &types.OrganizationMembership{
+		OrganizationID: sbxOrgA,
+		UserID:         sbxMember,
+		Role:           types.OrganizationRoleMember,
+	}
+
+	t.Run("project writer is allowed", func(t *testing.T) {
+		st := store.NewMockStore(gomock.NewController(t))
+		st.EXPECT().GetSpecTask(ctx, session.Metadata.SpecTaskID).Return(nil, store.ErrNotFound)
+		st.EXPECT().GetProject(ctx, session.ProjectID).Return(sbxProjectVRow(), nil)
+		st.EXPECT().GetOrganizationMembership(ctx, &store.GetOrganizationMembershipQuery{
+			OrganizationID: sbxOrgA,
+			UserID:         sbxMember,
+		}).Return(membership, nil)
+		st.EXPECT().ListTeams(ctx, &store.ListTeamsQuery{
+			OrganizationID: sbxOrgA,
+			UserID:         sbxMember,
+		}).Return(nil, nil)
+		st.EXPECT().ListAccessGrants(ctx, &store.ListAccessGrantsQuery{
+			OrganizationID: sbxOrgA,
+			UserID:         sbxMember,
+			ResourceID:     sbxProjectV,
+		}).Return([]*types.AccessGrant{{Roles: []types.Role{{Config: types.RoleWrite}}}}, nil)
+
+		srv := &HelixAPIServer{Store: st}
+		require.NoError(t, srv.authorizeUserToSessionContainer(ctx, &types.User{ID: sbxMember}, membership, session))
+	})
+
+	t.Run("global admin without write access is denied in an open project", func(t *testing.T) {
+		project := sbxProjectVRow()
+		project.Metadata.OrgMembersAccess = true
+		st := store.NewMockStore(gomock.NewController(t))
+		st.EXPECT().GetSpecTask(ctx, session.Metadata.SpecTaskID).Return(nil, store.ErrNotFound)
+		st.EXPECT().GetProject(ctx, session.ProjectID).Return(project, nil)
+		st.EXPECT().GetOrganizationMembership(ctx, &store.GetOrganizationMembershipQuery{
+			OrganizationID: sbxOrgA,
+			UserID:         sbxMember,
+		}).Return(membership, nil)
+		st.EXPECT().ListTeams(ctx, &store.ListTeamsQuery{
+			OrganizationID: sbxOrgA,
+			UserID:         sbxMember,
+		}).Return(nil, nil)
+		st.EXPECT().ListAccessGrants(ctx, &store.ListAccessGrantsQuery{
+			OrganizationID: sbxOrgA,
+			UserID:         sbxMember,
+			ResourceID:     sbxProjectV,
+		}).Return(nil, nil)
+
+		srv := &HelixAPIServer{Store: st}
+		err := srv.authorizeUserToSessionContainer(ctx, &types.User{ID: sbxMember, Admin: true}, membership, session)
+		require.ErrorIs(t, err, orgstore.ErrAccessDenied)
+	})
+
+	t.Run("project scoped key cannot cross scope", func(t *testing.T) {
+		st := store.NewMockStore(gomock.NewController(t))
+		srv := &HelixAPIServer{Store: st}
+		err := srv.authorizeUserToSessionContainer(ctx, &types.User{
+			ID:        sbxMember,
+			ProjectID: sbxProjectM,
+		}, membership, session)
+		require.ErrorIs(t, err, errProjectScopedKey)
+	})
+
+	t.Run("task confined key cannot cross task scope", func(t *testing.T) {
+		st := store.NewMockStore(gomock.NewController(t))
+		srv := &HelixAPIServer{Store: st}
+		err := srv.authorizeUserToSessionContainer(ctx, &types.User{
+			ID:           sbxMember,
+			ProjectID:    sbxProjectV,
+			SpecTaskID:   "spt_other",
+			TaskConfined: true,
+		}, membership, session)
+		require.ErrorIs(t, err, errTaskConfinedKey)
+	})
+
+	t.Run("transient task lookup failure stays closed", func(t *testing.T) {
+		lookupErr := errors.New("database unavailable")
+		st := store.NewMockStore(gomock.NewController(t))
+		st.EXPECT().GetSpecTask(ctx, session.Metadata.SpecTaskID).Return(nil, lookupErr)
+
+		srv := &HelixAPIServer{Store: st}
+		err := srv.authorizeUserToSessionContainer(ctx, &types.User{ID: sbxMember}, membership, session)
+		require.ErrorIs(t, err, lookupErr)
+	})
+
+	t.Run("missing persisted project stays closed", func(t *testing.T) {
+		st := store.NewMockStore(gomock.NewController(t))
+		st.EXPECT().GetSpecTask(ctx, session.Metadata.SpecTaskID).Return(nil, store.ErrNotFound)
+		st.EXPECT().GetProject(ctx, session.ProjectID).Return(nil, store.ErrNotFound)
+
+		srv := &HelixAPIServer{Store: st}
+		err := srv.authorizeUserToSessionContainer(ctx, &types.User{ID: sbxMember}, membership, session)
+		require.ErrorIs(t, err, store.ErrNotFound)
+	})
 }
 
 func TestOrgSandboxes_RefusesProjectRowsAndOrphansToMembers(t *testing.T) {
@@ -411,6 +516,30 @@ func TestOrgSandboxes_SessionOwnerReachesDesktopWithoutProjectAccess(t *testing.
 	session.Owner = sbxMember
 	st.EXPECT().GetSandbox(gomock.Any(), sbxDeskID).Return(row, nil).AnyTimes()
 	st.EXPECT().GetSession(gomock.Any(), sbxDeskSessID).Return(session, nil).AnyTimes()
+
+	exec := sandboxRoutes()[3]
+	rec := httptest.NewRecorder()
+	exec.handler(srv)(rec, sandboxRouteRequest(exec, sbxDeskID, &types.User{ID: sbxMember}))
+	assert.Equal(t, http.StatusNotFound, rec.Code, rec.Body.String())
+}
+
+func TestOrgSandboxes_GlobalAdminNeedsProjectWriteToExecTaskDesktop(t *testing.T) {
+	srv, st := newSandboxAuthzServer(t)
+	st.EXPECT().GetSandbox(gomock.Any(), sbxDeskID).Return(sbxDesktopRow(), nil)
+	st.EXPECT().GetSession(gomock.Any(), sbxDeskSessID).Return(sbxTaskSession(), nil)
+
+	exec := sandboxRoutes()[3]
+	rec := httptest.NewRecorder()
+	exec.handler(srv)(rec, sandboxRouteRequest(exec, sbxDeskID, &types.User{ID: "usr_admin", Admin: true}))
+	assert.Equal(t, http.StatusNotFound, rec.Code, rec.Body.String())
+}
+
+func TestOrgSandboxes_ProjectWriterCanExecTaskDesktop(t *testing.T) {
+	project := sbxProjectVRow()
+	project.UserID = sbxMember
+	srv, st := newSandboxAuthzServerWithProject(t, project)
+	st.EXPECT().GetSandbox(gomock.Any(), sbxDeskID).Return(sbxDesktopRow(), nil)
+	st.EXPECT().GetSession(gomock.Any(), sbxDeskSessID).Return(sbxTaskSession(), nil)
 
 	exec := sandboxRoutes()[3]
 	rec := httptest.NewRecorder()

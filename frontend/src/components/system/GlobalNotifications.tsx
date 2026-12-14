@@ -8,9 +8,10 @@ import Typography from '@mui/material/Typography'
 import Button from '@mui/material/Button'
 import Tooltip from '@mui/material/Tooltip'
 import Stack from '@mui/material/Stack'
+import InputBase from '@mui/material/InputBase'
 import ReactMarkdown from 'react-markdown'
 import { useRouter as useRouter5 } from 'react-router5'
-import { Bell, X, BellOff, BellRing, Sparkles, Hand, AlertCircle, GitMerge, GitPullRequestArrow, Flag, ExternalLink, MessageSquare, ArrowRight, KeyRound } from 'lucide-react'
+import { Bell, X, BellOff, BellRing, Sparkles, Hand, AlertCircle, GitMerge, GitPullRequestArrow, Flag, ExternalLink, MessageSquare, ArrowRight, KeyRound, Search } from 'lucide-react'
 
 import useAccount from '../../hooks/useAccount'
 import useApi from '../../hooks/useApi'
@@ -20,6 +21,7 @@ import { useBrowserNotifications } from '../../hooks/useBrowserNotifications'
 import { useNavigationHistory, NavHistoryEntry } from '../../hooks/useNavigationHistory'
 import { useSettingsDialog } from '../../contexts/settingsDialog'
 import ClaudeExpiryBanner from '../account/ClaudeExpiryBanner'
+import { matchesAllTokens } from '../../utils/searchUtils'
 
 interface GlobalNotificationsProps {
   organizationId?: string
@@ -139,6 +141,19 @@ function deduplicateGroupsByTask(groups: EventGroup[]): EventGroup[] {
     seen.add(taskId)
     return true
   })
+}
+
+// groupMatchesFilter reports whether a panel row matches the name filter.
+// Org messages have no spec task, so their title + body are searched instead.
+function groupMatchesFilter(group: EventGroup, query: string): boolean {
+  const e = group.kind === 'grouped' ? group.primary : group.event
+  return matchesAllTokens(
+    query,
+    e.spec_task_name,
+    e.project_name,
+    e.title,
+    e.event_type === 'org_message' ? e.description : undefined,
+  )
 }
 
 function groupTimestamp(group: EventGroup): number {
@@ -472,6 +487,7 @@ const GlobalNotifications: React.FC<GlobalNotificationsProps> = ({ onOpenChange 
   const [filterMine, setFilterMine] = useState<boolean>(() => {
     return localStorage.getItem(FILTER_STORAGE_KEY) === 'mine'
   })
+  const [nameFilter, setNameFilter] = useState('')
   const styleRef = useRef<HTMLStyleElement | null>(null)
 
   // Inject a global <style> that pushes <main> content when panel is open.
@@ -572,6 +588,7 @@ const GlobalNotifications: React.FC<GlobalNotificationsProps> = ({ onOpenChange 
 
   const handleDrawerClose = useCallback(() => {
     setDrawerOpen(false)
+    setNameFilter('')
     onOpenChange?.(false)
   }, [onOpenChange])
 
@@ -647,6 +664,8 @@ const GlobalNotifications: React.FC<GlobalNotificationsProps> = ({ onOpenChange 
   const deduplicatedTotalCount = groups.length
   const deduplicatedUnreadCount = groups.filter(isGroupUnread).length
   const deduplicatedHasNew = deduplicatedUnreadCount > 0
+  // The name filter only narrows the list; badge counts above stay unfiltered.
+  const visibleGroups = groups.filter(g => groupMatchesFilter(g, nameFilter))
 
   // Build recently visited list: task/review pages not already shown as active alerts
   const navHistory = useNavigationHistory()
@@ -660,7 +679,7 @@ const GlobalNotifications: React.FC<GlobalNotificationsProps> = ({ onOpenChange 
     if (entry.params.taskId && seenTaskIds.has(entry.params.taskId)) return false
     if (entry.params.taskId) seenTaskIds.add(entry.params.taskId)
     return true
-  }).slice(0, 10)
+  }).slice(0, 10).filter(entry => matchesAllTokens(nameFilter, entry.title))
 
   return (
     <>
@@ -885,6 +904,50 @@ const GlobalNotifications: React.FC<GlobalNotificationsProps> = ({ onOpenChange 
           />
         )}
 
+        {deduplicatedTotalCount > 0 && (
+          <Box
+            sx={{
+              display: 'flex',
+              alignItems: 'center',
+              gap: 0.75,
+              mx: 1.5,
+              my: 1,
+              px: 1,
+              py: 0.25,
+              borderRadius: '6px',
+              border: lightTheme.isLight ? '1px solid rgba(0,0,0,0.18)' : '1px solid rgba(255,255,255,0.1)',
+              flexShrink: 0,
+            }}
+          >
+            <Search size={14} color={lightTheme.textColorFaded} />
+            <InputBase
+              value={nameFilter}
+              onChange={(e) => setNameFilter(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Escape' && nameFilter) {
+                  e.stopPropagation()
+                  setNameFilter('')
+                }
+              }}
+              placeholder="Filter by name…"
+              inputProps={{ 'aria-label': 'Filter alerts by name' }}
+              sx={{ flex: 1, fontSize: '0.75rem', color: lightTheme.textColor }}
+            />
+            {nameFilter && (
+              <Tooltip title="Clear filter">
+                <IconButton
+                  size="small"
+                  aria-label="Clear filter"
+                  onClick={() => setNameFilter('')}
+                  sx={{ color: lightTheme.textColorFaded, p: 0.25 }}
+                >
+                  <X size={13} />
+                </IconButton>
+              </Tooltip>
+            )}
+          </Box>
+        )}
+
         {/* Event list — grouped where applicable, sorted newest-first */}
         <Box sx={{ overflowY: 'auto', flex: 1 }}>
           {deduplicatedTotalCount === 0 ? (
@@ -902,9 +965,18 @@ const GlobalNotifications: React.FC<GlobalNotificationsProps> = ({ onOpenChange 
                 Nothing needs your attention
               </Typography>
             </Box>
+          ) : visibleGroups.length === 0 ? (
+            <Box sx={{ py: 4, px: 1.5, textAlign: 'center' }}>
+              <Typography
+                variant="caption"
+                sx={{ color: lightTheme.textColorFaded, fontSize: '0.72rem', wordBreak: 'break-word' }}
+              >
+                No alerts match "{nameFilter.trim()}"
+              </Typography>
+            </Box>
           ) : (
             <Box sx={{ py: 0.5 }}>
-              {groups.map((group) => {
+              {visibleGroups.map((group) => {
                 if (group.kind === 'grouped') {
                   return (
                     <AttentionEventItem

@@ -301,6 +301,9 @@ services:
       - /dev/:/dev/:rw
       - /run/udev:/run/udev:rw
       - /var/run/sandbox:/var/run/sandbox:rw
+      # nvidia-persistenced DIRECTORY, deliberately not at the standard path:
+      # see sandbox/overlay/etc/cont-init.d/31-nvidia-persistenced.sh
+      - /run/nvidia-persistenced:/run/helix-host/nvidia-persistenced
       # Dev bind-mounts for hot reload (Zed + desktop configs)
       # Note: Config dirs are :rw because GOW entrypoint does chmod +x on startup.sh
       - ./zed-build:/helix-dev/zed-build:ro

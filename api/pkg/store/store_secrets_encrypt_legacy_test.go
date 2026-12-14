@@ -173,3 +173,45 @@ func TestEncryptLegacyPlaintextSecrets_Batches(t *testing.T) {
 		require.Equal(t, "plain-"+id, string(got))
 	}
 }
+
+// Setting HELIX_ENCRYPTION_KEY on an install that ran on the default key:
+// default-key rows move to the current key, and nothing else is touched.
+func TestReencryptDefaultKeySecrets(t *testing.T) {
+	db := newSecretsMigrationStore(t)
+	ctx := context.Background()
+	underDefault := encryptWith(t, crypto.DefaultEncryptionKey(), "written-under-default")
+	underA := encryptWith(t, useKey(t, keyAHex), "written-under-key-a")
+	keyB := useKey(t, keyBHex)
+	underB := encryptWith(t, keyB, "written-under-key-b")
+
+	insertSecret(t, db, "sec_default", underDefault, afterEncryption)
+	insertSecret(t, db, "sec_old_key", underA, afterEncryption)
+	insertSecret(t, db, "sec_current", underB, keyRotated)
+	insertSecret(t, db, "sec_plain", "not base64 at all!", afterEncryption)
+
+	require.NoError(t, db.reencryptDefaultKeySecrets(ctx, 2))
+
+	plain, err := crypto.DecryptAES256GCM(storedValue(t, db, "sec_default"), keyB)
+	require.NoError(t, err)
+	require.Equal(t, "written-under-default", string(plain))
+	require.Equal(t, underA, storedValue(t, db, "sec_old_key"), "another key's ciphertext must be left alone")
+	require.Equal(t, underB, storedValue(t, db, "sec_current"))
+	require.Equal(t, "not base64 at all!", storedValue(t, db, "sec_plain"))
+
+	// Idempotent: a second start changes nothing.
+	moved := storedValue(t, db, "sec_default")
+	require.NoError(t, db.reencryptDefaultKeySecrets(ctx, 2))
+	require.Equal(t, moved, storedValue(t, db, "sec_default"))
+}
+
+// While the default key is still the current key there is nothing to move.
+func TestReencryptDefaultKeySecrets_DefaultKeyNoop(t *testing.T) {
+	db := newSecretsMigrationStore(t)
+	ctx := context.Background()
+	underA := encryptWith(t, useKey(t, keyAHex), "written-under-key-a")
+	t.Setenv("HELIX_ENCRYPTION_KEY", "")
+	insertSecret(t, db, "sec_old_key", underA, afterEncryption)
+
+	require.NoError(t, db.reencryptDefaultKeySecrets(ctx, encryptLegacySecretsBatchSize))
+	require.Equal(t, underA, storedValue(t, db, "sec_old_key"))
+}

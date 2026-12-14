@@ -31,6 +31,9 @@ func cloudInit(spec PodSpec, helixAPIURL, runnerToken, vendor string) string {
 		dockerRun = append(dockerRun,
 			"--runtime=nvidia",
 			"--gpus all",
+			// nvidia-persistenced DIRECTORY, not at the standard path: see
+			// sandbox/overlay/etc/cont-init.d/31-nvidia-persistenced.sh
+			"-v /run/nvidia-persistenced:/run/helix-host/nvidia-persistenced",
 		)
 	case "amd":
 		// AMD: passthrough kfd + dri devices; add the video and render

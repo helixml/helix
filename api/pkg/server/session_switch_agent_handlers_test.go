@@ -466,8 +466,9 @@ func TestSwitchAgentHTTPRejectsAppForSpecTask(t *testing.T) {
 	session.Metadata.SpecTaskID = "spt_test"
 	session.Metadata.CodeAgentRuntime = types.CodeAgentRuntimeClaudeCode
 	seedParentWithInteractions(t, mem, session, 1)
+	mem.SeedProject(&types.Project{ID: session.ProjectID, UserID: user.ID})
 	mem.SeedSpecTask(&types.SpecTask{
-		ID: "spt_test", PlanningSessionID: session.ID,
+		ID: "spt_test", ProjectID: session.ProjectID, PlanningSessionID: session.ID,
 		CodeAgentConfig: &types.CodeAgentExecutionConfig{
 			Runtime: types.CodeAgentRuntimeClaudeCode, CredentialType: types.CodeAgentCredentialTypeSubscription,
 			Model: "claude-opus-4-7",

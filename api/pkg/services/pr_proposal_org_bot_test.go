@@ -129,12 +129,18 @@ func (s *PRProposalSuite) TestOrgBotCanReproposeBranchOnceItsPRMerged() {
 	opened, err := s.svc.Decide(s.ctx, s.user, p.ID, &types.PRProposalDecisionRequest{Decision: types.PRProposalDecisionApprove})
 	s.Require().NoError(err)
 
-	_, err = s.proposeAsBot(ProposePRInput{HeadBranch: botCraftBranch, Title: "More rules"})
-	s.ErrorIs(err, ErrPRProposalConflict, "the PR is still open")
+	update, err := s.proposeAsBot(ProposePRInput{HeadBranch: botCraftBranch, Title: "More rules"})
+	s.Require().NoError(err)
+	s.Equal(opened.ID, update.UpdatesProposalID, "while the PR is open, re-proposing edits it")
 
 	s.provider.states = map[string]types.PullRequestState{opened.PRID: types.PullRequestStateMerged}
-	_, err = s.proposeAsBot(ProposePRInput{HeadBranch: botCraftBranch, Title: "More rules"})
-	s.NoError(err, "a long-lived craft branch is proposable again once its PR merged")
+	next, err := s.proposeAsBot(ProposePRInput{HeadBranch: botCraftBranch, Title: "More rules"})
+	s.Require().NoError(err, "a long-lived craft branch is proposable again once its PR merged")
+	s.Empty(next.UpdatesProposalID)
+	s.NotEqual(update.ID, next.ID)
+	stale, err := s.store.GetSpecTaskPRProposal(s.ctx, update.ID)
+	s.Require().NoError(err)
+	s.Equal(types.PRProposalStatusRejected, stale.Status, "the update to the merged PR stops asking for approval")
 }
 
 func (s *PRProposalSuite) TestOrgBotRejectionReachesTheBot() {

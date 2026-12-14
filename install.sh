@@ -1237,6 +1237,45 @@ check_nvidia_runtime_needed() {
     return 0
 }
 
+# Keep nvidia-persistenced from breaking long-lived GPU sandboxes.
+# The sandbox binds the host's /run/nvidia-persistenced DIRECTORY. The stock
+# unit's `ExecStopPost=rm -rf` deletes that directory on every stop, leaving
+# the sandbox bound to a deleted one. Clearing ExecStopPost keeps it, so a
+# restarted daemon's new socket is visible in running sandboxes. (The daemon
+# never removes it itself: it only tries if it created the directory, and by
+# then it has dropped root, so the rmdir fails.) ExecStartPre recreates the
+# directory if anything else removed it. needrestart (run by
+# unattended-upgrades) is also told not to restart the daemon at all.
+install_nvidia_persistenced_overrides() {
+    # Only native Linux runs nvidia-persistenced under systemd. Git Bash and
+    # macOS have no sudo; on WSL2 the driver lives on the Windows host.
+    if [ "$ENVIRONMENT" != "linux" ]; then
+        return 0
+    fi
+    # Both files are written even if needrestart or the persistenced unit isn't
+    # installed yet (e.g. needrestart arrives with a later ubuntu-server
+    # upgrade): they are inert until then and take effect without a re-run.
+    sudo mkdir -p /etc/needrestart/conf.d
+    echo '$nrconf{override_rc}{qr(^nvidia-persistenced)} = 0;' | \
+        sudo tee /etc/needrestart/conf.d/50-helix-nvidia-persistenced.conf >/dev/null
+    echo "Configured needrestart not to restart nvidia-persistenced"
+    if [ -d /run/systemd/system ]; then
+        local dropin=/etc/systemd/system/nvidia-persistenced.service.d/50-helix-keep-rundir.conf
+        local content='# Installed by Helix install.sh: keep /run/nvidia-persistenced across restarts
+# so GPU sandboxes that bind the directory see the new socket.
+[Service]
+ExecStartPre=/bin/mkdir -p /run/nvidia-persistenced
+ExecStopPost='
+        if [ "$(cat "$dropin" 2>/dev/null)" != "$content" ]; then
+            sudo mkdir -p "$(dirname "$dropin")"
+            printf '%s\n' "$content" | sudo tee "$dropin" >/dev/null
+            # Applies to the running daemon's next stop too: no restart needed.
+            sudo systemctl daemon-reload
+            echo "Configured nvidia-persistenced to keep /run/nvidia-persistenced across restarts"
+        fi
+    fi
+}
+
 # Function to install NVIDIA Docker runtime
 install_nvidia_docker() {
     if ! check_nvidia_gpu; then
@@ -1678,6 +1717,9 @@ fi
 if [ "$CODE" = true ] && [ "$RUNNER" = false ]; then
     if check_nvidia_runtime_needed; then
         install_nvidia_docker
+    fi
+    if check_nvidia_gpu; then
+        install_nvidia_persistenced_overrides
     fi
 fi
 
@@ -2832,6 +2874,9 @@ if [ "$SANDBOX" = true ]; then
         echo "Configuring NVIDIA Docker runtime..."
         install_nvidia_docker
     fi
+    if [ "$GPU_VENDOR" = "nvidia" ]; then
+        install_nvidia_persistenced_overrides
+    fi
 
     # Create sandbox.sh script (embedded, like runner.sh)
     cat << 'EOF' > $INSTALL_DIR/sandbox.sh
@@ -2913,7 +2958,9 @@ fi
 # Build GPU-specific flags
 VIRTIO_FLAGS=""
 if [ "$GPU_VENDOR" = "nvidia" ]; then
-    GPU_FLAGS="--gpus all --runtime nvidia --device /dev/dri"
+    # nvidia-persistenced DIRECTORY, not at the standard path: see
+    # sandbox/overlay/etc/cont-init.d/31-nvidia-persistenced.sh
+    GPU_FLAGS="--gpus all --runtime nvidia --device /dev/dri -v /run/nvidia-persistenced:/run/helix-host/nvidia-persistenced"
     GPU_ENV_FLAGS="-e NVIDIA_DRIVER_CAPABILITIES=all -e NVIDIA_VISIBLE_DEVICES=all -e GPU_VENDOR=nvidia"
 elif [ "$GPU_VENDOR" = "amd" ]; then
     # Note: --group-add not needed since container runs privileged with device access

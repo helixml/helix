@@ -44,6 +44,9 @@ type SpecTaskPRProposal struct {
 	Title          string `json:"title" gorm:"type:text"`
 	Body           string `json:"body" gorm:"type:text"`
 	Reason         string `json:"reason" gorm:"type:text"`
+	// UpdatesProposalID marks a proposal to change the title and description
+	// of the pull request that proposal opened, rather than to open one.
+	UpdatesProposalID string `json:"updates_proposal_id,omitempty" gorm:"size:255"`
 
 	Status            SpecTaskPRProposalStatus `json:"status" gorm:"not null;size:32;index"`
 	ProposedBySession string                   `json:"proposed_by_session,omitempty" gorm:"size:255"`
@@ -91,10 +94,10 @@ type SpecTaskPRProposalFilter struct {
 	// OrgBotID filters to one org bot's proposals; it requires OrganizationID.
 	OrgBotID       string
 	OrganizationID string
-	ProjectID    string
-	RepositoryID string
-	HeadBranch   string
-	Statuses     []SpecTaskPRProposalStatus
+	ProjectID      string
+	RepositoryID   string
+	HeadBranch     string
+	Statuses       []SpecTaskPRProposalStatus
 }
 
 // PRProposalDecisionRequest is the user's decision on a pending (or failed)

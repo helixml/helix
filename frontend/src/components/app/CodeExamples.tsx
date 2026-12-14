@@ -10,8 +10,8 @@ import ContentCopyIcon from '@mui/icons-material/ContentCopy';
 import { Eye, EyeOff } from 'lucide-react';
 import { CODE_EXAMPLES } from '../../data/codeExamples';
 import { copyTextToClipboard } from '../../utils/clipboard';
-import { Prism as SyntaxHighlighterPrism } from 'react-syntax-highlighter';
-import { oneDark } from 'react-syntax-highlighter/dist/esm/styles/prism';
+import SyntaxHighlighterPrism from 'react-syntax-highlighter/dist/esm/prism-async-light';
+import oneDark from 'react-syntax-highlighter/dist/esm/styles/prism/one-dark';
 
 interface CodeExamplesProps {
   apiKey: string;

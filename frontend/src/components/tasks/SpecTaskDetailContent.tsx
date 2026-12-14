@@ -1,5 +1,7 @@
 import React, {
   FC,
+  lazy,
+  Suspense,
   useState,
   useEffect,
   useCallback,
@@ -45,9 +47,8 @@ import {
   TypesSpecTaskStatus,
   TypesSpecTaskExecutionConfigUpdateRequest,
 } from "../../api/api";
-import ExternalAgentDesktopViewer, {
-  useSandboxState,
-} from "../external-agent/ExternalAgentDesktopViewer";
+import ExternalAgentDesktopViewer from "../external-agent/ExternalAgentDesktopViewer";
+import { useSandboxState } from "../external-agent/useSandboxState";
 import DiffViewer from "./DiffViewer";
 import TaskSessionPlaceholder from "./TaskSessionPlaceholder";
 import PlanningDocumentsPlaceholder from "./PlanningDocumentsPlaceholder";
@@ -156,7 +157,6 @@ import SpecTaskViewToolbar, {
 
 import { getAutoOpenedSpecTasks, addAutoOpenedSpecTask } from "../../lib/specTaskAutoOpen";
 import { loadPanelLayout, savePanelLayout } from "../../lib/panelLayoutStorage";
-import SpecTaskTerminalDrawer from "./SpecTaskTerminalDrawer";
 import {
   loadSpecTaskContentPanelOpen,
   resolveSpecTaskChatDefaultLayout,
@@ -188,6 +188,8 @@ import {
   shouldLoadSpecTaskDesignReviews,
 } from "./specTaskPlanningWorkspace";
 import { SESSION_TYPE_TEXT } from "../../types";
+
+const SpecTaskTerminalDrawer = lazy(() => import("./SpecTaskTerminalDrawer"));
 
 const SPEC_TASK_CHAT_PANEL_IDS = ["spec-task-chat", "spec-task-content"] as const;
 const SPEC_TASK_CHAT_LAYOUT_KEY = "helix.specTaskChat.layout";
@@ -438,16 +440,57 @@ const SpecTaskDetailContent: FC<SpecTaskDetailContentProps> = ({
 
   // Chat panel collapse state - when true, uses mobile-style tab layout even on desktop
   const [chatCollapsed, setChatCollapsed] = useState(false);
-  const [contentCollapsed, setContentCollapsed] = useState(false);
   const contentPanelRef = useRef<PanelImperativeHandle>(null);
   const collapseContentAfterSplitRef = useRef(false);
   const [contentPanelPreference, setContentPanelPreference] = useState(() => ({
     taskId,
     open: loadSpecTaskContentPanelOpen(taskId),
   }));
-  const headlessContentPanelOpen = contentPanelPreference.taskId === taskId
+  const contentPanelPreferenceOpen = contentPanelPreference.taskId === taskId
     ? contentPanelPreference.open
     : loadSpecTaskContentPanelOpen(taskId);
+  const preferredContentCollapsed = shouldStartSpecTaskContentPanelCollapsed({
+    allowContentCollapse,
+    collapseAfterSplit: false,
+    isHeadless,
+    isPlanningWorkspace: planningWorkspace,
+    preferenceOpen: contentPanelPreferenceOpen,
+  });
+  const [contentPanelCollapseState, setContentPanelCollapseState] = useState(() => ({
+    taskId,
+    isHeadless,
+    planningWorkspace,
+    preferenceOpen: contentPanelPreferenceOpen,
+    collapsed: preferredContentCollapsed,
+  }));
+  const collapseStateMatchesTask =
+    contentPanelCollapseState.taskId === taskId &&
+    contentPanelCollapseState.isHeadless === isHeadless &&
+    contentPanelCollapseState.planningWorkspace === planningWorkspace &&
+    contentPanelCollapseState.preferenceOpen === contentPanelPreferenceOpen;
+  const contentCollapsed = collapseStateMatchesTask
+    ? contentPanelCollapseState.collapsed
+    : preferredContentCollapsed;
+  const setContentCollapsed = (collapsed: boolean) => {
+    setContentPanelCollapseState({
+      taskId,
+      isHeadless,
+      planningWorkspace,
+      preferenceOpen: contentPanelPreferenceOpen,
+      collapsed,
+    });
+  };
+
+  useEffect(() => {
+    setContentCollapsed(preferredContentCollapsed);
+  }, [
+    allowContentCollapse,
+    contentPanelPreferenceOpen,
+    isHeadless,
+    planningWorkspace,
+    preferredContentCollapsed,
+    taskId,
+  ]);
 
   const [terminalDrawerState, setTerminalDrawerState] = useState(() =>
     loadSpecTaskTerminalDrawerState(taskId),
@@ -581,8 +624,8 @@ const SpecTaskDetailContent: FC<SpecTaskDetailContentProps> = ({
     [currentView, router, syncViewWithUrl],
   );
 
-  const rememberHeadlessContentPanelOpen = (open: boolean) => {
-    if (!isHeadless || !allowContentCollapse) return;
+  const rememberContentPanelOpen = (open: boolean) => {
+    if (!allowContentCollapse) return;
     setContentPanelPreference((current) => (
       current.taskId === taskId && current.open === open
         ? current
@@ -592,7 +635,7 @@ const SpecTaskDetailContent: FC<SpecTaskDetailContentProps> = ({
   };
 
   const collapseContentPanel = () => {
-    rememberHeadlessContentPanelOpen(false);
+    rememberContentPanelOpen(false);
     if (chatCollapsed) {
       collapseContentAfterSplitRef.current = true;
       setContentCollapsed(true);
@@ -609,7 +652,7 @@ const SpecTaskDetailContent: FC<SpecTaskDetailContentProps> = ({
   const showContentPanel = () => {
     const panel = contentPanelRef.current;
     if (!panel) return;
-    rememberHeadlessContentPanelOpen(true);
+    rememberContentPanelOpen(true);
     if (isHeadless) handleViewChange(planningWorkspace ? "plan" : "changes");
     const restoredSize = lastExpandedContentSizeRef.current || 50;
     panel.expand();
@@ -629,7 +672,7 @@ const SpecTaskDetailContent: FC<SpecTaskDetailContentProps> = ({
       return;
     }
 
-    rememberHeadlessContentPanelOpen(true);
+    rememberContentPanelOpen(true);
     collapseContentAfterSplitRef.current = false;
     setContentCollapsed(false);
     if (layout === "task") {
@@ -2844,19 +2887,19 @@ const SpecTaskDetailContent: FC<SpecTaskDetailContentProps> = ({
                 collapseAfterSplit: collapseContentAfterSplitRef.current,
                 isHeadless,
                 isPlanningWorkspace: planningWorkspace,
-                headlessPreferenceOpen: headlessContentPanelOpen,
+                preferenceOpen: contentPanelPreferenceOpen,
               }),
             )}
             onLayoutChange={(layout) => {
               if (layout["spec-task-content"] === 0) {
                 collapseContentAfterSplitRef.current = false;
-                rememberHeadlessContentPanelOpen(false);
+                rememberContentPanelOpen(false);
               }
-              // Keep the last useful split separate from the headless panel's
-              // task-specific visibility preference.
+              // Keep the last useful split separate from the task-specific
+              // visibility preference.
               if (layout["spec-task-chat"] > 0 && layout["spec-task-content"] > 0) {
                 lastExpandedContentSizeRef.current = layout["spec-task-content"];
-                rememberHeadlessContentPanelOpen(true);
+                rememberContentPanelOpen(true);
                 savePanelLayout(SPEC_TASK_CHAT_LAYOUT_KEY, layout, SPEC_TASK_CHAT_PANEL_IDS);
               }
             }}
@@ -3002,7 +3045,10 @@ const SpecTaskDetailContent: FC<SpecTaskDetailContentProps> = ({
               collapsedSize={0}
               panelRef={contentPanelRef}
               onResize={(size) => setContentCollapsed(size.asPercentage === 0)}
-              style={{ overflow: "hidden" }}
+              style={{
+                overflow: "hidden",
+                visibility: contentCollapsed ? "hidden" : "visible",
+              }}
             >
               <Box
                 sx={{
@@ -3038,7 +3084,7 @@ const SpecTaskDetailContent: FC<SpecTaskDetailContentProps> = ({
                     )}
                   </Box>
                 )}
-                {!isHeadless && (currentView === "desktop" || currentView === "chat") &&
+                {!contentCollapsed && !isHeadless && (currentView === "desktop" || currentView === "chat") &&
                   (isTaskCompleted && isDesktopPaused ? (
                     <TaskSessionPlaceholder
                       tone="finished"
@@ -3444,14 +3490,22 @@ const SpecTaskDetailContent: FC<SpecTaskDetailContentProps> = ({
       </Box>
 
       {terminalDrawerState.open && activeSessionId && (
-        <SpecTaskTerminalDrawer
-          sessionId={activeSessionId}
-          running={isDesktopRunning}
-          height={terminalDrawerState.height}
-          onHeightChange={setTerminalDrawerHeight}
-          onClose={closeTerminalDrawer}
-          onCopyToChat={copyTerminalSelectionToChat}
-        />
+        <Suspense
+          fallback={(
+            <Box role="status" sx={{ height: 64, display: "grid", placeItems: "center" }}>
+              <Typography color="text.secondary">Loading terminal...</Typography>
+            </Box>
+          )}
+        >
+          <SpecTaskTerminalDrawer
+            sessionId={activeSessionId}
+            running={isDesktopRunning}
+            height={terminalDrawerState.height}
+            onHeightChange={setTerminalDrawerHeight}
+            onClose={closeTerminalDrawer}
+            onCopyToChat={copyTerminalSelectionToChat}
+          />
+        </Suspense>
       )}
 
       {/* Display change on a running desktop */}

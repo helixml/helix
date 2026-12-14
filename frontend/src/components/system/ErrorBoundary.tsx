@@ -2,6 +2,7 @@ import React from 'react'
 import { isMobileOrTablet } from '../../utils/isMobileOrTablet'
 import { logErrorToSession, getRecentErrors, clearErrorLog } from '../../utils/errorSessionLog'
 import { copyTextToClipboard } from '../../utils/clipboard'
+import { isChunkLoadRecoveryPending } from '../../utils/chunkLoadRecovery'
 
 interface Props {
   children: React.ReactNode
@@ -63,8 +64,12 @@ export default class ErrorBoundary extends React.Component<Props, State> {
   componentDidCatch(error: Error, errorInfo: React.ErrorInfo) {
     this.setState({ errorInfo })
 
-    // Log to sessionStorage for post-crash recovery
-    logErrorToSession(error.message, error.stack)
+    // A cancelled Vite preload error briefly rejects React.lazy before the
+    // scheduled reload. Replaying that synthetic error would cover the
+    // successfully recovered mobile app.
+    if (!isChunkLoadRecoveryPending()) {
+      logErrorToSession(error.message, error.stack)
+    }
 
     // Forward to registered error hooks
     try {

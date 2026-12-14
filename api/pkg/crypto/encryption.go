@@ -48,6 +48,14 @@ func WarnIfDefaultEncryptionKey() {
 		"credentials after changing it, because data encrypted with the old key cannot be read with the new one.")
 }
 
+// DefaultEncryptionKey returns the key derived from the public default
+// material, the key in use whenever HELIX_ENCRYPTION_KEY was unset. Data
+// written before an operator set HELIX_ENCRYPTION_KEY is encrypted under it.
+func DefaultEncryptionKey() []byte {
+	hash := sha256.Sum256([]byte(defaultEncryptionKeyMaterial))
+	return hash[:]
+}
+
 // GetEncryptionKey retrieves the encryption key from the HELIX_ENCRYPTION_KEY environment variable.
 // If not set, returns a default key with a warning (not recommended for production).
 func GetEncryptionKey() ([]byte, error) {
@@ -65,8 +73,7 @@ func GetEncryptionKey() ([]byte, error) {
 
 	// Fallback: use SHA-256 of a default value (not recommended for production)
 	log.Warn().Msg("HELIX_ENCRYPTION_KEY not set, using default encryption key (INSECURE)")
-	hash := sha256.Sum256([]byte(defaultEncryptionKeyMaterial))
-	return hash[:], nil
+	return DefaultEncryptionKey(), nil
 }
 
 // EncryptAES256GCM encrypts data using AES-256-GCM with the provided key

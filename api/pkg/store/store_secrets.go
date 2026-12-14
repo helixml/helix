@@ -255,6 +255,76 @@ func (s *PostgresStore) encryptLegacyPlaintextSecrets(ctx context.Context, batch
 	return nil
 }
 
+// reencryptDefaultKeySecrets moves secrets written under the public default
+// key onto the current HELIX_ENCRYPTION_KEY. Setting HELIX_ENCRYPTION_KEY on an
+// install that ran without it otherwise leaves every existing secret
+// undecryptable: project secrets are then skipped, so a web service redeploys
+// with none of its configuration and a desktop starts without its secrets.
+//
+// A row is re-encrypted only when it does not decrypt under the current key
+// and does decrypt under the default key, so it is provably default-key
+// ciphertext. Rows under any other earlier key are left alone. It does nothing
+// while the current key is the default, and it is safe to run on every start:
+// once a row is moved it decrypts under the current key and is skipped.
+//
+// The values are the same ones that were readable by anyone holding a copy of
+// the database while the default key was in use. If the key was changed
+// because the database may have leaked, rotate those credentials too.
+func (s *PostgresStore) reencryptDefaultKeySecrets(ctx context.Context, batchSize int) error {
+	if crypto.UsingDefaultEncryptionKey() || !s.gdb.Migrator().HasTable(&types.Secret{}) {
+		return nil
+	}
+	key, err := crypto.GetEncryptionKey()
+	if err != nil {
+		return fmt.Errorf("get encryption key: %w", err)
+	}
+	defaultKey := crypto.DefaultEncryptionKey()
+
+	var ids []string
+	err = s.eachSecretBatch(ctx, batchSize, func(rows []types.Secret) error {
+		for _, row := range rows {
+			if !secretDecrypts(row, key) && secretDecrypts(row, defaultKey) {
+				ids = append(ids, row.ID)
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	if len(ids) == 0 {
+		return nil
+	}
+
+	moved := 0
+	for _, id := range ids {
+		var row types.Secret
+		if err := s.gdb.WithContext(ctx).Select("id", "value").Where("id = ?", id).Limit(1).Find(&row).Error; err != nil {
+			return fmt.Errorf("load secret %s: %w", id, err)
+		}
+		plaintext, err := crypto.DecryptAES256GCM(string(row.Value), defaultKey)
+		if err != nil || secretDecrypts(row, key) {
+			continue // rewritten since the scan
+		}
+		encrypted, err := crypto.EncryptAES256GCM(plaintext, key)
+		if err != nil {
+			return fmt.Errorf("encrypt secret %s: %w", id, err)
+		}
+		// Matching on the old value skips a row rewritten since it was read.
+		res := s.gdb.WithContext(ctx).Model(&types.Secret{}).
+			Where("id = ? AND value = ?", id, row.Value).
+			Update("value", []byte(encrypted))
+		if res.Error != nil {
+			return fmt.Errorf("re-encrypt secret %s: %w", id, res.Error)
+		}
+		moved += int(res.RowsAffected)
+	}
+	log.Warn().Int("count", moved).
+		Msg("Re-encrypted secrets stored under the default encryption key with the current HELIX_ENCRYPTION_KEY. " +
+			"They were readable by anyone with a copy of the database before; rotate them if it may have leaked.")
+	return nil
+}
+
 // eachSecretBatch calls fn with the id, value and updated time of every
 // secret with a value, batchSize rows at a time in id order.
 func (s *PostgresStore) eachSecretBatch(ctx context.Context, batchSize int, fn func([]types.Secret) error) error {

@@ -241,8 +241,9 @@ type VideoStreamer struct {
 
 	running atomic.Bool
 	cancel  context.CancelFunc
-	mu      sync.Mutex // Protects Start/Stop
-	wsMu    sync.Mutex // Protects WebSocket writes (gorilla/websocket requires serialized writes)
+	mu      sync.Mutex  // Protects Start/Stop
+	wsMu    sync.Mutex  // Protects WebSocket writes (gorilla/websocket requires serialized writes)
+	pongCh  chan []byte // Latest application-level pong, kept off the input read loop
 
 	// Frame tracking
 	frameCount uint64
@@ -293,6 +294,7 @@ func NewVideoStreamer(nodeID uint32, cursorNodeID uint32, pipeWireFd int, config
 		ws:           ws,
 		logger:       logger,
 		startTime:    time.Now(),
+		pongCh:       make(chan []byte, 1),
 	}
 	v.videoEnabled.Store(true) // Video enabled by default
 	return v
@@ -1506,8 +1508,8 @@ func (v *VideoStreamer) sendVideoStarting() error {
 //     every videoStartingInterval. WebSocket pings are invisible to browser
 //     JS, so the client's stale detection needs real messages.
 //
-// The binary Ping (0x40) / Pong (0x41) messages are for client-initiated RTT
-// measurement and are answered by the read loop.
+// The read loop queues client-initiated RTT replies here as well, so a slow
+// WebSocket write never blocks later input from being read.
 func (v *VideoStreamer) heartbeat(ctx context.Context) {
 	ticker := time.NewTicker(5 * time.Second)
 	defer ticker.Stop()
@@ -1522,6 +1524,10 @@ func (v *VideoStreamer) heartbeat(ctx context.Context) {
 		select {
 		case <-ctx.Done():
 			return
+		case pong := <-v.pongCh:
+			if _, err := v.writeMessage(websocket.BinaryMessage, pong); err != nil {
+				v.logger.Debug("failed to send pong", "err", err)
+			}
 		case <-startingTicker.C:
 			if v.videoFlowing.Load() {
 				startingTicker.Stop()
@@ -1544,6 +1550,24 @@ func (v *VideoStreamer) heartbeat(ctx context.Context) {
 				return
 			}
 		}
+	}
+}
+
+func (v *VideoStreamer) queuePong(pong []byte) {
+	select {
+	case v.pongCh <- pong:
+		return
+	default:
+	}
+
+	select {
+	case <-v.pongCh:
+	default:
+	}
+
+	select {
+	case v.pongCh <- pong:
+	default:
 	}
 }
 
@@ -2019,130 +2043,111 @@ func handleStreamWebSocketInternal(w http.ResponseWriter, r *http.Request, nodeI
 		defer server.releaseKeyboardClient(keyboard)
 	}
 
-	// Handle incoming messages (input events, ping/pong, etc.)
-	for {
-		messageType, msg, err := ws.ReadMessage()
-		if err != nil {
-			// Enhanced disconnect diagnostics
-			duration := time.Since(streamer.startTime)
-			closeCode := ""
-			closeText := ""
-			if closeErr, ok := err.(*websocket.CloseError); ok {
-				closeCode = fmt.Sprintf("%d", closeErr.Code)
-				closeText = closeErr.Text
-			}
-
-			if websocket.IsUnexpectedCloseError(err, websocket.CloseGoingAway, websocket.CloseAbnormalClosure) {
-				logger.Error("websocket unexpected close",
-					"err", err,
-					"close_code", closeCode,
-					"close_text", closeText,
-					"duration", duration.Round(time.Second),
-					"frames_sent", streamer.frameCount,
-					"user", config.UserName,
-					"session", config.SessionID,
-				)
-			} else {
-				// Normal close - still log for debugging
-				logger.Info("websocket closed",
-					"close_code", closeCode,
-					"close_text", closeText,
-					"duration", duration.Round(time.Second),
-					"frames_sent", streamer.frameCount,
-					"user", config.UserName,
-				)
-			}
-			return
-		}
-
-		// Update client activity timestamp on any message to prevent stale client cleanup
-		if sc := sessionClient(); sc != nil && config.SessionID != "" {
-			GetSessionRegistry().UpdateClientActivity(config.SessionID, sc.ID)
-		}
-
-		if messageType == websocket.BinaryMessage && len(msg) > 0 {
-			msgType := msg[0]
-
-			// Handle Ping/Pong at this level (needs ws access for response)
-			if msgType == StreamMsgPing {
-				// Client sent Ping for RTT measurement - respond with Pong
-				// Extended Pong format:
-				//   type(1) + seq(4) + clientTime(8) + serverTime(8) + encoderLatencyMs(2)
-				//   + schedulerP50Ms(2) + schedulerP99Ms(2) + schedulerMaxMs(2) = 29 bytes
-				// encoderLatencyMs is the average PipeWire-capture-to-WebSocket-send time.
-				// scheduler{P50,P99,Max}Ms reflect this process's 60Hz canary lateness —
-				// a proxy for kernel-scheduler health inside the desktop container.
-				// Client parses defensively (length check), so older clients seeing 29
-				// bytes still read the original 23-byte prefix without breaking.
-				if len(msg) >= 13 {
-					pong := make([]byte, 29)
-					pong[0] = StreamMsgPong
-					copy(pong[1:13], msg[1:13]) // Echo back seq + clientTime
-					// Add server time (microseconds since epoch)
-					serverTime := uint64(time.Now().UnixMicro())
-					binary.BigEndian.PutUint64(pong[13:21], serverTime)
-					// Add encoder latency (microseconds -> milliseconds, clamped to uint16 range)
-					encoderLatencyUs := streamer.encoderLatencyUs.Load()
-					encoderLatencyMs := encoderLatencyUs / 1000
-					if encoderLatencyMs < 0 {
-						encoderLatencyMs = 0
-					} else if encoderLatencyMs > 65535 {
-						encoderLatencyMs = 65535
-					}
-					binary.BigEndian.PutUint16(pong[21:23], uint16(encoderLatencyMs))
-					// Scheduler-jitter canary stats. Zeros if no Server context (older
-					// callers of handleStreamWebSocketInternal pass server==nil) or if
-					// the canary hasn't recorded any samples yet.
-					var sched SchedulerStats
-					if server != nil {
-						if c := server.SchedulerCanary(); c != nil {
-							sched = c.Stats()
-						}
-					}
-					binary.BigEndian.PutUint16(pong[23:25], sched.P50Ms)
-					binary.BigEndian.PutUint16(pong[25:27], sched.P99Ms)
-					binary.BigEndian.PutUint16(pong[27:29], sched.MaxMs)
-					// Use streamer's mutex-protected write to avoid concurrent write panic
-					if _, err := streamer.writeMessage(websocket.BinaryMessage, pong); err != nil {
-						logger.Debug("failed to send pong", "err", err)
-					}
-				}
-				continue
-			}
-
-			// Handle ControlMessage (0x20) for video control
-			if msgType == StreamMsgControlMessage && len(msg) > 1 {
-				var ctrl struct {
-					SetVideoEnabled *bool `json:"set_video_enabled"`
-				}
-				if err := json.Unmarshal(msg[1:], &ctrl); err == nil {
-					if ctrl.SetVideoEnabled != nil {
-						streamer.SetVideoEnabled(*ctrl.SetVideoEnabled)
-					}
-				}
-				continue
-			}
-
-			// Everything below this point is input: keyboard 0x10, mouse
-			// 0x11-0x13, touch 0x14. A read-only viewer is watching, not driving.
-			if readOnly {
-				logger.Debug("dropping input from read-only viewer", "type", msgType)
-				continue
-			}
-
-			// Delegate other messages to input handler
-			if server != nil {
-				// Pass client ID for multi-player cursor broadcasting
-				clientID := uint32(0)
-				if sc := sessionClient(); sc != nil {
-					clientID = sc.ID
-				}
-				server.handleStreamInputMessageWithClient(msg, keyboard, streamer.config.SessionID, clientID)
-			} else {
-				logger.Debug("received input event (no server context)", "type", msgType)
-			}
-		}
+	err = streamer.readClientMessages(server, keyboard, readOnly, sessionClient)
+	duration := time.Since(streamer.startTime)
+	closeCode := ""
+	closeText := ""
+	if closeErr, ok := err.(*websocket.CloseError); ok {
+		closeCode = fmt.Sprintf("%d", closeErr.Code)
+		closeText = closeErr.Text
 	}
+	if websocket.IsUnexpectedCloseError(err, websocket.CloseGoingAway, websocket.CloseAbnormalClosure) {
+		logger.Error("websocket unexpected close",
+			"err", err,
+			"close_code", closeCode,
+			"close_text", closeText,
+			"duration", duration.Round(time.Second),
+			"frames_sent", streamer.frameCount,
+			"user", config.UserName,
+			"session", config.SessionID,
+		)
+	} else {
+		logger.Info("websocket closed",
+			"close_code", closeCode,
+			"close_text", closeText,
+			"duration", duration.Round(time.Second),
+			"frames_sent", streamer.frameCount,
+			"user", config.UserName,
+		)
+	}
+}
+
+func (v *VideoStreamer) readClientMessages(server *Server, keyboard *keyboardClient, readOnly bool, sessionClient func() *ConnectedClient) error {
+	for {
+		messageType, msg, err := v.ws.ReadMessage()
+		if err != nil {
+			return err
+		}
+
+		client := sessionClient()
+		if client != nil && v.config.SessionID != "" {
+			GetSessionRegistry().UpdateClientActivity(v.config.SessionID, client.ID)
+		}
+
+		if messageType != websocket.BinaryMessage || len(msg) == 0 {
+			continue
+		}
+
+		msgType := msg[0]
+		if msgType == StreamMsgPing {
+			if len(msg) >= 13 {
+				v.queuePong(streamPong(msg, v, server))
+			}
+			continue
+		}
+
+		if msgType == StreamMsgControlMessage && len(msg) > 1 {
+			var ctrl struct {
+				SetVideoEnabled *bool `json:"set_video_enabled"`
+			}
+			if err := json.Unmarshal(msg[1:], &ctrl); err == nil && ctrl.SetVideoEnabled != nil {
+				v.SetVideoEnabled(*ctrl.SetVideoEnabled)
+			}
+			continue
+		}
+
+		if readOnly {
+			v.logger.Debug("dropping input from read-only viewer", "type", msgType)
+			continue
+		}
+
+		if server == nil {
+			v.logger.Debug("received input event (no server context)", "type", msgType)
+			continue
+		}
+
+		clientID := uint32(0)
+		if client != nil {
+			clientID = client.ID
+		}
+		server.handleStreamInputMessageWithClient(msg, keyboard, v.config.SessionID, clientID)
+	}
+}
+
+func streamPong(ping []byte, streamer *VideoStreamer, server *Server) []byte {
+	// type(1), echoed sequence and client time(12), server time(8),
+	// encoder latency(2), scheduler p50/p99/max(6).
+	pong := make([]byte, 29)
+	pong[0] = StreamMsgPong
+	copy(pong[1:13], ping[1:13])
+	binary.BigEndian.PutUint64(pong[13:21], uint64(time.Now().UnixMicro()))
+
+	encoderLatencyMs := streamer.encoderLatencyUs.Load() / 1000
+	if encoderLatencyMs < 0 {
+		encoderLatencyMs = 0
+	} else if encoderLatencyMs > 65535 {
+		encoderLatencyMs = 65535
+	}
+	binary.BigEndian.PutUint16(pong[21:23], uint16(encoderLatencyMs))
+
+	var sched SchedulerStats
+	if server != nil && server.SchedulerCanary() != nil {
+		sched = server.SchedulerCanary().Stats()
+	}
+	binary.BigEndian.PutUint16(pong[23:25], sched.P50Ms)
+	binary.BigEndian.PutUint16(pong[25:27], sched.P99Ms)
+	binary.BigEndian.PutUint16(pong[27:29], sched.MaxMs)
+	return pong
 }
 
 // handleStreamInputMessageWithClient processes input messages with client context.

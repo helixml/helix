@@ -6,8 +6,9 @@ import PRProposalCard from "./PRProposalCard";
 import { useNotifyUserMessage, ActionCardCollapseScope } from "../session/actionCardCollapse";
 import { TypesSpecTaskPRProposalStatus } from "../../api/api";
 
+const decideMutate = vi.fn();
 vi.mock("../../services/specTaskPRProposalService", () => ({
-  useDecidePRProposalFor: () => ({ mutate: vi.fn(), isPending: false }),
+  useDecidePRProposalFor: () => ({ mutate: decideMutate, isPending: false }),
 }));
 vi.mock("../../hooks/useSnackbar", () => ({
   default: () => ({ success: vi.fn(), error: vi.fn(), info: vi.fn() }),
@@ -28,11 +29,11 @@ function SendButton() {
   return <button onClick={notify}>send</button>;
 }
 
-const renderCard = () =>
+const renderCard = (p: typeof proposal & Record<string, unknown> = proposal) =>
   render(
     <ThemeProvider theme={createTheme()}>
       <ActionCardCollapseScope>
-        <PRProposalCard owner={{ kind: "task", specTaskId: "spt_1" }} proposal={proposal} />
+        <PRProposalCard owner={{ kind: "task", specTaskId: "spt_1" }} proposal={p} />
         <SendButton />
       </ActionCardCollapseScope>
     </ThemeProvider>,
@@ -57,5 +58,30 @@ describe("PRProposalCard", () => {
     send();
     fireEvent.click(header());
     expect(header()).toHaveAttribute("aria-expanded", "true");
+  });
+
+  it("asks to update an open pull request without offering to change its branches", () => {
+    decideMutate.mockReset();
+    renderCard({
+      ...proposal,
+      id: "prp_2",
+      title: "feat: new title",
+      updates_proposal_id: "prp_1",
+      pr_number: 7,
+      pr_url: "https://github.com/acme/app/pull/7",
+    });
+
+    expect(screen.getByRole("button", { name: /Agent wants to update pull request #7/ })).toBeInTheDocument();
+    expect(screen.queryByLabelText("Head branch")).not.toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "pull request #7" })).toHaveAttribute("href", "https://github.com/acme/app/pull/7");
+
+    fireEvent.click(screen.getByRole("button", { name: "Approve & update PR" }));
+    expect(decideMutate).toHaveBeenCalledWith(
+      expect.objectContaining({
+        proposalId: "prp_2",
+        request: expect.objectContaining({ decision: "approve", head_branch: undefined, base_branch: undefined }),
+      }),
+      expect.any(Object),
+    );
   });
 });

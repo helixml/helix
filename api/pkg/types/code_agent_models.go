@@ -30,6 +30,10 @@ var CodeAgentModels = map[CodeAgentRuntime][]CodeAgentModelOption{
 	},
 	CodeAgentRuntimeCodexCLI: {
 		{ID: "gpt-6-sol", Name: "GPT-6 Sol", Current: true},
+		{ID: "gpt-6.3-astra", Name: "GPT-6.3 Astra", Current: true},
+		{ID: "gpt-6.2-astra", Name: "GPT-6.2 Astra", Current: true},
+		{ID: "gpt-6.2-sol", Name: "GPT-6.2 Sol", Current: true},
+		{ID: "gpt-6.1-sol", Name: "GPT-6.1 Sol", Current: true},
 		{ID: "gpt-6-astra", Name: "GPT-6 Astra", Current: true},
 		{ID: "gpt-6-luna", Name: "GPT-6 Luna", Current: true},
 		{ID: "gpt-5.6-sol", Name: "GPT-5.6 Sol", Current: true},

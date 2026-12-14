@@ -4,11 +4,13 @@ import Tooltip from "@mui/material/Tooltip";
 import { useTheme } from "@mui/material/styles";
 import { Check, Copy, WrapText } from "lucide-react";
 import React, { FC, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Prism as SyntaxHighlighterTS } from "react-syntax-highlighter";
-import { oneDark, oneLight } from "react-syntax-highlighter/dist/esm/styles/prism";
+import SyntaxHighlighterTS from "react-syntax-highlighter/dist/esm/prism-async-light";
+import oneDark from "react-syntax-highlighter/dist/esm/styles/prism/one-dark";
+import oneLight from "react-syntax-highlighter/dist/esm/styles/prism/one-light";
 
 import { APP_MONO_FONT_FAMILY, TYPOGRAPHY } from "../../styles/typography";
 import { copyTextToClipboard } from "../../utils/clipboard";
+import { normalizeSyntaxLanguage } from "../../utils/syntaxLanguage";
 import { getChatColors } from "./chatStyles";
 
 const SyntaxHighlighter = SyntaxHighlighterTS as any;
@@ -153,7 +155,7 @@ const MarkdownCodeBlock: FC<MarkdownCodeBlockProps> = React.memo(
           }}
         >
           <SyntaxHighlighter
-            language={language}
+            language={normalizeSyntaxLanguage(language)}
             style={syntaxTheme}
             wrapLongLines={wrapped}
             customStyle={{

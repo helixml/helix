@@ -237,6 +237,8 @@ func (s *HelixAPIServer) getProject(_ http.ResponseWriter, r *http.Request) (*ty
 	if err != nil {
 		return nil, system.NewHTTPError403(err.Error())
 	}
+	canLaunchTasks := s.authorizeUserToProjectForTaskExecution(r.Context(), user, project.ID, types.ActionUpdate) == nil
+	project.CanLaunchTasks = &canLaunchTasks
 	project.ImplementationLimit, err = services.ProjectImplementationWIPLimit(r.Context(), s.Store, project)
 	if err != nil {
 		return nil, system.NewHTTPError500(fmt.Sprintf("resolve implementation WIP limit: %s", err))
@@ -678,7 +680,11 @@ func (s *HelixAPIServer) updateProject(_ http.ResponseWriter, r *http.Request) (
 	if err != nil {
 		return nil, system.NewHTTPError403(err.Error())
 	}
-
+	if req.AutoStartBacklogTasks != nil && *req.AutoStartBacklogTasks != project.AutoStartBacklogTasks {
+		if err := s.authorizeUserToProjectForTaskExecution(r.Context(), user, project.ID, types.ActionUpdate); err != nil {
+			return nil, system.NewHTTPError403(err.Error())
+		}
+	}
 	for _, selection := range []struct {
 		field string
 		appID *string
@@ -985,6 +991,10 @@ func (s *HelixAPIServer) updateProject(_ http.ResponseWriter, r *http.Request) (
 		if len(changedFields) > 0 {
 			s.auditLogService.LogProjectSettingsUpdated(r.Context(), project, changedFields, user.ID, user.Email)
 		}
+	}
+
+	if req.Skills != nil {
+		s.publishProjectConfigChanged(r.Context(), projectID, configChangedFieldMCP)
 	}
 
 	return project, nil
@@ -1401,6 +1411,8 @@ func (s *HelixAPIServer) attachRepositoryToProject(_ http.ResponseWriter, r *htt
 		Str("repo_id", repoID).
 		Msg("repository attached to project successfully")
 
+	s.publishProjectConfigChanged(r.Context(), projectID, configChangedFieldRepositories)
+
 	return map[string]string{"message": "repository attached successfully"}, nil
 }
 
@@ -1502,6 +1514,8 @@ func (s *HelixAPIServer) detachRepositoryFromProject(_ http.ResponseWriter, r *h
 		Str("project_id", projectID).
 		Str("repo_id", repoID).
 		Msg("repository detached from project successfully")
+
+	s.publishProjectConfigChanged(r.Context(), projectID, configChangedFieldRepositories)
 
 	return map[string]string{"message": "repository detached successfully"}, nil
 }
@@ -2961,10 +2975,35 @@ func (s *HelixAPIServer) applyProject(_ http.ResponseWriter, r *http.Request) (*
 	}
 
 	wasCreated := project == nil
-	if !wasCreated {
+	if wasCreated {
+		project = &types.Project{
+			ID:             system.GenerateProjectID(),
+			Name:           req.Name,
+			UserID:         user.ID,
+			OrganizationID: orgID,
+			Status:         "active",
+		}
+		if len(req.Spec.Tasks) > 0 {
+			projectUser := *user
+			projectUser.Admin = false
+			if err := s.authorizeUserToProject(r.Context(), &projectUser, project, types.ActionCreate); err != nil {
+				return nil, system.NewHTTPError403(err.Error())
+			}
+		}
+	} else {
 		// A name match in the org is not permission to change that project.
 		if err := s.authorizeUserToProject(r.Context(), user, project, types.ActionUpdate); err != nil {
 			return nil, system.NewHTTPError403(err.Error())
+		}
+		if len(req.Spec.Tasks) > 0 {
+			if err := s.authorizeUserToProjectForTaskExecution(r.Context(), user, project.ID, types.ActionCreate); err != nil {
+				return nil, system.NewHTTPError403(err.Error())
+			}
+		}
+		if req.Spec.AutoStartBacklogTasks && !project.AutoStartBacklogTasks {
+			if err := s.authorizeUserToProjectForTaskExecution(r.Context(), user, project.ID, types.ActionUpdate); err != nil {
+				return nil, system.NewHTTPError403(err.Error())
+			}
 		}
 	}
 
@@ -2987,16 +3026,6 @@ func (s *HelixAPIServer) applyProject(_ http.ResponseWriter, r *http.Request) (*
 		if err := s.gitProviderURLPolicy().ValidateURL(r.Context(), repoSpec.URL); err != nil {
 			log.Warn().Err(err).Str("field", "repository url").Msg("rejected outbound URL")
 			return nil, system.NewHTTPError400(fmt.Sprintf("repository %s is not an allowed destination", repoSpec.URL))
-		}
-	}
-
-	if wasCreated {
-		project = &types.Project{
-			ID:             system.GenerateProjectID(),
-			Name:           req.Name,
-			UserID:         user.ID,
-			OrganizationID: orgID,
-			Status:         "active",
 		}
 	}
 
@@ -3354,6 +3383,10 @@ func (s *HelixAPIServer) applyProject(_ http.ResponseWriter, r *http.Request) (*
 				return nil, system.NewHTTPError500(fmt.Sprintf("failed to save project code-agent config: %v", err))
 			}
 		}
+	}
+
+	if !wasCreated {
+		s.publishProjectConfigChanged(r.Context(), project.ID, configChangedFieldRepositories)
 	}
 
 	return &types.ProjectApplyResponse{

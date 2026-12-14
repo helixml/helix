@@ -1031,6 +1031,7 @@ ADD desktop/sway-config/start-zed-helix.sh /usr/local/bin/start-zed-helix.sh
 ADD desktop/shared/helix-specs-create.sh /usr/local/bin/helix-specs-create.sh
 ADD desktop/shared/helix-git-hooks.sh /usr/local/bin/helix-git-hooks.sh
 ADD desktop/shared/helix-workspace-setup.sh /usr/local/bin/helix-workspace-setup.sh
+ADD --chmod=0755 desktop/shared/helix-hotplug-repo.sh /usr/local/bin/helix-hotplug-repo.sh
 ADD desktop/shared/helix-git-mtime.py /usr/local/bin/helix-git-mtime
 ADD desktop/shared/helix-chrome-devtools-mcp.sh /usr/local/bin/helix-chrome-devtools-mcp
 ADD desktop/shared/helix-browser.sh /usr/local/bin/helix-browser

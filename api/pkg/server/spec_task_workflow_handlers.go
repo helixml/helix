@@ -61,7 +61,7 @@ func (s *HelixAPIServer) approveImplementation(w http.ResponseWriter, r *http.Re
 	}
 
 	// Authorize - check if user has access to this project
-	if err := s.authorizeUserToProject(ctx, user, project, types.ActionUpdate); err != nil {
+	if err := s.authorizeUserToProjectForTaskExecution(ctx, user, project.ID, types.ActionUpdate); err != nil {
 		log.Warn().
 			Err(err).
 			Str("user_id", user.ID).
@@ -965,26 +965,13 @@ func (s *HelixAPIServer) stopAgentSession(w http.ResponseWriter, r *http.Request
 		return
 	}
 
-	if err := enforceKeyTaskScope(user, specTask.ID); err != nil {
-		writeSpecTaskAuthzError(w, err)
-		return
-	}
-
-	// Get project for authorization
-	project, err := s.Store.GetProject(ctx, specTask.ProjectID)
-	if err != nil {
-		http.Error(w, fmt.Sprintf("Failed to get project: %s", err.Error()), http.StatusInternalServerError)
-		return
-	}
-
-	// Authorize - check if user has access to this project
-	if err := s.authorizeUserToProject(ctx, user, project, types.ActionUpdate); err != nil {
+	if err := s.authorizeUserToSpecTask(ctx, user, specTask, types.ActionUpdate); err != nil {
 		log.Warn().
 			Err(err).
 			Str("user_id", user.ID).
-			Str("project_id", project.ID).
+			Str("project_id", specTask.ProjectID).
 			Msg("User not authorized to stop agent session")
-		http.Error(w, "Not authorized", http.StatusForbidden)
+		writeSpecTaskAuthzError(w, err)
 		return
 	}
 

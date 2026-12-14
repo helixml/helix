@@ -755,6 +755,7 @@ func NewServer(
 	// for interrupt=false, or cancel-then-send for interrupt=true.
 	apiServer.specDrivenTaskService.EnqueueMessageToAgent = apiServer.enqueueSpecTaskAgentMessage
 	apiServer.specDrivenTaskService.TransitionToImplementation = apiServer.transitionSpecTaskToImplementation
+	apiServer.specDrivenTaskService.AuthorizeTaskExecution = apiServer.authorizeSpecTaskExecutionAs
 	// Set the exec-in-desktop callback for running commands in containers (e.g., updating git identity)
 	apiServer.specDrivenTaskService.ExecInDesktop = apiServer.execCommandInDesktop
 	apiServer.specDrivenTaskService.WakeDesktop = apiServer.requestDesktopWake
@@ -785,7 +786,7 @@ func NewServer(
 	apiServer.prProposals = services.NewPRProposalService(store, gitRepositoryService, apiServer.attentionService, cfg.WebServer.URL)
 	apiServer.prProposals.SetMessageEnqueuer(apiServer.enqueueSpecTaskAgentMessage)
 	apiServer.prProposals.SetApproverAuthorizer(func(ctx context.Context, user *types.User, projectID string) error {
-		return apiServer.authorizeUserToProjectByID(ctx, user, projectID, types.ActionUpdate)
+		return apiServer.authorizeUserToProjectForTaskExecution(ctx, user, projectID, types.ActionUpdate)
 	})
 	apiServer.gitHTTPServer.SetPRProposals(apiServer.prProposals)
 	sessionMCPBackend.SetPRProposals(apiServer.prProposals)
@@ -1306,6 +1307,7 @@ func (apiServer *HelixAPIServer) registerRoutes(ctx context.Context) (*mux.Route
 	authRouter.HandleFunc("/sessions/{id}/execution-config", apiServer.updateSessionExecutionConfig).Methods(http.MethodPatch)
 	authRouter.HandleFunc("/sessions/{id}/agent-config-applied", system.Wrapper(apiServer.agentConfigApplied)).Methods(http.MethodPost)
 	authRouter.HandleFunc("/sessions/{id}/agent-startup-error", system.Wrapper(apiServer.reportAgentStartupError)).Methods(http.MethodPost)
+	authRouter.HandleFunc("/sessions/{id}/worktrees", system.Wrapper(apiServer.addSessionWorktree)).Methods(http.MethodPost)
 	authRouter.HandleFunc("/sessions/{id}/workspace-status", system.Wrapper(apiServer.workspaceStatus)).Methods(http.MethodGet)
 	authRouter.HandleFunc("/sessions/{id}/stop-external-agent", system.Wrapper(apiServer.stopExternalAgentSession)).Methods(http.MethodDelete)
 	authRouter.HandleFunc("/sessions/{id}/cancel", system.Wrapper(apiServer.cancelSessionTurn)).Methods(http.MethodPost)

@@ -3,11 +3,16 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import DesktopStreamViewer from './DesktopStreamViewer'
 
 const streamState = vi.hoisted(() => ({ instances: [] as any[] }))
+const asyncState = vi.hoisted(() => ({
+  configList: vi.fn(),
+  supportedFormats: vi.fn(),
+}))
 
 vi.mock('../../lib/helix-stream/stream/websocket-stream', () => {
   class WebSocketStream {
     listener?: (event: any) => void
     input = new Proxy({}, { get: () => vi.fn() })
+    close = vi.fn()
 
     constructor() {
       streamState.instances.push(this)
@@ -22,7 +27,6 @@ vi.mock('../../lib/helix-stream/stream/websocket-stream', () => {
     setVideoEnabled() {}
     setAudioEnabled() {}
     setThrottleRatio() {}
-    close() {}
     getInput() {
       return this.input
     }
@@ -31,7 +35,7 @@ vi.mock('../../lib/helix-stream/stream/websocket-stream', () => {
 })
 
 vi.mock('../../lib/helix-stream/stream/video', () => ({
-  getWebCodecsSupportedVideoFormats: vi.fn().mockResolvedValue({}),
+  getWebCodecsSupportedVideoFormats: asyncState.supportedFormats,
   getStandardVideoFormats: vi.fn().mockReturnValue({}),
 }))
 vi.mock('../../lib/helix-stream/component/settings_menu', () => ({
@@ -40,7 +44,7 @@ vi.mock('../../lib/helix-stream/component/settings_menu', () => ({
 }))
 vi.mock('../../hooks/useApi', () => ({
   default: () => ({
-    getApiClient: () => ({ v1ConfigList: vi.fn().mockResolvedValue({ data: {} }) }),
+    getApiClient: () => ({ v1ConfigList: asyncState.configList }),
   }),
 }))
 vi.mock('../../hooks/useLightTheme', () => ({ default: () => false }))
@@ -62,6 +66,8 @@ vi.mock('./InsecureContextWarning', () => ({ default: () => null }))
 describe('DesktopStreamViewer reconnect presence', () => {
   beforeEach(() => {
     streamState.instances = []
+    asyncState.configList.mockReset().mockResolvedValue({ data: {} })
+    asyncState.supportedFormats.mockReset().mockResolvedValue({})
     vi.spyOn(console, 'log').mockImplementation(() => {})
     vi.spyOn(console, 'warn').mockImplementation(() => {})
     vi.spyOn(console, 'error').mockImplementation(() => {})
@@ -128,4 +134,45 @@ describe('DesktopStreamViewer reconnect presence', () => {
     act(() => stream.emit({ type: 'remoteUserLeft', userId: 9 }))
     expect(screen.getAllByText('K')).toHaveLength(1)
   })
+
+  it('disconnects on unmount and creates a new stream when mounted again', async () => {
+    const firstRender = render(<DesktopStreamViewer sessionId="ses_test" />)
+    await waitFor(() => expect(streamState.instances).toHaveLength(1))
+    const firstStream = streamState.instances[0]
+
+    firstRender.unmount()
+    expect(firstStream.close).toHaveBeenCalledOnce()
+
+    render(<DesktopStreamViewer sessionId="ses_test" />)
+    await waitFor(() => expect(streamState.instances).toHaveLength(2))
+    expect(streamState.instances[1]).not.toBe(firstStream)
+  })
+
+  it.each(['config', 'codec'] as const)(
+    'does not create a stream when unmounted during delayed %s setup',
+    async (setupStep) => {
+      let resolveSetup!: (value: any) => void
+      const delayedSetup = new Promise((resolve) => {
+        resolveSetup = resolve
+      })
+      const setupMock = setupStep === 'config'
+        ? asyncState.configList
+        : asyncState.supportedFormats
+      setupMock.mockImplementationOnce(() => delayedSetup)
+
+      const firstRender = render(<DesktopStreamViewer sessionId="ses_test" />)
+      await waitFor(() => expect(setupMock).toHaveBeenCalledOnce())
+      firstRender.unmount()
+      resolveSetup(setupStep === 'config' ? { data: {} } : {})
+
+      await act(async () => {
+        await delayedSetup
+        await Promise.resolve()
+      })
+      expect(streamState.instances).toHaveLength(0)
+
+      render(<DesktopStreamViewer sessionId="ses_test" />)
+      await waitFor(() => expect(streamState.instances).toHaveLength(1))
+    },
+  )
 })

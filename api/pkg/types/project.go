@@ -208,6 +208,7 @@ type Project struct {
 	Technologies        []string `json:"technologies" gorm:"type:jsonb;serializer:json"`
 	Status              string   `json:"status"` // "active", "archived", "completed"
 	ImplementationLimit int      `json:"implementation_limit" gorm:"-"`
+	CanLaunchTasks      *bool    `json:"can_launch_tasks,omitempty" gorm:"-"`
 
 	// Project-level repository management
 	// DefaultRepoID is the PRIMARY repository - startup script lives at .helix/startup.sh in this repo

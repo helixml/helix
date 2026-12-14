@@ -320,7 +320,7 @@ describe('OrgAgentSessionWorkspace', () => {
     expect(localStorage.getItem('helix.orgAgentSession.contentCollapsed.acme')).toBe('false')
   })
 
-  it('restores chat and terminal visibility after switching chats', () => {
+  it('restores chat and terminal visibility after switching chats', async () => {
     const first = render(
       <OrgAgentSessionWorkspace sessionId="session-one" organizationId="acme">
         <div>First chat</div>
@@ -337,7 +337,7 @@ describe('OrgAgentSessionWorkspace', () => {
     )
 
     expect(screen.getByRole('button', { name: 'Restore split view' })).toBeInTheDocument()
-    expect(screen.getByText('Terminal for session-two')).toBeInTheDocument()
+    expect(await screen.findByText('Terminal for session-two')).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'Restore split view' }))
     expect(screen.getByText('Second chat')).toBeInTheDocument()
     expect(localStorage.getItem('helix.orgAgentSession.chatCollapsed.acme')).toBe('false')

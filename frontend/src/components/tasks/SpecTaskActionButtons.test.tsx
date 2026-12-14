@@ -199,6 +199,25 @@ describe("SpecTaskForActions", () => {
   });
 });
 
+describe("SpecTaskActionButtons skip planning", () => {
+  it("starts the skip-planning mutation from spec generation", () => {
+    render(
+      <SpecTaskActionButtons
+        task={{
+          id: "spt_1",
+          status: "spec_generation",
+          sandbox_state: "running",
+        }}
+        variant="inline"
+      />,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Skip Planning" }));
+
+    expect(idleMutation.mutate).toHaveBeenCalledOnce();
+  });
+});
+
 describe("SpecTaskActionButtons pull request label", () => {
   it("shows the pull request number instead of the repository name", () => {
     render(

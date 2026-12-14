@@ -28,6 +28,7 @@ func init() {
 		"PATCH /api/v1/sessions/{id}/execution-config":                                  object("authorizeUserToSession"),
 		"POST /api/v1/sessions/{id}/agent-config-applied":                               object("authorizeUserToSession"),
 		"POST /api/v1/sessions/{id}/agent-startup-error":                                object("authorizeUserToSession"),
+		"POST /api/v1/sessions/{id}/worktrees":                                          object("authorizeUserToSession"),
 		"GET /api/v1/sessions/{id}/workspace-status":                                    object("authorizeUserToSession"),
 		"DELETE /api/v1/sessions/{id}/stop-external-agent":                              object("authorizeUserToSession"),
 		"POST /api/v1/sessions/{id}/cancel":                                             object("authorizeUserToSession"),

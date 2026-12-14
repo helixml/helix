@@ -50,3 +50,18 @@ func TestRepositorySectionForTask_KoditReposComeFromLister(t *testing.T) {
 		})
 	}
 }
+
+// Repos attached mid-task are cloned into the running desktop, so the list is
+// a snapshot. Telling the agent unlisted repos don't exist made it refuse to
+// open hot-plugged ones.
+func TestRepositorySection_ListIsASnapshotOfAttachedRepos(t *testing.T) {
+	st := store.NewMockStore(gomock.NewController(t))
+	st.EXPECT().ListGitRepositories(gomock.Any(), &types.ListGitRepositoriesRequest{ProjectID: "prj_1"}).
+		Return([]*types.GitRepository{{ID: "repo_local", Name: "local-repo"}}, nil)
+
+	section := repositorySectionForTask(context.Background(), st, nil, &types.SpecTask{ID: "spt_1", ProjectID: "prj_1"}, &types.Project{ID: "prj_1"})
+	assert.Contains(t, section, "attached when this task started")
+	assert.Contains(t, section, "attached to the project later is cloned to `/home/retro/work/<name>/`")
+	assert.NotContains(t, strings.ToLower(section), "only directories listed")
+	assert.NotContains(t, strings.ToLower(section), "not listed do not exist")
+}

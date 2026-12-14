@@ -3,6 +3,7 @@ package server
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -183,6 +184,43 @@ func (s *FindProviderWithModelSuite) TestUnknownModel_ReturnsEmpty() {
 	provider, bare := s.server.findProviderWithModel(context.Background(), "made-up-model", "user_x", "")
 	s.Empty(provider)
 	s.Empty(bare)
+}
+
+// LiteLLM sends system content as an array of text parts. The mock marshals
+// the request because the real client does, and a message carrying both
+// Content and MultiContent fails to marshal.
+func (s *FindProviderWithModelSuite) TestChatCompletionAcceptsArrayFormSystemMessage() {
+	client := oai.NewMockClient(s.ctrl)
+	s.manager.EXPECT().GetClient(gomock.Any(), gomock.Any()).Return(client, nil).AnyTimes()
+	s.manager.EXPECT().ListProviders(gomock.Any(), "").Return([]types.Provider{}, nil)
+	s.store.EXPECT().ListProviderEndpoints(gomock.Any(), gomock.Any()).Return([]*types.ProviderEndpoint{}, nil).AnyTimes()
+	s.store.EXPECT().GetUserMeta(gomock.Any(), "user_test").Return(&types.UserMeta{}, nil)
+	client.EXPECT().BillingEnabled().Return(false)
+	client.EXPECT().CreateChatCompletion(gomock.Any(), gomock.Any()).DoAndReturn(
+		func(_ context.Context, r openai.ChatCompletionRequest) (openai.ChatCompletionResponse, error) {
+			_, err := json.Marshal(r)
+			return openai.ChatCompletionResponse{}, err
+		},
+	)
+
+	controller, err := controller.NewController(context.Background(), controller.Options{
+		Config:          s.server.Cfg,
+		Store:           s.store,
+		Janitor:         janitor.NewJanitor(config.Janitor{}),
+		ProviderManager: s.manager,
+		Filestore:       filestore.NewMockFileStore(s.ctrl),
+		Extractor:       extract.NewMockExtractor(s.ctrl),
+	})
+	s.Require().NoError(err)
+	s.server.Controller = controller
+
+	req := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", bytes.NewBufferString(`{"model":"openai/test-model","messages":[{"role":"system","content":[{"type":"text","text":"Be brief."}]},{"role":"user","content":"hi"}]}`))
+	req = req.WithContext(setRequestUser(req.Context(), types.User{ID: "user_test", OrganizationID: "org_test"}))
+	rw := httptest.NewRecorder()
+
+	s.server.createChatCompletion(rw, req)
+
+	s.Equal(http.StatusOK, rw.Code, rw.Body.String())
 }
 
 func (s *FindProviderWithModelSuite) TestChatCompletionWithoutAppPassesOrganizationContext() {

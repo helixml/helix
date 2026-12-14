@@ -25676,6 +25676,94 @@
                 }
             }
         },
+        "/api/v1/sessions/{id}/worktrees": {
+            "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Called by the desktop's settings-sync-daemon after cloning a repo attached to the project mid-session. Sends add_worktree to the connected Zed.",
+                "tags": [
+                    "Sessions"
+                ],
+                "summary": "Open a hot-plugged repo in the session's Zed",
+                "parameters": [
+                    {
+                        "description": "Session ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true,
+                        "schema": {
+                            "type": "string"
+                        }
+                    }
+                ],
+                "requestBody": {
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "$ref": "#/components/schemas/server.AddSessionWorktreeRequest"
+                            }
+                        }
+                    },
+                    "description": "Directory under the desktop work dir",
+                    "required": true
+                },
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/server.AddSessionWorktreeResponse"
+                                }
+                            }
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/system.HTTPError"
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/system.HTTPError"
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/system.HTTPError"
+                                }
+                            }
+                        }
+                    },
+                    "409": {
+                        "description": "Conflict",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/system.HTTPError"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
         "/api/v1/sessions/{id}/zed-config": {
             "get": {
                 "security": [
@@ -34276,6 +34364,22 @@
                     }
                 }
             },
+            "server.AddSessionWorktreeRequest": {
+                "type": "object",
+                "properties": {
+                    "path": {
+                        "type": "string"
+                    }
+                }
+            },
+            "server.AddSessionWorktreeResponse": {
+                "type": "object",
+                "properties": {
+                    "status": {
+                        "type": "string"
+                    }
+                }
+            },
             "server.AdminCreateServiceAccountRequest": {
                 "type": "object",
                 "properties": {
@@ -37158,23 +37262,23 @@
                 "type": "string",
                 "enum": [
                     "cron",
-                    "github",
-                    "slack",
                     "webhook",
+                    "slack",
                     "local",
-                    "helix_events",
+                    "gitlab",
                     "email",
-                    "gitlab"
+                    "helix_events",
+                    "github"
                 ],
                 "x-enum-varnames": [
                     "KindCron",
-                    "KindGitHub",
-                    "KindSlack",
                     "KindWebhook",
+                    "KindSlack",
                     "KindLocal",
-                    "KindHelixEvents",
+                    "KindGitLab",
                     "KindEmail",
-                    "KindGitLab"
+                    "KindHelixEvents",
+                    "KindGitHub"
                 ]
             },
             "transport.ResolvedActivation": {
@@ -44602,6 +44706,9 @@
                         "description": "Automation settings",
                         "type": "boolean"
                     },
+                    "can_launch_tasks": {
+                        "type": "boolean"
+                    },
                     "code_agent_config": {
                         "description": "CodeAgentConfig is the project default copied into each new SpecTask.",
                         "allOf": [
@@ -49957,6 +50064,10 @@
                     },
                     "updated_at": {
                         "type": "string"
+                    },
+                    "updates_proposal_id": {
+                        "description": "UpdatesProposalID marks a proposal to change the title and description\nof the pull request that proposal opened, rather than to open one.",
+                        "type": "string"
                     }
                 }
             },
@@ -53742,6 +53853,13 @@
                         "type": "object",
                         "additionalProperties": true
                     },
+                    "repositories": {
+                        "description": "Repositories are the project's currently attached repos. The daemon\nclones any missing ones so repos attached mid-session hot-plug in.",
+                        "type": "array",
+                        "items": {
+                            "$ref": "#/components/schemas/types.ZedRepository"
+                        }
+                    },
                     "theme": {
                         "type": "string"
                     },
@@ -53797,6 +53915,17 @@
                         "type": "integer"
                     },
                     "zed_instance_id": {
+                        "type": "string"
+                    }
+                }
+            },
+            "types.ZedRepository": {
+                "type": "object",
+                "properties": {
+                    "id": {
+                        "type": "string"
+                    },
+                    "name": {
                         "type": "string"
                     }
                 }

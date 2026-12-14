@@ -392,6 +392,12 @@ func (apiServer *HelixAPIServer) getZedConfig(_ http.ResponseWriter, req *http.R
 		zedTheme = "Ayu Dark"
 	}
 
+	repositories, err := apiServer.sessionRepositories(ctx, session.ProjectID)
+	if err != nil {
+		log.Error().Err(err).Str("session_id", sessionID).Msg("Failed to list session repositories")
+		return nil, system.NewHTTPError500("failed to list session repositories")
+	}
+
 	response := &types.ZedConfigResponse{
 		ContextServers:              contextServers,
 		LanguageModels:              languageModels,
@@ -404,6 +410,7 @@ func (apiServer *HelixAPIServer) getZedConfig(_ http.ResponseWriter, req *http.R
 		CodeAgentConfig:             codeAgentConfig,
 		ClaudeSubscriptionAvailable: claudeSubAvailable,
 		CodexSubscriptionAvailable:  codexSubAvailable,
+		Repositories:                repositories,
 	}
 
 	return response, nil

@@ -191,6 +191,12 @@ spec:
               mountPath: /run/udev
               readOnly: true
             {{- end }}
+            {{- if and (eq $gpuVendor "nvidia") (not .Values.testing.disableHostPaths) }}
+            # nvidia-persistenced DIRECTORY, not at the standard path: see
+            # sandbox/overlay/etc/cont-init.d/31-nvidia-persistenced.sh
+            - name: nvidia-persistenced
+              mountPath: /run/helix-host/nvidia-persistenced
+            {{- end }}
             {{- if ne $gpuVendor "none" }}
             # GPU modes need /dev mounted for DRI access
             - name: dev
@@ -259,6 +265,12 @@ spec:
           hostPath:
             path: /run/udev
             type: Directory
+        {{- end }}
+        {{- if and (eq $gpuVendor "nvidia") (not .Values.testing.disableHostPaths) }}
+        - name: nvidia-persistenced
+          hostPath:
+            path: /run/nvidia-persistenced
+            type: DirectoryOrCreate
         {{- end }}
         {{- if ne $gpuVendor "none" }}
         - name: dev

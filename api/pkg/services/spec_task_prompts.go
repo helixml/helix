@@ -449,8 +449,11 @@ func BuildRepositorySection(projectRepos []*types.GitRepository, koditRepos []*t
 		b.WriteString("\n")
 	}
 
-	b.WriteString("**IMPORTANT:** Only directories listed under \"Local Repositories\" exist on this machine.\n")
-	b.WriteString("Do NOT attempt to access repo directories that are not listed. Use Kodit MCP tools for Kodit repositories.\n\n")
+	// Repos attached to the project mid-session are cloned into the running
+	// desktop, so this list is a snapshot, not the full set.
+	b.WriteString("**IMPORTANT:** \"Local Repositories\" lists the repositories attached when this task started. ")
+	b.WriteString("A repository attached to the project later is cloned to `/home/retro/work/<name>/` while you work, so a repository the user mentions may exist there even though it is not listed. ")
+	b.WriteString("Do not guess at other paths. Use Kodit MCP tools for Kodit repositories.\n\n")
 
 	return b.String()
 }

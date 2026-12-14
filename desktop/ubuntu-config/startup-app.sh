@@ -326,7 +326,7 @@ elif [ -x /zed-build/zed ]; then
     gow_log "[start] Waiting for GNOME Shell to be ready before launching Zed..."
     # Wait for wayland-0 socket AND verify GNOME Shell is accepting D-Bus calls.
     # The socket is created early in mutter startup, before the compositor is
-    # ready to accept client connections. Launching ghostty too early causes it
+    # ready to accept client connections. Launching the setup terminal too early can cause it
     # to silently crash, which blocks the entire startup sequence.
     READY=0
     for i in \$(seq 1 60); do

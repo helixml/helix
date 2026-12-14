@@ -80,19 +80,21 @@ export const getAssistantDescription = (app: IApp, assistantID: string): string 
 }
 
 
-export const isHelixAgent = (app: IApp | null | undefined): boolean => {
+type AgentKindSource = Partial<Pick<IApp, 'agent_kind'>>;
+
+export const isHelixAgent = (app: AgentKindSource | null | undefined): boolean => {
   return app?.agent_kind === AGENT_KIND_HELIX
 }
 
-export const isCodingAgent = (app: IApp | null | undefined): boolean => {
+export const isCodingAgent = (app: AgentKindSource | null | undefined): boolean => {
   return app?.agent_kind === AGENT_KIND_CODING
 }
 
-export const isOrgAgent = (app: IApp | null | undefined): boolean => {
+export const isOrgAgent = (app: AgentKindSource | null | undefined): boolean => {
   return app?.agent_kind === AGENT_KIND_ORG
 }
 
-export const usesFocusedAgentDetails = (app: IApp | null | undefined): boolean => {
+export const usesFocusedAgentDetails = (app: AgentKindSource | null | undefined): boolean => {
   return isCodingAgent(app) || isOrgAgent(app)
 }
 

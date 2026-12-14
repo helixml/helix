@@ -23,6 +23,7 @@ import type { ServerSimpleSampleProject } from '../../api/api'
 import { useGetProjectUsage } from '../../services/projectService'
 import UsageSparkline, { formatNumber } from '../usage/UsageSparkline'
 import PageSectionHeader from '../system/PageSectionHeader'
+import useElementVisibility from '../../hooks/useElementVisibility'
 
 interface ProjectsListViewProps {
   projects: TypesProject[]
@@ -93,14 +94,15 @@ const ProjectCard: FC<{
   onUnpin?: (projectId: string) => void
 }> = ({ project, onViewProject, onMenuOpen, isPinned, onPin, onUnpin }) => {
   const lightTheme = useLightTheme()
+  const { elementRef, isVisible } = useElementVisibility<HTMLDivElement>()
   const sevenDaysAgo = useMemo(() => {
     const date = new Date()
     date.setDate(date.getDate() - 7)
     return date.toISOString()
   }, [])
 
-  const { data: usageData, isLoading: usageLoading } = useGetProjectUsage(project.id || '', {
-    enabled: !!project.id,
+  const { data: usageData, isLoading: usageLoading, isError: usageError } = useGetProjectUsage(project.id || '', {
+    enabled: !!project.id && isVisible,
     aggregationLevel: 'daily',
     from: sevenDaysAgo,
   })
@@ -142,6 +144,8 @@ const ProjectCard: FC<{
 
   return (
     <Card
+      ref={elementRef}
+      data-project-id={project.id}
       sx={{
         height: '100%',
         display: 'flex',
@@ -284,30 +288,35 @@ const ProjectCard: FC<{
             )}
           </Box>
 
-          {usageLoading ? (
-            <Skeleton variant="rectangular" height={32} sx={{ bgcolor: lightTheme.isLight ? 'rgba(0,0,0,0.04)' : 'rgba(255,255,255,0.05)', borderRadius: 1 }} />
+          {usageError && usageData === undefined ? (
+            <Typography variant="caption" sx={{ color: 'text.secondary' }}>
+              Usage unavailable
+            </Typography>
+          ) : usageLoading || usageData === undefined ? (
+            <Skeleton variant="rectangular" height={58} sx={{ bgcolor: lightTheme.isLight ? 'rgba(0,0,0,0.04)' : 'rgba(255,255,255,0.05)', borderRadius: 1 }} />
           ) : (
-            <UsageSparkline data={usageData || []} color="#10b981" />
+            <>
+              <UsageSparkline data={usageData} color="#10b981" />
+              <Box sx={{ display: 'flex', alignItems: 'baseline', flexWrap: 'wrap', gap: 0.5, mt: 0.75 }}>
+                <Typography sx={{
+                  fontWeight: 600,
+                  color: 'text.primary',
+                  fontFamily: 'monospace',
+                  fontSize: '1rem',
+                }}>
+                  {formatNumber(totalTokens)}
+                </Typography>
+                <Typography variant="caption" sx={{
+                  color: 'text.secondary',
+                  fontWeight: 400,
+                  fontFamily: 'monospace',
+                  fontSize: '0.7rem',
+                }}>
+                  tokens
+                </Typography>
+              </Box>
+            </>
           )}
-
-          <Box sx={{ display: 'flex', alignItems: 'baseline', flexWrap: 'wrap', gap: 0.5, mt: 0.75 }}>
-            <Typography sx={{
-              fontWeight: 600,
-              color: 'text.primary',
-              fontFamily: 'monospace',
-              fontSize: '1rem',
-            }}>
-              {formatNumber(totalTokens)}
-            </Typography>
-            <Typography variant="caption" sx={{
-              color: 'text.secondary',
-              fontWeight: 400,
-              fontFamily: 'monospace',
-              fontSize: '0.7rem',
-            }}>
-              tokens
-            </Typography>
-          </Box>
         </Box>
 
         <Box sx={{
