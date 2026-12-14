@@ -18787,6 +18787,64 @@
                 }
             }
         },
+        "/api/v1/sandboxes/{id}/placement": {
+            "put": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Marks a runner inference only (disabled=true) or restores normal\nsandbox placement (disabled=false). The runner stays online and\nkeeps serving inference; existing sandboxes are not stopped.\nIndependent of MAX_SANDBOXES and of the runner's\nSANDBOX_PLACEMENT_DISABLED env var (either one disables placement).",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "sandbox"
+                ],
+                "summary": "Enable or disable sandbox placement on a runner",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Runner (sandbox instance) ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "Placement setting",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/server.SandboxPlacementRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/types.SandboxInstance"
+                        }
+                    },
+                    "400": {
+                        "description": "disabled is required",
+                        "schema": {
+                            "type": "string"
+                        }
+                    },
+                    "404": {
+                        "description": "runner not found",
+                        "schema": {
+                            "type": "string"
+                        }
+                    }
+                }
+            }
+        },
         "/api/v1/search": {
             "get": {
                 "security": [
@@ -31098,6 +31156,15 @@
                 }
             }
         },
+        "server.SandboxPlacementRequest": {
+            "type": "object",
+            "properties": {
+                "disabled": {
+                    "description": "Disabled stops new sandboxes being placed on the runner. Existing\nsandboxes keep running. Required.",
+                    "type": "boolean"
+                }
+            }
+        },
         "server.SandboxTerminalSession": {
             "type": "object",
             "properties": {
@@ -32021,24 +32088,24 @@
         "transport.Kind": {
             "type": "string",
             "enum": [
-                "cron",
                 "webhook",
                 "slack",
+                "helix_events",
+                "cron",
+                "github",
                 "local",
                 "gitlab",
-                "email",
-                "helix_events",
-                "github"
+                "email"
             ],
             "x-enum-varnames": [
-                "KindCron",
                 "KindWebhook",
                 "KindSlack",
+                "KindHelixEvents",
+                "KindCron",
+                "KindGitHub",
                 "KindLocal",
                 "KindGitLab",
-                "KindEmail",
-                "KindHelixEvents",
-                "KindGitHub"
+                "KindEmail"
             ]
         },
         "transport.ResolvedActivation": {
@@ -41849,6 +41916,10 @@
                     "description": "/dev/dri/renderD128 or SOFTWARE",
                     "type": "string"
                 },
+                "sandbox_placement_disabled": {
+                    "description": "SandboxPlacementDisabled mirrors the runner's SANDBOX_PLACEMENT_DISABLED\nenv var. Sent on every heartbeat; false (omitted) clears it. Stored in\nSandboxInstance.SandboxPlacementDisabledByRunner, never in the admin flag.",
+                    "type": "boolean"
+                },
                 "service_health": {
                     "description": "ServiceHealth maps compose service name -\u003e health string.\n\"healthy\" | \"starting\" | \"failed\" | \"unknown\".",
                     "type": "object",
@@ -41975,6 +42046,13 @@
                 "render_node": {
                     "description": "/dev/dri/renderD128 or SOFTWARE",
                     "type": "string"
+                },
+                "sandbox_placement_disabled": {
+                    "description": "Sandbox placement opt-out (\"inference only\"). Independent of\nMaxSandboxes and of any runner profile (model setup) assignment.\nSandboxPlacementDisabled is set ONLY by the admin endpoint and is never\nwritten by heartbeats or registration, so it survives runner reconnects.\nSandboxPlacementDisabledByRunner mirrors the runner's\nSANDBOX_PLACEMENT_DISABLED env var and is rewritten on every heartbeat.\nEither one excludes the runner from new placement and from capacity\naccounting; existing containers keep running. See AcceptsNewSandboxes.",
+                    "type": "boolean"
+                },
+                "sandbox_placement_disabled_by_runner": {
+                    "type": "boolean"
                 },
                 "service_health": {
                     "description": "ServiceHealth maps compose service name -\u003e health string\n(\"healthy\" | \"starting\" | \"failed\" | \"unknown\"). Reported by\ncompose-manager polling each container's /v1/models endpoint\n(or vendor-specific health endpoint).",

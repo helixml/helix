@@ -24,5 +24,6 @@ func init() {
 		"GET /api/v1/sandboxes/{id}/disk-history":                  adminOrRunner(),
 		"GET /api/v1/sandboxes":                                    adminOrRunner(),
 		"DELETE /api/v1/sandboxes/{id}":                            adminOrRunner(),
+		"PUT /api/v1/sandboxes/{id}/placement":                     admin(),
 	})
 }

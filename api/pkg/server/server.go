@@ -1577,6 +1577,8 @@ func (apiServer *HelixAPIServer) registerRoutes(ctx context.Context) (*mux.Route
 	adminRouter.HandleFunc("/runners/{runner_id}/assignment", apiServer.getRunnerAssignment).Methods(http.MethodGet)
 	adminRouter.HandleFunc("/runners/{runner_id}/assign-profile", apiServer.assignRunnerProfile).Methods(http.MethodPost)
 	adminRouter.HandleFunc("/runners/{runner_id}/clear-profile", apiServer.clearRunnerProfile).Methods(http.MethodPost)
+	// Inference-only toggle: stop/allow new sandbox placement on a runner.
+	adminRouter.HandleFunc("/sandboxes/{id}/placement", apiServer.setSandboxPlacement).Methods(http.MethodPut)
 	// Live-tail of a runner's hydra-aggregated logs over WebSocket.
 	// See design/2026-05-29-admin-runner-logs.md.
 	// NOTE: adminRouter is auth-based, not path-based (MatcherFunc, no
