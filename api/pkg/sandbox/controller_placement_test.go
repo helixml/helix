@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"testing"
+	"time"
 
 	"github.com/helixml/helix/api/pkg/config"
 	"github.com/helixml/helix/api/pkg/hydra"
@@ -76,7 +77,7 @@ func (s *ControllerPlacementSuite) TestStickyHostPersistentReturnsSameHost() {
 		Persistent:   true,
 		HostDeviceID: "host-a",
 	}
-	hostA := &types.SandboxInstance{ID: "host-a", Status: "online"}
+	hostA := &types.SandboxInstance{ID: "host-a", Status: "online", LastSeen: time.Now()}
 	s.store.EXPECT().GetSandboxInstance(s.ctx, "host-a").Return(hostA, nil)
 
 	host, err := s.controller.pickHostForSandbox(s.ctx, sb, s.headlessSpec())
@@ -95,7 +96,7 @@ func (s *ControllerPlacementSuite) TestStickyHostNonPersistentReturnsSameHost() 
 		Persistent:   false,
 		HostDeviceID: "host-a",
 	}
-	hostA := &types.SandboxInstance{ID: "host-a", Status: "online"}
+	hostA := &types.SandboxInstance{ID: "host-a", Status: "online", LastSeen: time.Now()}
 	s.store.EXPECT().GetSandboxInstance(s.ctx, "host-a").Return(hostA, nil)
 
 	host, err := s.controller.pickHostForSandbox(s.ctx, sb, s.headlessSpec())
@@ -134,7 +135,7 @@ func (s *ControllerPlacementSuite) TestNonPersistentReschedulesWhenHostOffline()
 		HostDeviceID: "host-a",
 	}
 	hostAOffline := &types.SandboxInstance{ID: "host-a", Status: "offline"}
-	hostB := &types.SandboxInstance{ID: "host-b", Status: "online"}
+	hostB := &types.SandboxInstance{ID: "host-b", Status: "online", LastSeen: time.Now()}
 	s.store.EXPECT().GetSandboxInstance(s.ctx, "host-a").Return(hostAOffline, nil)
 	s.store.EXPECT().ListSandboxInstances(s.ctx).Return([]*types.SandboxInstance{hostAOffline, hostB}, nil)
 
@@ -147,7 +148,7 @@ func (s *ControllerPlacementSuite) TestNonPersistentReschedulesWhenHostOffline()
 // host via ListSandboxInstances.
 func (s *ControllerPlacementSuite) TestFirstTimePlacementHeadless() {
 	sb := &types.Sandbox{ID: "sbx_new", Persistent: true}
-	hostB := &types.SandboxInstance{ID: "host-b", Status: "online"}
+	hostB := &types.SandboxInstance{ID: "host-b", Status: "online", LastSeen: time.Now()}
 	s.store.EXPECT().ListSandboxInstances(s.ctx).Return(
 		[]*types.SandboxInstance{
 			{ID: "host-a", Status: "offline"},
@@ -164,7 +165,7 @@ func (s *ControllerPlacementSuite) TestFirstTimePlacementHeadless() {
 // heartbeat advertises the right image version.
 func (s *ControllerPlacementSuite) TestFirstTimePlacementDesktopRequiresVersionMatch() {
 	sb := &types.Sandbox{ID: "sbx_new_desktop"}
-	hostA := &types.SandboxInstance{ID: "host-a", Status: "online"}
+	hostA := &types.SandboxInstance{ID: "host-a", Status: "online", LastSeen: time.Now()}
 	s.store.EXPECT().FindAvailableSandboxInstance(s.ctx, "ubuntu", true).Return(hostA, nil)
 
 	host, err := s.controller.pickHostForSandbox(s.ctx, sb, s.desktopSpec())
@@ -244,6 +245,7 @@ func (s *ControllerPlacementSuite) TestHeadlessPlacesOnHostWithoutRenderNode() {
 	cpuOnly := &types.SandboxInstance{
 		ID:         "host-cpu",
 		Status:     "online",
+		LastSeen:   time.Now(),
 		GPUVendor:  "none",
 		RenderNode: "SOFTWARE",
 	}
@@ -258,7 +260,7 @@ func (s *ControllerPlacementSuite) TestHeadlessPlacesOnHostWithoutRenderNode() {
 // also have no render node.
 func (s *ControllerPlacementSuite) TestHeadlessPlacesOnNeuronHost() {
 	sb := &types.Sandbox{ID: "sbx_headless_neuron"}
-	neuron := &types.SandboxInstance{ID: "host-inf2", Status: "online", GPUVendor: "neuron"}
+	neuron := &types.SandboxInstance{ID: "host-inf2", Status: "online", LastSeen: time.Now(), GPUVendor: "neuron"}
 	s.store.EXPECT().ListSandboxInstances(s.ctx).Return([]*types.SandboxInstance{neuron}, nil)
 
 	host, err := s.controller.pickHostForSandbox(s.ctx, sb, s.headlessSpec())
@@ -283,16 +285,16 @@ func (s *ControllerPlacementSuite) TestDesktopWithoutDisplayHostReturnsTypedErro
 // from one that cannot.
 func (s *ControllerPlacementSuite) TestHasDisplayCapableHost() {
 	s.store.EXPECT().ListSandboxInstances(s.ctx).Return([]*types.SandboxInstance{
-		{ID: "host-cpu", Status: "online", GPUVendor: "none", RenderNode: "SOFTWARE"},
-		{ID: "host-inf2", Status: "online", GPUVendor: "neuron"},
+		{ID: "host-cpu", Status: "online", LastSeen: time.Now(), GPUVendor: "none", RenderNode: "SOFTWARE"},
+		{ID: "host-inf2", Status: "online", LastSeen: time.Now(), GPUVendor: "neuron"},
 	}, nil)
 	ok, err := s.controller.HasDisplayCapableHost(s.ctx)
 	s.Require().NoError(err)
 	s.Require().False(ok)
 
 	s.store.EXPECT().ListSandboxInstances(s.ctx).Return([]*types.SandboxInstance{
-		{ID: "host-cpu", Status: "online", GPUVendor: "none", RenderNode: "SOFTWARE"},
-		{ID: "host-gpu", Status: "online", GPUVendor: "nvidia", RenderNode: "/dev/dri/renderD128"},
+		{ID: "host-cpu", Status: "online", LastSeen: time.Now(), GPUVendor: "none", RenderNode: "SOFTWARE"},
+		{ID: "host-gpu", Status: "online", LastSeen: time.Now(), GPUVendor: "nvidia", RenderNode: "/dev/dri/renderD128"},
 	}, nil)
 	ok, err = s.controller.HasDisplayCapableHost(s.ctx)
 	s.Require().NoError(err)
@@ -304,8 +306,8 @@ func (s *ControllerPlacementSuite) TestHasDisplayCapableHost() {
 // says so rather than claiming there is no host.
 func (s *ControllerPlacementSuite) TestHeadlessSkipsHostsAtCapacity() {
 	sb := &types.Sandbox{ID: "sbx_headless_capped"}
-	full := &types.SandboxInstance{ID: "host-full", Status: "online", ActiveSandboxes: 1, MaxSandboxes: 1}
-	roomy := &types.SandboxInstance{ID: "host-roomy", Status: "online", ActiveSandboxes: 1, MaxSandboxes: 2}
+	full := &types.SandboxInstance{ID: "host-full", Status: "online", LastSeen: time.Now(), ActiveSandboxes: 1, MaxSandboxes: 1}
+	roomy := &types.SandboxInstance{ID: "host-roomy", Status: "online", LastSeen: time.Now(), ActiveSandboxes: 1, MaxSandboxes: 2}
 	s.store.EXPECT().ListSandboxInstances(s.ctx).Return([]*types.SandboxInstance{full, roomy}, nil)
 
 	host, err := s.controller.pickHostForSandbox(s.ctx, sb, s.headlessSpec())
@@ -316,4 +318,76 @@ func (s *ControllerPlacementSuite) TestHeadlessSkipsHostsAtCapacity() {
 	host, err = s.controller.pickHostForSandbox(s.ctx, sb, s.headlessSpec())
 	s.Require().ErrorIs(err, store.ErrAllSandboxHostsFull)
 	s.Require().Nil(host)
+}
+
+// Inference-only runners (placement disabled by admin or by the runner's
+// SANDBOX_PLACEMENT_DISABLED) never receive new sandboxes on any path.
+func (s *ControllerPlacementSuite) TestHeadlessSkipsPlacementDisabledHosts() {
+	sb := &types.Sandbox{ID: "sbx_headless_optout"}
+	admin := &types.SandboxInstance{ID: "host-admin", Status: "online", LastSeen: time.Now(), SandboxPlacementDisabled: true}
+	runner := &types.SandboxInstance{ID: "host-runner", Status: "online", LastSeen: time.Now(), SandboxPlacementDisabledByRunner: true}
+	mixed := &types.SandboxInstance{ID: "host-mixed", Status: "online", LastSeen: time.Now(), ActiveSandboxes: 5}
+	s.store.EXPECT().ListSandboxInstances(s.ctx).Return([]*types.SandboxInstance{admin, runner, mixed}, nil)
+
+	host, err := s.controller.pickHostForSandbox(s.ctx, sb, s.headlessSpec())
+	s.Require().NoError(err)
+	s.Require().Equal("host-mixed", host.ID)
+
+	// Only inference-only hosts: "no host", never "all full".
+	s.store.EXPECT().ListSandboxInstances(s.ctx).Return([]*types.SandboxInstance{admin, runner}, nil)
+	host, err = s.controller.pickHostForSandbox(s.ctx, sb, s.headlessSpec())
+	s.Require().Error(err)
+	s.Require().NotErrorIs(err, store.ErrAllSandboxHostsFull)
+	s.Require().Nil(host)
+
+	// Re-enabling restores eligibility.
+	admin.SandboxPlacementDisabled = false
+	s.store.EXPECT().ListSandboxInstances(s.ctx).Return([]*types.SandboxInstance{admin, runner}, nil)
+	host, err = s.controller.pickHostForSandbox(s.ctx, sb, s.headlessSpec())
+	s.Require().NoError(err)
+	s.Require().Equal("host-admin", host.ID)
+}
+
+// A host that has not heartbeated yet has not reported
+// SANDBOX_PLACEMENT_DISABLED, so the list-scan must not pick it.
+func (s *ControllerPlacementSuite) TestHeadlessSkipsHostsWithoutFreshHeartbeat() {
+	sb := &types.Sandbox{ID: "sbx_headless_fresh"}
+	s.store.EXPECT().ListSandboxInstances(s.ctx).Return([]*types.SandboxInstance{
+		{ID: "host-new", Status: "online"},
+		{ID: "host-stale", Status: "online", LastSeen: time.Now().Add(-10 * time.Minute)},
+	}, nil)
+	host, err := s.controller.pickHostForSandbox(s.ctx, sb, s.headlessSpec())
+	s.Require().Error(err)
+	s.Require().Nil(host)
+}
+
+func (s *ControllerPlacementSuite) TestStickyPersistentRefusesPlacementDisabledHost() {
+	sb := &types.Sandbox{ID: "sbx_persist_optout", Persistent: true, HostDeviceID: "host-a"}
+	s.store.EXPECT().GetSandboxInstance(s.ctx, "host-a").Return(
+		&types.SandboxInstance{ID: "host-a", Status: "online", LastSeen: time.Now(), SandboxPlacementDisabled: true}, nil)
+
+	host, err := s.controller.pickHostForSandbox(s.ctx, sb, s.headlessSpec())
+	s.Require().Nil(host)
+	s.Require().ErrorContains(err, "placement disabled")
+}
+
+func (s *ControllerPlacementSuite) TestStickyNonPersistentReschedulesOffPlacementDisabledHost() {
+	sb := &types.Sandbox{ID: "sbx_ephem_optout", HostDeviceID: "host-a"}
+	hostA := &types.SandboxInstance{ID: "host-a", Status: "online", LastSeen: time.Now(), SandboxPlacementDisabledByRunner: true}
+	hostB := &types.SandboxInstance{ID: "host-b", Status: "online", LastSeen: time.Now()}
+	s.store.EXPECT().GetSandboxInstance(s.ctx, "host-a").Return(hostA, nil)
+	s.store.EXPECT().ListSandboxInstances(s.ctx).Return([]*types.SandboxInstance{hostA, hostB}, nil)
+
+	host, err := s.controller.pickHostForSandbox(s.ctx, sb, s.headlessSpec())
+	s.Require().NoError(err)
+	s.Require().Equal("host-b", host.ID)
+}
+
+func (s *ControllerPlacementSuite) TestHasDisplayCapableHostIgnoresPlacementDisabled() {
+	s.store.EXPECT().ListSandboxInstances(s.ctx).Return([]*types.SandboxInstance{
+		{ID: "host-gpu", Status: "online", GPUVendor: "nvidia", RenderNode: "/dev/dri/renderD128", SandboxPlacementDisabled: true},
+	}, nil)
+	ok, err := s.controller.HasDisplayCapableHost(s.ctx)
+	s.Require().NoError(err)
+	s.Require().False(ok)
 }

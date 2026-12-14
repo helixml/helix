@@ -178,7 +178,7 @@ func (s *ProvisionSuite) expectCreateOK(orgID string, sb *types.Sandbox) {
 // runs before accepting a desktop runtime.
 func (s *ProvisionSuite) expectDisplayCapableFleet() {
 	s.store.EXPECT().ListSandboxInstances(gomock.Any()).Return([]*types.SandboxInstance{
-		{ID: "host-a", Status: "online", GPUVendor: "nvidia", RenderNode: "/dev/dri/renderD128"},
+		{ID: "host-a", Status: "online", LastSeen: time.Now(), GPUVendor: "nvidia", RenderNode: "/dev/dri/renderD128"},
 	}, nil)
 }
 
@@ -218,7 +218,7 @@ func (s *ProvisionSuite) TestProvisionSendsExpectedHeadlessRequest() {
 		DisplayFPS:     DefaultDisplayFPS,
 		Env:            mustMarshal(map[string]string{"FOO": "bar"}),
 	}
-	host := &types.SandboxInstance{ID: "host-a", Status: "online"}
+	host := &types.SandboxInstance{ID: "host-a", Status: "online", LastSeen: time.Now()}
 
 	s.expectCreateOK("org_1", sb)
 	s.expectProvisionStoreCalls(sb, host, true)
@@ -289,7 +289,7 @@ func (s *ProvisionSuite) TestProvisionDeletesContainerWhenRowWasDeletedBeforeCon
 		DisplayHeight:  DefaultDisplayHeight,
 		DisplayFPS:     DefaultDisplayFPS,
 	}
-	host := &types.SandboxInstance{ID: "host-a", Status: "online"}
+	host := &types.SandboxInstance{ID: "host-a", Status: "online", LastSeen: time.Now()}
 
 	s.store.EXPECT().GetSandbox(gomock.Any(), sbID).Return(sb, nil)
 	s.store.EXPECT().ListSandboxInstances(gomock.Any()).Return([]*types.SandboxInstance{host}, nil)
@@ -320,7 +320,7 @@ func (s *ProvisionSuite) TestProvisionDeletesContainerWhenRowWasDeletedBeforeSta
 		DisplayHeight:  DefaultDisplayHeight,
 		DisplayFPS:     DefaultDisplayFPS,
 	}
-	host := &types.SandboxInstance{ID: "host-a", Status: "online"}
+	host := &types.SandboxInstance{ID: "host-a", Status: "online", LastSeen: time.Now()}
 
 	s.store.EXPECT().GetSandbox(gomock.Any(), sbID).Return(sb, nil)
 	s.store.EXPECT().ListSandboxInstances(gomock.Any()).Return([]*types.SandboxInstance{host}, nil)
@@ -353,7 +353,7 @@ func (s *ProvisionSuite) TestProvisionPersistentUsesPersistSubdir() {
 		Persistent:     true,
 		Env:            mustMarshal(map[string]string{}),
 	}
-	host := &types.SandboxInstance{ID: "host-a", Status: "online"}
+	host := &types.SandboxInstance{ID: "host-a", Status: "online", LastSeen: time.Now()}
 
 	s.expectCreateOK("org_1", sb)
 	s.expectProvisionStoreCalls(sb, host, true)
@@ -394,7 +394,7 @@ func (s *ProvisionSuite) TestProvisionDesktopBuildsFullEnvAndMounts() {
 		Env:            mustMarshal(map[string]string{}),
 	}
 	versions := mustMarshal(map[string]string{"ubuntu": "abc123"})
-	host := &types.SandboxInstance{ID: "host-a", Status: "online", DesktopVersions: versions}
+	host := &types.SandboxInstance{ID: "host-a", Status: "online", LastSeen: time.Now(), DesktopVersions: versions}
 
 	s.expectDisplayCapableFleet() // Create() rejects desktop runtimes on a fleet with no render node
 	s.expectCreateOK("org_1", sb)
@@ -505,7 +505,7 @@ func (s *ProvisionSuite) testProvisionRootlessRequest(persistent bool, purpose s
 		Env:            mustMarshal(map[string]string{}),
 	}
 	versions := mustMarshal(map[string]string{"ubuntu": "abc123"})
-	host := &types.SandboxInstance{ID: "host-a", Status: "online", DesktopVersions: versions}
+	host := &types.SandboxInstance{ID: "host-a", Status: "online", LastSeen: time.Now(), DesktopVersions: versions}
 
 	s.expectDisplayCapableFleet()
 	s.expectCreateOK("org_1", sb)
@@ -618,7 +618,7 @@ func (s *ProvisionSuite) TestProvisionMarksSandboxFailedOnHydraError() {
 		MemoryMB:       2048,
 		Env:            mustMarshal(map[string]string{}),
 	}
-	host := &types.SandboxInstance{ID: "host-a", Status: "online"}
+	host := &types.SandboxInstance{ID: "host-a", Status: "online", LastSeen: time.Now()}
 
 	s.expectCreateOK("org_1", sb)
 	s.store.EXPECT().GetSandbox(gomock.Any(), sbID).Return(sb, nil)
@@ -680,7 +680,7 @@ func (s *ProvisionSuite) TestProvisionMarksFailedWhenNoHostAvailable() {
 
 func (s *ProvisionSuite) TestCreatePreservesInternalHostPinForProvisioning() {
 	sb := &types.Sandbox{}
-	host := &types.SandboxInstance{ID: "host-pinned", Status: "online"}
+	host := &types.SandboxInstance{ID: "host-pinned", Status: "online", LastSeen: time.Now()}
 
 	s.store.EXPECT().GetSystemSettings(gomock.Any()).Return(&types.SystemSettings{}, nil)
 	s.store.EXPECT().ListSandboxes(gomock.Any(), gomock.Any()).Return(nil, nil)
@@ -845,7 +845,7 @@ func (s *ProvisionSuite) TestReconcileWebServiceContainersDeletesSupersededConta
 		Purpose: types.SandboxPurposeWebService, DeletedAt: &deletedAt,
 	}
 	s.store.EXPECT().ListSandboxes(gomock.Any(), &store.ListSandboxesQuery{IncludeDeleted: true}).Return([]*types.Sandbox{old}, nil)
-	s.store.EXPECT().ListSandboxInstances(gomock.Any()).Return([]*types.SandboxInstance{{ID: "host-a", Status: "online"}}, nil)
+	s.store.EXPECT().ListSandboxInstances(gomock.Any()).Return([]*types.SandboxInstance{{ID: "host-a", Status: "online", LastSeen: time.Now()}}, nil)
 	s.store.EXPECT().GetProjectWebServiceState(gomock.Any(), "prj_1").Return(&types.ProjectWebServiceState{
 		ProjectID: "prj_1", ActiveSandboxID: "sbx_current",
 	}, nil)
@@ -915,7 +915,7 @@ func TestReconcileWebServiceContainersRetainsWithoutCompleteSupersessionEvidence
 			if hostStatus == "" {
 				hostStatus = "online"
 			}
-			mockStore.EXPECT().ListSandboxInstances(gomock.Any()).Return([]*types.SandboxInstance{{ID: "host-a", Status: hostStatus}}, nil)
+			mockStore.EXPECT().ListSandboxInstances(gomock.Any()).Return([]*types.SandboxInstance{{ID: "host-a", Status: hostStatus, LastSeen: time.Now()}}, nil)
 			if tt.expectState {
 				mockStore.EXPECT().GetProjectWebServiceState(gomock.Any(), "prj_1").Return(tt.state, tt.stateErr)
 			}
@@ -1001,7 +1001,7 @@ func (s *ProvisionSuite) TestProvisionRecordsContainerIDFromHydraResponse() {
 		Image:          "ubuntu:22.04",
 		Env:            mustMarshal(map[string]string{}),
 	}
-	host := &types.SandboxInstance{ID: "host-recorded", Status: "online"}
+	host := &types.SandboxInstance{ID: "host-recorded", Status: "online", LastSeen: time.Now()}
 
 	s.expectCreateOK("org_1", sb)
 	s.store.EXPECT().GetSandbox(gomock.Any(), sbID).Return(sb, nil)
@@ -1049,7 +1049,7 @@ func (s *ProvisionSuite) TestProvisionUsesPendingStatusWhenHydraNotYetRunning() 
 		Image:          "ubuntu:22.04",
 		Env:            mustMarshal(map[string]string{}),
 	}
-	host := &types.SandboxInstance{ID: "host-a", Status: "online"}
+	host := &types.SandboxInstance{ID: "host-a", Status: "online", LastSeen: time.Now()}
 
 	s.expectCreateOK("org_1", sb)
 	s.store.EXPECT().GetSandbox(gomock.Any(), sbID).Return(sb, nil)
@@ -1084,7 +1084,7 @@ func (s *ProvisionSuite) TestProvisionCustomImageRoutesThroughCustomSpec() {
 		Image:          "alpine:3.19",
 		Env:            mustMarshal(map[string]string{}),
 	}
-	host := &types.SandboxInstance{ID: "host-a", Status: "online"}
+	host := &types.SandboxInstance{ID: "host-a", Status: "online", LastSeen: time.Now()}
 
 	s.expectCreateOK("org_1", sb)
 	s.expectProvisionStoreCalls(sb, host, true)

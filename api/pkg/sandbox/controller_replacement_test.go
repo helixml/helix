@@ -186,3 +186,19 @@ func (s *HostReadyForReplacementSuite) TestNilSandboxRefused() {
 	s.False(ready)
 	s.NotEmpty(why)
 }
+
+// Placing a replacement on an inference-only host is new placement, so it is
+// refused and the existing container is left running.
+func (s *HostReadyForReplacementSuite) TestRefusesWhenPlacementDisabled() {
+	for _, mark := range []func(*types.SandboxInstance){
+		func(h *types.SandboxInstance) { h.SandboxPlacementDisabled = true },
+		func(h *types.SandboxInstance) { h.SandboxPlacementDisabledByRunner = true },
+	} {
+		host := onlineDesktopHost()
+		mark(host)
+		s.store.EXPECT().GetSandboxInstance(s.ctx, "code-for-app").Return(host, nil)
+		ready, why := s.controller.HostReadyForReplacement(s.ctx, desktopSandbox())
+		s.False(ready)
+		s.Contains(why, "placement disabled")
+	}
+}
