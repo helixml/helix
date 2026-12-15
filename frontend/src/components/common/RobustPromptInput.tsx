@@ -105,6 +105,7 @@ import useElementWidth from '../../hooks/useElementWidth'
 import useAccount from '../../hooks/useAccount'
 import OrganizationUserAvatar, { resolveOrganizationUser } from '../widgets/OrganizationUserAvatar'
 import type { TypesOrganizationMembership, TypesUser } from '../../api/api'
+import { NO_MEMBERS, useOrganizationMembers } from '../../services/orgService'
 
 // Threshold for converting large text paste to file attachment (10KB)
 const LARGE_TEXT_THRESHOLD = 10 * 1024
@@ -879,7 +880,7 @@ const RobustPromptInput: FC<RobustPromptInputProps> = ({
   // session-messages API. Only show avatars once more than one owner is actually
   // present — in the overwhelmingly common single-user case they'd be noise.
   const account = useAccount()
-  const orgMembers: TypesOrganizationMembership[] = account.organizationTools.organization?.memberships || []
+  const { data: orgMembers = NO_MEMBERS } = useOrganizationMembers(account.organizationTools.organization?.id || '')
   const currentUserId = account.user?.id
   const queueHasMultipleOwners = new Set(
     queuedPrompts.map(p => p.userId).filter(Boolean)

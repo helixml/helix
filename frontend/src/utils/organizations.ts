@@ -1,4 +1,4 @@
-import { TypesOrganization, TypesOrganizationRole, TypesOrganizationMembership } from '../api/api'
+import { TypesOrganization, TypesOrganizationRole } from '../api/api'
 
 export const CHIEF_OF_STAFF_BOT_ID = 'chief-of-staff'
 
@@ -11,53 +11,21 @@ export function orgLandingParams(orgID: string): { org_id: string, bot_id: strin
 }
 
 /**
- * Gets a user's membership in an organization
- * @param organization - An organization object with memberships
- * @param userId - ID of the user to check
- * @returns The user's membership or undefined if not found
+ * Whether the signed-in user is an owner of `organization`, from the role
+ * GET /organizations reports for the caller (`viewer_role`). Never inferred
+ * from `organization.owner`, which is only who created the org, or from a
+ * roster or a saved flag.
  */
-export function getUserMembership(
-  organization: TypesOrganization,
-  userId: string
-): TypesOrganizationMembership | undefined {
-  // Return undefined if organization has no memberships
-  if (!organization.memberships) {
-    return undefined
-  }
-  
-  // Find and return the user's membership
-  return organization.memberships.find(
-    membership => membership.user_id === userId
-  )
+export function isViewerOwner(organization?: TypesOrganization): boolean {
+  return organization?.viewer_role === TypesOrganizationRole.OrganizationRoleOwner
 }
 
 /**
- * Checks if a user is an owner of a specific organization
- * @param organization - An organization object with memberships
- * @param userId - ID of the user to check
- * @returns True if the user is an owner of the organization, false otherwise
+ * Whether the signed-in user has any membership in `organization`. An admin
+ * viewing an org they don't belong to has no `viewer_role`.
  */
-export function isUserOwnerOfOrganization(
-  organization: TypesOrganization,
-  userId: string
-): boolean {
-  // Get user membership and check if role is owner
-  const userMembership = getUserMembership(organization, userId)
-  return userMembership?.role === TypesOrganizationRole.OrganizationRoleOwner
-}
-
-/**
- * Checks if a user is a member of a specific organization
- * @param organization - An organization object with memberships
- * @param userId - ID of the user to check
- * @returns True if the user is a member of the organization, false otherwise
- */
-export function isUserMemberOfOrganization(
-  organization: TypesOrganization,
-  userId: string
-): boolean {
-  // User is a member if they have any membership role
-  return getUserMembership(organization, userId) !== undefined
+export function isViewerMember(organization?: TypesOrganization): boolean {
+  return !!organization?.viewer_role
 }
 
 /**

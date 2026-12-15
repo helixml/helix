@@ -586,7 +586,9 @@ const ProjectSettings: FC<ProjectSettingsProps> = ({ projectId, tab = 'general' 
         (org) => org.id === organizationId
       );
       if (targetOrg?.name) {
-        await account.organizationTools.loadOrganization(organizationId);
+        // Project counts on both orgs changed; the target org itself is
+        // already in the list, so navigation need not wait for the refresh.
+        account.organizationTools.loadOrganizations();
         navigate("org_project-specs", {
           org_id: targetOrg.name,
           id: projectId,

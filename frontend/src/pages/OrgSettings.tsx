@@ -18,6 +18,7 @@ import Page from "../components/system/Page";
 import useAccount from "../hooks/useAccount";
 import useRouter from "../hooks/useRouter";
 import { TypesOrganization } from "../api/api";
+import { isViewerOwner } from "../utils/organizations";
 import useSnackbar from "../hooks/useSnackbar";
 import CopyButton from "../components/common/CopyButton";
 import DefaultAgentConfigPanel, { DefaultSandboxPanel } from "../components/helix-org/WorkerRuntimePanel";
@@ -55,13 +56,7 @@ const OrgSettings: FC = () => {
     return () => window.clearTimeout(timeout);
   }, [saveStatus]);
 
-  const isOrgOwner =
-    !!account.user &&
-    !!organization &&
-    !!organization.memberships?.some(
-      (membership) =>
-        membership.user_id === account.user?.id && membership.role === "owner",
-    );
+  const isOrgOwner = isViewerOwner(organization);
 
   const handleSlugChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     setSlug(e.target.value);

@@ -52,7 +52,8 @@ func validateAndNormalizeDomain(domain string) (string, error) {
 
 // listOrganizations godoc
 // @Summary List organizations
-// @Description List organizations
+// @Description List organizations visible to the caller. Non-admins see only orgs they belong to; admins see every org.
+// @Description Each org carries the caller's own `member` flag and `viewer_role` (empty when not a member).
 // @Tags    providers
 
 // @Success 200 {array} types.Organization
@@ -99,6 +100,7 @@ func (apiServer *HelixAPIServer) listOrganizations(rw http.ResponseWriter, r *ht
 				return
 			}
 			org.Member = true
+			org.ViewerRole = membership.Role
 
 			organizations = append(organizations, org)
 		}
@@ -126,17 +128,18 @@ func (apiServer *HelixAPIServer) listOrganizations(rw http.ResponseWriter, r *ht
 		return
 	}
 
-	membershipByOrgID := make(map[string]struct{}, len(memberships))
+	roleByOrgID := make(map[string]types.OrganizationRole, len(memberships))
 	for _, membership := range memberships {
-		membershipByOrgID[membership.OrganizationID] = struct{}{}
+		roleByOrgID[membership.OrganizationID] = membership.Role
 	}
 
 	for _, organization := range organizations {
 		if organization == nil {
 			continue
 		}
-		_, isMember := membershipByOrgID[organization.ID]
+		role, isMember := roleByOrgID[organization.ID]
 		organization.Member = isMember
+		organization.ViewerRole = role
 	}
 
 	apiServer.populateOrgProjectCounts(r.Context(), organizations)

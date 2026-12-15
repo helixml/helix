@@ -31,6 +31,7 @@ import useLightTheme from "../hooks/useLightTheme";
 import useSnackbar from "../hooks/useSnackbar";
 import useRouter from "../hooks/useRouter";
 import { SELECTED_ORG_STORAGE_KEY } from "../utils/localStorage";
+import { isViewerOwner } from "../utils/organizations";
 import { useCreateOrg } from "../services/orgService";
 import ClaudeSubscriptionConnect from "../components/account/ClaudeSubscriptionConnect";
 import AnthropicLogo from "../components/providers/logos/anthropic";
@@ -240,7 +241,6 @@ export default function Onboarding() {
     id: string;
     name: string;
     display_name?: string;
-    viewer_is_owner: boolean;
   } | null>(null);
   const [createdOrgDuringOnboarding, setCreatedOrgDuringOnboarding] = useState(false);
   const createOrgMutation = useCreateOrg();
@@ -316,6 +316,11 @@ export default function Onboarding() {
 
   const existingOrgs = account.organizationTools.organizations;
   const hasExistingOrgs = existingOrgs.length > 0;
+  // Ownership is always the caller's current role from the live org list —
+  // never the org's creator, and never a value saved in the onboarding draft.
+  const createdOrgViewerIsOwner = isViewerOwner(
+    existingOrgs.find((org) => org.id === createdOrg?.id),
+  );
 
   // External coding subscription state
   const hasClaudeSubscription = !!findHarnessStatus(
@@ -369,11 +374,15 @@ export default function Onboarding() {
     [visibleSteps],
   );
 
+  // Restore only against a loaded list: the draft's org is validated against
+  // it, and restoring against a failed (empty) list would drop that org and
+  // let the draft writer overwrite the saved draft. A failed list shows a
+  // retry on the organization step instead.
   useEffect(() => {
     const userId = account.user?.id;
     if (
       !userId
-      || account.organizationTools.loading
+      || !account.organizationTools.listLoaded
       || isLoadingServerConfig
       || restoredDraftUserRef.current === userId
     ) return;
@@ -404,9 +413,6 @@ export default function Onboarding() {
           id: restoredOrg.id,
           name: restoredOrg.name,
           display_name: restoredOrg.display_name,
-          viewer_is_owner: restoredOrg.owner === userId
-            || !!restoredOrg.memberships?.some((membership) =>
-              membership.user_id === userId && membership.role === "owner"),
         });
         setCreatedOrgDuringOnboarding(draft.createdOrgDuringOnboarding === true);
       }
@@ -450,7 +456,7 @@ export default function Onboarding() {
       skipDraftWriteRef.current = true;
     }
   }, [
-    account.organizationTools.loading,
+    account.organizationTools.listLoaded,
     account.user?.id,
     existingOrgs,
     isLoadingServerConfig,
@@ -559,9 +565,6 @@ export default function Onboarding() {
       id: org.id,
       name: org.name,
       display_name: org.display_name,
-      viewer_is_owner: org.owner === account.user?.id
-        || !!org.memberships?.some((membership) =>
-          membership.user_id === account.user?.id && membership.role === "owner"),
     });
     setCreatedOrgDuringOnboarding(searchParams.get("created_org") === "true");
     const orgStepIndex = getStepIndexByType("organization");
@@ -649,7 +652,7 @@ export default function Onboarding() {
         snackbar.error("The selected Helix model is not available for Zed Agent in this organization");
         return;
       }
-      if (!createdOrg.viewer_is_owner) {
+      if (!createdOrgViewerIsOwner) {
         snackbar.error("Ask an organization owner to set the Default Runtime");
         return;
       }
@@ -718,6 +721,7 @@ export default function Onboarding() {
       codexModel,
       codingAccessOption,
       createdOrg,
+      createdOrgViewerIsOwner,
       harnesses,
       helixModel,
       helixProvider,
@@ -745,13 +749,10 @@ export default function Onboarding() {
       id: org.id!,
       name: org.name!,
       display_name: org.display_name,
-      viewer_is_owner: org.owner === account.user?.id
-        || !!org.memberships?.some((membership) =>
-          membership.user_id === account.user?.id && membership.role === "owner"),
     });
     setCreatedOrgDuringOnboarding(false);
     markStepCompleteByType("organization");
-  }, [account.user?.id, selectedOrgId, existingOrgs, markStepCompleteByType, snackbar]);
+  }, [selectedOrgId, existingOrgs, markStepCompleteByType, snackbar]);
 
   const handleCreateOrg = useCallback(async () => {
     // The checkout round trip can re-enter this step (redirect, refresh, or a
@@ -761,20 +762,17 @@ export default function Onboarding() {
       markStepCompleteByType("organization");
       return;
     }
+    // An unknown list can't prove the user owns no org yet.
+    if (!account.organizationTools.listLoaded) return;
     const params = new URLSearchParams(window.location.search);
     const urlOrgId = params.get("org_id");
-    const isOwnedByViewer = (org: (typeof existingOrgs)[number]) =>
-      org.owner === account.user?.id
-      || !!org.memberships?.some((membership) =>
-        membership.user_id === account.user?.id && membership.role === "owner");
-    const canonicalOrg = existingOrgs.find((org) => org.id === urlOrgId && isOwnedByViewer(org))
-      || existingOrgs.find(isOwnedByViewer);
+    const canonicalOrg = existingOrgs.find((org) => org.id === urlOrgId && isViewerOwner(org))
+      || existingOrgs.find(isViewerOwner);
     if (canonicalOrg?.id) {
       setCreatedOrg({
         id: canonicalOrg.id,
         name: canonicalOrg.name,
         display_name: canonicalOrg.display_name,
-        viewer_is_owner: true,
       });
       setCreatedOrgDuringOnboarding(
         urlOrgId === canonicalOrg.id && params.get("created_org") === "true",
@@ -796,7 +794,6 @@ export default function Onboarding() {
           id: newOrg.id!,
           name: newOrg.name!,
           display_name: newOrg.display_name,
-          viewer_is_owner: true,
         });
         setCreatedOrgDuringOnboarding(true);
         // Pin the canonical organization id into the continuation state so it
@@ -913,6 +910,30 @@ export default function Onboarding() {
 
     switch (stepType) {
       case "organization":
+        // Until the org list has loaded, an owned org (or the draft's org)
+        // can't be recognised, so creating one here could duplicate it.
+        if (!account.organizationTools.listLoaded) {
+          return (
+            <Box sx={{ mt: 2.5, display: "flex", alignItems: "center", gap: 1.5 }}>
+              {account.organizationTools.listFailed ? (
+                <>
+                  <Typography sx={{ color: palette.TEXT_DIM, fontSize: "0.78rem" }}>
+                    Couldn't load your organizations.
+                  </Typography>
+                  <Button
+                    size="small"
+                    variant="outlined"
+                    onClick={() => account.organizationTools.loadOrganizations()}
+                  >
+                    Retry
+                  </Button>
+                </>
+              ) : (
+                <CircularProgress size={18} aria-label="Loading organizations" />
+              )}
+            </Box>
+          );
+        }
         return (
           <Fade in={isStepActive(stepIndex)} timeout={400}>
             <Box sx={{ mt: 2.5 }}>
@@ -1307,7 +1328,7 @@ export default function Onboarding() {
           (codingAccessOption === "claude" && hasClaudeSubscription) ||
           (codingAccessOption === "codex" && hasCodexSubscription);
         const canFinish =
-          !inventoryLoading && !!createdOrg?.viewer_is_owner && (
+          !inventoryLoading && createdOrgViewerIsOwner && (
             (codingAccessOption === "helix" && hasHelixCredits && helixDefaultAvailable) ||
             (codingAccessOption === "claude" && hasClaudeSubscription && !!claudeModel) ||
             (codingAccessOption === "codex" && hasCodexSubscription && !!codexModel)
@@ -1390,7 +1411,7 @@ export default function Onboarding() {
                   The selected Helix model is not available for Zed Agent in this organization.
                 </Typography>
               )}
-              {!inventoryLoading && !createdOrg?.viewer_is_owner && (
+              {!inventoryLoading && !createdOrgViewerIsOwner && (
                 <Typography color="error" sx={{ fontSize: "0.78rem", mb: 2 }}>
                   Ask an organization owner to set the Default Runtime.
                 </Typography>

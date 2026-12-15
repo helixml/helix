@@ -103,6 +103,7 @@ import { useCreateSampleRepository } from "../../services/gitRepositoryService";
 import { useSampleTypes } from "../../hooks/useSampleTypes";
 import { useAttentionEvents, AttentionEvent } from "../../hooks/useAttentionEvents";
 import { getNewTaskShortcutLabel } from "./specTaskKeyboardShortcuts";
+import { NO_MEMBERS, useOrganizationMembers } from "../../services/orgService";
 
 // SpecTask types and statuses
 type SpecTaskPhase =
@@ -943,7 +944,7 @@ const SpecTaskKanbanBoard: React.FC<SpecTaskKanbanBoardProps> = ({
   }, [tasks]);
 
   // Org members for resolving assignee names/avatars
-  const orgMembers = account.organizationTools.organization?.memberships || [];
+  const { data: orgMembers = NO_MEMBERS } = useOrganizationMembers(account.organizationTools.organization?.id || '');
 
   // Apply bot + search + label + assignee filters to tasks
   const filteredTasks = useMemo(() => {
