@@ -41,9 +41,13 @@ func (s *failCreateInteractionStore) ResetCrashedPromptsForSession(context.Conte
 
 type configRecoveryStore struct {
 	store.Store
-	resetCount int
-	resetErr   error
-	drained    chan struct{}
+	resetCount       int
+	resetErr         error
+	recoverErrors    []error
+	getSessionErrors []error
+	activationErrors []error
+	updateErrors     []error
+	drained          chan struct{}
 }
 
 func (s *configRecoveryStore) ResetCrashedPromptsForSession(context.Context, string) (int, error) {
@@ -53,6 +57,50 @@ func (s *configRecoveryStore) ResetCrashedPromptsForSession(context.Context, str
 func (s *configRecoveryStore) GetAnyPendingPrompt(context.Context, string) (*types.PromptHistoryEntry, error) {
 	close(s.drained)
 	return nil, nil
+}
+
+func (s *configRecoveryStore) RecoverFailedPrompt(ctx context.Context, sessionID, promptID, interactionID string) (bool, error) {
+	if len(s.recoverErrors) > 0 {
+		err := s.recoverErrors[0]
+		s.recoverErrors = s.recoverErrors[1:]
+		if err != nil {
+			return false, err
+		}
+	}
+	return s.Store.RecoverFailedPrompt(ctx, sessionID, promptID, interactionID)
+}
+
+func (s *configRecoveryStore) GetSession(ctx context.Context, sessionID string) (*types.Session, error) {
+	if len(s.getSessionErrors) > 0 {
+		err := s.getSessionErrors[0]
+		s.getSessionErrors = s.getSessionErrors[1:]
+		if err != nil {
+			return nil, err
+		}
+	}
+	return s.Store.GetSession(ctx, sessionID)
+}
+
+func (s *configRecoveryStore) GetLatestActivationPromptHistoryEntry(ctx context.Context, sessionID string) (*types.PromptHistoryEntry, error) {
+	if len(s.activationErrors) > 0 {
+		err := s.activationErrors[0]
+		s.activationErrors = s.activationErrors[1:]
+		if err != nil {
+			return nil, err
+		}
+	}
+	return s.Store.GetLatestActivationPromptHistoryEntry(ctx, sessionID)
+}
+
+func (s *configRecoveryStore) UpdateSession(ctx context.Context, session types.Session) (*types.Session, error) {
+	if len(s.updateErrors) > 0 {
+		err := s.updateErrors[0]
+		s.updateErrors = s.updateErrors[1:]
+		if err != nil {
+			return nil, err
+		}
+	}
+	return s.Store.UpdateSession(ctx, session)
 }
 
 func seedCodingAgent(mem *memorystore.MemoryStore, id, provider, model string) {
@@ -81,6 +129,27 @@ func newOrgChatSession(owner string) *types.Session {
 	session.Metadata.CodeAgentRuntime = types.CodeAgentRuntimeZedAgent
 	session.Metadata.ZedAgentName = types.CodeAgentRuntimeZedAgent.ZedAgentName()
 	return session
+}
+
+func seedFailedOrgBotStartup(t *testing.T, mem *memorystore.MemoryStore, session *types.Session, promptStatus string) string {
+	t.Helper()
+	ctx := context.Background()
+	promptID := "prompt_activation_chief"
+	require.NoError(t, mem.CreatePromptHistoryEntry(ctx, &types.PromptHistoryEntry{
+		ID: promptID, SessionID: session.ID, UserID: session.Owner, Status: promptStatus,
+	}))
+	now := time.Now()
+	for _, interaction := range []*types.Interaction{
+		{ID: "int_failed", SessionID: session.ID, UserID: session.Owner, GenerationID: session.GenerationID,
+			PromptID: promptID, Created: now.Add(-time.Minute), Updated: now.Add(-time.Minute),
+			State: types.InteractionStateError, Error: "Agent startup failed: failed to fetch config: status 422: provider disabled"},
+		{ID: "int_waiting", SessionID: session.ID, UserID: session.Owner, GenerationID: session.GenerationID,
+			PromptID: promptID, Created: now, Updated: now, State: types.InteractionStateWaiting},
+	} {
+		_, err := mem.CreateInteraction(ctx, interaction)
+		require.NoError(t, err)
+	}
+	return promptID
 }
 
 func callGetSessionExecutionConfig(t *testing.T, srv *HelixAPIServer, user types.User, sessionID string) *httptest.ResponseRecorder {
@@ -328,6 +397,36 @@ func TestUpdateSessionExecutionConfigRetriesCrashedPrompts(t *testing.T) {
 	}
 }
 
+func TestUpdateSessionExecutionConfigNudgesResetPromptWhenLaterRecoveryFails(t *testing.T) {
+	srv, mem := newForkTestServer(t)
+	seedCodingAgent(mem, "app_parent", "anthropic", "claude-opus-4-7")
+	session := newOrgChatSession("user_a")
+	session.Metadata.OrgWorkerID = "chief-of-staff"
+	session.Metadata.AutoRestartOnCrash = true
+	config := &types.CodeAgentExecutionConfig{
+		Runtime: types.CodeAgentRuntimeOpenCode, CredentialType: types.CodeAgentCredentialTypeAPIKey,
+		ProviderRef: "anthropic", Model: "claude-sonnet-4-7",
+	}
+	session.Metadata.CodeAgentConfig = config
+	seedParentWithInteractions(t, mem, session, 1)
+	recovery := &configRecoveryStore{
+		Store: mem, resetCount: 1,
+		activationErrors: []error{errors.New("database unavailable")},
+		drained:          make(chan struct{}),
+	}
+	srv.Store = recovery
+
+	rr := callUpdateSessionExecutionConfig(t, srv, types.User{ID: "user_a", TokenType: types.TokenTypeOIDC}, session.ID,
+		types.SessionExecutionConfigUpdateRequest{CodeAgentConfig: config})
+	require.Equal(t, http.StatusInternalServerError, rr.Code, rr.Body.String())
+	require.Contains(t, rr.Body.String(), "database unavailable")
+	select {
+	case <-recovery.drained:
+	case <-time.After(time.Second):
+		t.Fatal("reset prompt queue was not nudged after later recovery failed")
+	}
+}
+
 func TestUpdateSessionExecutionConfigRetriesProviderFailedActivation(t *testing.T) {
 	srv, mem := newForkTestServer(t)
 	ctx := context.Background()
@@ -370,6 +469,412 @@ func TestUpdateSessionExecutionConfigRetriesProviderFailedActivation(t *testing.
 	updated, err := mem.GetSession(ctx, session.ID)
 	require.NoError(t, err)
 	require.Nil(t, updated.Metadata.Recovery)
+}
+
+func TestUpdateSessionExecutionConfigRecoversDisconnectedOrgBotStartupFailure(t *testing.T) {
+	srv, mem := newForkTestServer(t)
+	ctx := context.Background()
+	ctrl := gomock.NewController(t)
+	executor := external_agent.NewMockExecutor(ctrl)
+	srv.externalAgentExecutor = executor
+	seedCodingAgent(mem, "app_parent", "anthropic", "claude-opus-4-7")
+	session := newOrgChatSession("user_a")
+	session.Metadata.OrgWorkerID = "chief-of-staff"
+	session.Metadata.AutoRestartOnCrash = true
+	session.Metadata.ExternalAgentStatus = "running"
+	target := &types.CodeAgentExecutionConfig{
+		Runtime: types.CodeAgentRuntimeOpenCode, CredentialType: types.CodeAgentCredentialTypeAPIKey,
+		ProviderRef: "anthropic", Model: "claude-sonnet-4-7",
+	}
+	session.Metadata.CodeAgentConfig = target
+	session.Metadata.CodeAgentRuntime = target.Runtime
+	session.Metadata.ZedAgentName = target.Runtime.ZedAgentName()
+	seedParentWithInteractions(t, mem, session, 1)
+	promptID := "prompt_activation_chief"
+	require.NoError(t, mem.CreatePromptHistoryEntry(ctx, &types.PromptHistoryEntry{
+		ID: promptID, SessionID: session.ID, UserID: session.Owner, Status: "sending",
+	}))
+	now := time.Now()
+	_, err := mem.CreateInteraction(ctx, &types.Interaction{
+		ID: "int_startup_failed", SessionID: session.ID, UserID: session.Owner,
+		GenerationID: session.GenerationID, PromptID: promptID,
+		Created: now.Add(-time.Minute), Updated: now.Add(-time.Minute),
+		State: types.InteractionStateError,
+		Error: `Agent startup failed: failed to fetch config: status 422: provider "pe_old" is not enabled for coding-agent runtime "opencode" in this organization`,
+	})
+	require.NoError(t, err)
+	waiting, err := mem.CreateInteraction(ctx, &types.Interaction{
+		ID: "int_startup_retry", SessionID: session.ID, UserID: session.Owner,
+		GenerationID: session.GenerationID, PromptID: promptID,
+		Created: now, Updated: now, State: types.InteractionStateWaiting,
+	})
+	require.NoError(t, err)
+	recovery := &configRecoveryStore{Store: mem, drained: make(chan struct{})}
+	srv.Store = recovery
+
+	gomock.InOrder(
+		executor.EXPECT().HasRunningContainer(gomock.Any(), session.ID).Return(true),
+		executor.EXPECT().StopDesktop(gomock.Any(), session.ID).DoAndReturn(func(ctx context.Context, sessionID string) error {
+			stopped, err := mem.GetSession(ctx, sessionID)
+			require.NoError(t, err)
+			stopped.Metadata.ExternalAgentStatus = "stopped"
+			stopped.Metadata.PausedScreenshotPath = "/data/screenshots/chief.png"
+			_, err = mem.UpdateSession(ctx, *stopped)
+			return err
+		}),
+		executor.EXPECT().HasRunningContainer(gomock.Any(), session.ID).Return(false),
+	)
+	rr := callUpdateSessionExecutionConfig(t, srv, types.User{ID: "user_a", TokenType: types.TokenTypeOIDC}, session.ID,
+		types.SessionExecutionConfigUpdateRequest{CodeAgentConfig: target})
+	require.Equal(t, http.StatusOK, rr.Code, rr.Body.String())
+
+	var response types.SessionExecutionConfigUpdateResponse
+	require.NoError(t, json.Unmarshal(rr.Body.Bytes(), &response))
+	assert.False(t, response.AgentThreadRestarted)
+	updated, err := mem.GetSession(ctx, session.ID)
+	require.NoError(t, err)
+	require.Equal(t, session.ID, updated.ID)
+	require.Equal(t, target, updated.Metadata.CodeAgentConfig)
+	require.Equal(t, "stopped", updated.Metadata.ExternalAgentStatus)
+	require.Equal(t, "/data/screenshots/chief.png", updated.Metadata.PausedScreenshotPath)
+	settled, err := mem.GetInteraction(ctx, waiting.ID)
+	require.NoError(t, err)
+	require.Equal(t, types.InteractionStateError, settled.State)
+	require.Equal(t, externalAgentStoppedTurnError, settled.Error)
+	select {
+	case <-recovery.drained:
+	case <-time.After(time.Second):
+		t.Fatal("recovered activation prompt queue was not retried")
+	}
+	prompt, err := mem.GetPromptHistoryEntry(ctx, promptID)
+	require.NoError(t, err)
+	require.Equal(t, "pending", prompt.Status)
+}
+
+func TestUpdateSessionExecutionConfigDoesNotSaveWhenFailedDesktopCannotStop(t *testing.T) {
+	srv, mem := newForkTestServer(t)
+	ctx := context.Background()
+	ctrl := gomock.NewController(t)
+	executor := external_agent.NewMockExecutor(ctrl)
+	srv.externalAgentExecutor = executor
+	seedCodingAgent(mem, "app_parent", "anthropic", "claude-opus-4-7")
+	session := newOrgChatSession("user_a")
+	session.Metadata.OrgWorkerID = "chief-of-staff"
+	session.Metadata.ExternalAgentStatus = "running"
+	oldConfig := &types.CodeAgentExecutionConfig{
+		Runtime: types.CodeAgentRuntimeOpenCode, CredentialType: types.CodeAgentCredentialTypeAPIKey,
+		ProviderRef: "pe_old", Model: "glm-old",
+	}
+	session.Metadata.CodeAgentConfig = oldConfig
+	seedParentWithInteractions(t, mem, session, 1)
+	require.NoError(t, mem.CreatePromptHistoryEntry(ctx, &types.PromptHistoryEntry{
+		ID: "prompt_activation_chief", SessionID: session.ID, UserID: session.Owner, Status: "sending",
+	}))
+	now := time.Now()
+	for _, interaction := range []*types.Interaction{
+		{ID: "int_failed", SessionID: session.ID, UserID: session.Owner, GenerationID: session.GenerationID,
+			PromptID: "prompt_activation_chief", Created: now.Add(-time.Minute), Updated: now.Add(-time.Minute),
+			State: types.InteractionStateError, Error: "Agent startup failed: failed to fetch config: status 422: provider disabled"},
+		{ID: "int_waiting", SessionID: session.ID, UserID: session.Owner, GenerationID: session.GenerationID,
+			PromptID: "prompt_activation_chief", Created: now, Updated: now, State: types.InteractionStateWaiting},
+	} {
+		_, err := mem.CreateInteraction(ctx, interaction)
+		require.NoError(t, err)
+	}
+	gomock.InOrder(
+		executor.EXPECT().HasRunningContainer(gomock.Any(), session.ID).Return(true),
+		executor.EXPECT().StopDesktop(gomock.Any(), session.ID).Return(errors.New("hydra disconnected")),
+	)
+	target := &types.CodeAgentExecutionConfig{
+		Runtime: types.CodeAgentRuntimeOpenCode, CredentialType: types.CodeAgentCredentialTypeAPIKey,
+		ProviderRef: "anthropic", Model: "claude-sonnet-4-7",
+	}
+	rr := callUpdateSessionExecutionConfig(t, srv, types.User{ID: "user_a", TokenType: types.TokenTypeOIDC}, session.ID,
+		types.SessionExecutionConfigUpdateRequest{CodeAgentConfig: target})
+	require.Equal(t, http.StatusConflict, rr.Code, rr.Body.String())
+	updated, err := mem.GetSession(ctx, session.ID)
+	require.NoError(t, err)
+	require.Equal(t, oldConfig, updated.Metadata.CodeAgentConfig)
+	stillWaiting, err := mem.GetInteraction(ctx, "int_waiting")
+	require.NoError(t, err)
+	require.Equal(t, types.InteractionStateWaiting, stillWaiting.State)
+}
+
+func TestUpdateSessionExecutionConfigRecoversStoppedStartupPromptWhenConfigSaveFails(t *testing.T) {
+	srv, mem := newForkTestServer(t)
+	ctx := context.Background()
+	ctrl := gomock.NewController(t)
+	executor := external_agent.NewMockExecutor(ctrl)
+	srv.externalAgentExecutor = executor
+	seedCodingAgent(mem, "app_parent", "anthropic", "claude-opus-4-7")
+	session := newOrgChatSession("user_a")
+	session.Metadata.OrgWorkerID = "chief-of-staff"
+	session.Metadata.ExternalAgentStatus = "running"
+	oldConfig := &types.CodeAgentExecutionConfig{
+		Runtime: types.CodeAgentRuntimeOpenCode, CredentialType: types.CodeAgentCredentialTypeAPIKey,
+		ProviderRef: "pe_old", Model: "glm-old",
+	}
+	session.Metadata.CodeAgentConfig = oldConfig
+	seedParentWithInteractions(t, mem, session, 1)
+	promptID := seedFailedOrgBotStartup(t, mem, session, "sending")
+	require.NoError(t, mem.CreatePromptHistoryEntry(ctx, &types.PromptHistoryEntry{
+		ID: "prompt_unaffected", SessionID: session.ID, UserID: session.Owner, Status: "sent",
+	}))
+	srv.Store = &configRecoveryStore{Store: mem, updateErrors: []error{errors.New("write failed")}}
+	gomock.InOrder(
+		executor.EXPECT().HasRunningContainer(gomock.Any(), session.ID).Return(true),
+		executor.EXPECT().StopDesktop(gomock.Any(), session.ID).Return(nil),
+		executor.EXPECT().HasRunningContainer(gomock.Any(), session.ID).Return(false),
+	)
+	target := &types.CodeAgentExecutionConfig{
+		Runtime: types.CodeAgentRuntimeOpenCode, CredentialType: types.CodeAgentCredentialTypeAPIKey,
+		ProviderRef: "anthropic", Model: "claude-sonnet-4-7",
+	}
+	rr := callUpdateSessionExecutionConfig(t, srv, types.User{ID: "user_a", TokenType: types.TokenTypeOIDC}, session.ID,
+		types.SessionExecutionConfigUpdateRequest{CodeAgentConfig: target})
+	require.Equal(t, http.StatusInternalServerError, rr.Code, rr.Body.String())
+	require.Contains(t, rr.Body.String(), "failed to save code-agent config: write failed")
+
+	updated, err := mem.GetSession(ctx, session.ID)
+	require.NoError(t, err)
+	require.Equal(t, oldConfig, updated.Metadata.CodeAgentConfig)
+	recovered, err := mem.GetPromptHistoryEntry(ctx, promptID)
+	require.NoError(t, err)
+	require.Equal(t, "pending", recovered.Status)
+	unaffected, err := mem.GetPromptHistoryEntry(ctx, "prompt_unaffected")
+	require.NoError(t, err)
+	require.Equal(t, "sent", unaffected.Status)
+}
+
+func TestUpdateSessionExecutionConfigRecoversStoppedStartupPromptWhenThreadSwitchFails(t *testing.T) {
+	srv, mem := newForkTestServer(t)
+	ctx := context.Background()
+	ctrl := gomock.NewController(t)
+	executor := external_agent.NewMockExecutor(ctrl)
+	srv.externalAgentExecutor = executor
+	seedCodingAgent(mem, "app_parent", "anthropic", "claude-opus-4-7")
+	session := newOrgChatSession("user_a")
+	session.Metadata.OrgWorkerID = "chief-of-staff"
+	session.Metadata.ExternalAgentStatus = "running"
+	oldConfig := &types.CodeAgentExecutionConfig{
+		Runtime: types.CodeAgentRuntimeOpenCode, CredentialType: types.CodeAgentCredentialTypeAPIKey,
+		ProviderRef: "pe_old", Model: "glm-old",
+	}
+	session.Metadata.CodeAgentConfig = oldConfig
+	seedParentWithInteractions(t, mem, session, 1)
+	promptID := seedFailedOrgBotStartup(t, mem, session, "sent")
+	require.NoError(t, mem.CreatePromptHistoryEntry(ctx, &types.PromptHistoryEntry{
+		ID: "prompt_unaffected", SessionID: session.ID, UserID: session.Owner, Status: "sending",
+	}))
+	srv.Store = &failCreateInteractionStore{Store: mem}
+	gomock.InOrder(
+		executor.EXPECT().HasRunningContainer(gomock.Any(), session.ID).Return(true),
+		executor.EXPECT().StopDesktop(gomock.Any(), session.ID).Return(nil),
+		executor.EXPECT().HasRunningContainer(gomock.Any(), session.ID).Return(false),
+	)
+	target := &types.CodeAgentExecutionConfig{
+		Runtime: types.CodeAgentRuntimeOpenCode, CredentialType: types.CodeAgentCredentialTypeAPIKey,
+		ProviderRef: "anthropic", Model: "claude-sonnet-4-7",
+	}
+	rr := callUpdateSessionExecutionConfig(t, srv, types.User{ID: "user_a", TokenType: types.TokenTypeOIDC}, session.ID,
+		types.SessionExecutionConfigUpdateRequest{CodeAgentConfig: target})
+	require.Equal(t, http.StatusInternalServerError, rr.Code, rr.Body.String())
+	require.Contains(t, rr.Body.String(), "write failed")
+
+	updated, err := mem.GetSession(ctx, session.ID)
+	require.NoError(t, err)
+	require.Equal(t, oldConfig, updated.Metadata.CodeAgentConfig)
+	recovered, err := mem.GetPromptHistoryEntry(ctx, promptID)
+	require.NoError(t, err)
+	require.Equal(t, "pending", recovered.Status)
+	unaffected, err := mem.GetPromptHistoryEntry(ctx, "prompt_unaffected")
+	require.NoError(t, err)
+	require.Equal(t, "sending", unaffected.Status)
+}
+
+func TestUpdateSessionExecutionConfigRetriesStartupPromptRecoveryWithoutAnotherSwitch(t *testing.T) {
+	srv, mem := newForkTestServer(t)
+	ctx := context.Background()
+	ctrl := gomock.NewController(t)
+	executor := external_agent.NewMockExecutor(ctrl)
+	srv.externalAgentExecutor = executor
+	seedCodingAgent(mem, "app_parent", "anthropic", "claude-opus-4-7")
+	session := newOrgChatSession("user_a")
+	session.Metadata.OrgWorkerID = "chief-of-staff"
+	session.Metadata.ExternalAgentStatus = "running"
+	session.Metadata.CodeAgentConfig = &types.CodeAgentExecutionConfig{
+		Runtime: types.CodeAgentRuntimeOpenCode, CredentialType: types.CodeAgentCredentialTypeAPIKey,
+		ProviderRef: "pe_old", Model: "glm-old",
+	}
+	seedParentWithInteractions(t, mem, session, 1)
+	promptID := "prompt_activation_chief"
+	require.NoError(t, mem.CreatePromptHistoryEntry(ctx, &types.PromptHistoryEntry{
+		ID: promptID, SessionID: session.ID, UserID: session.Owner, Status: "sending",
+	}))
+	now := time.Now()
+	for _, interaction := range []*types.Interaction{
+		{ID: "int_failed", SessionID: session.ID, UserID: session.Owner, GenerationID: session.GenerationID,
+			PromptID: promptID, Created: now.Add(-time.Minute), Updated: now.Add(-time.Minute),
+			State: types.InteractionStateError, Error: "Agent startup failed: failed to fetch config: status 422: provider disabled"},
+		{ID: "int_waiting", SessionID: session.ID, UserID: session.Owner, GenerationID: session.GenerationID,
+			PromptID: promptID, Created: now, Updated: now, State: types.InteractionStateWaiting},
+	} {
+		_, err := mem.CreateInteraction(ctx, interaction)
+		require.NoError(t, err)
+	}
+	recovery := &configRecoveryStore{
+		Store: mem, recoverErrors: []error{errors.New("database unavailable")}, drained: make(chan struct{}),
+	}
+	srv.Store = recovery
+	gomock.InOrder(
+		executor.EXPECT().HasRunningContainer(gomock.Any(), session.ID).Return(true),
+		executor.EXPECT().StopDesktop(gomock.Any(), session.ID).Return(nil),
+		executor.EXPECT().HasRunningContainer(gomock.Any(), session.ID).Return(false),
+	)
+	target := &types.CodeAgentExecutionConfig{
+		Runtime: types.CodeAgentRuntimeOpenCode, CredentialType: types.CodeAgentCredentialTypeAPIKey,
+		ProviderRef: "anthropic", Model: "claude-sonnet-4-7",
+	}
+	request := types.SessionExecutionConfigUpdateRequest{CodeAgentConfig: target}
+	first := callUpdateSessionExecutionConfig(t, srv, types.User{ID: "user_a", TokenType: types.TokenTypeOIDC}, session.ID, request)
+	require.Equal(t, http.StatusInternalServerError, first.Code, first.Body.String())
+	for i, id := range []string{"int_extra_seed_1", "int_extra_seed_2"} {
+		_, err := mem.CreateInteraction(ctx, &types.Interaction{
+			ID: id, SessionID: session.ID, UserID: session.Owner,
+			GenerationID: session.GenerationID, Trigger: types.InteractionTriggerForkSeed,
+			Created: time.Now().Add(time.Duration(i) * time.Millisecond), Updated: time.Now(),
+			State: types.InteractionStateComplete,
+		})
+		require.NoError(t, err)
+	}
+
+	second := callUpdateSessionExecutionConfig(t, srv, types.User{ID: "user_a", TokenType: types.TokenTypeOIDC}, session.ID, request)
+	require.Equal(t, http.StatusOK, second.Code, second.Body.String())
+	select {
+	case <-recovery.drained:
+	case <-time.After(time.Second):
+		t.Fatal("startup prompt queue was not retried after transient recovery failure")
+	}
+	prompt, err := mem.GetPromptHistoryEntry(ctx, promptID)
+	require.NoError(t, err)
+	require.Equal(t, "pending", prompt.Status)
+}
+
+func TestUpdateSessionExecutionConfigRetriesOfflineAfterPostStopReloadFailure(t *testing.T) {
+	srv, mem := newForkTestServer(t)
+	ctx := context.Background()
+	ctrl := gomock.NewController(t)
+	executor := external_agent.NewMockExecutor(ctrl)
+	srv.externalAgentExecutor = executor
+	seedCodingAgent(mem, "app_parent", "anthropic", "claude-opus-4-7")
+	session := newOrgChatSession("user_a")
+	session.Metadata.OrgWorkerID = "chief-of-staff"
+	session.Metadata.ExternalAgentStatus = "running"
+	oldConfig := &types.CodeAgentExecutionConfig{
+		Runtime: types.CodeAgentRuntimeOpenCode, CredentialType: types.CodeAgentCredentialTypeAPIKey,
+		ProviderRef: "pe_old", Model: "glm-old",
+	}
+	session.Metadata.CodeAgentConfig = oldConfig
+	seedParentWithInteractions(t, mem, session, 1)
+	promptID := "prompt_activation_chief"
+	require.NoError(t, mem.CreatePromptHistoryEntry(ctx, &types.PromptHistoryEntry{
+		ID: promptID, SessionID: session.ID, UserID: session.Owner, Status: "sending",
+	}))
+	now := time.Now()
+	for _, interaction := range []*types.Interaction{
+		{ID: "int_failed", SessionID: session.ID, UserID: session.Owner, GenerationID: session.GenerationID,
+			PromptID: promptID, Created: now.Add(-time.Minute), Updated: now.Add(-time.Minute),
+			State: types.InteractionStateError, Error: "Agent startup failed: failed to fetch config: status 422: provider disabled"},
+		{ID: "int_waiting", SessionID: session.ID, UserID: session.Owner, GenerationID: session.GenerationID,
+			PromptID: promptID, Created: now, Updated: now, State: types.InteractionStateWaiting},
+	} {
+		_, err := mem.CreateInteraction(ctx, interaction)
+		require.NoError(t, err)
+	}
+	recovery := &configRecoveryStore{
+		Store: mem,
+		getSessionErrors: []error{
+			nil,
+			errors.New("database unavailable"),
+		},
+		drained: make(chan struct{}),
+	}
+	srv.Store = recovery
+	gomock.InOrder(
+		executor.EXPECT().HasRunningContainer(gomock.Any(), session.ID).Return(true),
+		executor.EXPECT().StopDesktop(gomock.Any(), session.ID).Return(nil),
+		executor.EXPECT().HasRunningContainer(gomock.Any(), session.ID).Return(false),
+		executor.EXPECT().HasRunningContainer(gomock.Any(), session.ID).Return(false),
+		executor.EXPECT().StopDesktop(gomock.Any(), session.ID).Return(nil),
+		executor.EXPECT().HasRunningContainer(gomock.Any(), session.ID).Return(false),
+	)
+	target := &types.CodeAgentExecutionConfig{
+		Runtime: types.CodeAgentRuntimeOpenCode, CredentialType: types.CodeAgentCredentialTypeAPIKey,
+		ProviderRef: "anthropic", Model: "claude-sonnet-4-7",
+	}
+	request := types.SessionExecutionConfigUpdateRequest{CodeAgentConfig: target}
+	first := callUpdateSessionExecutionConfig(t, srv, types.User{ID: "user_a", TokenType: types.TokenTypeOIDC}, session.ID, request)
+	require.Equal(t, http.StatusConflict, first.Code, first.Body.String())
+	unchanged, err := mem.GetSession(ctx, session.ID)
+	require.NoError(t, err)
+	require.Equal(t, oldConfig, unchanged.Metadata.CodeAgentConfig)
+
+	second := callUpdateSessionExecutionConfig(t, srv, types.User{ID: "user_a", TokenType: types.TokenTypeOIDC}, session.ID, request)
+	require.Equal(t, http.StatusOK, second.Code, second.Body.String())
+	select {
+	case <-recovery.drained:
+	case <-time.After(time.Second):
+		t.Fatal("offline startup prompt queue was not retried")
+	}
+	updated, err := mem.GetSession(ctx, session.ID)
+	require.NoError(t, err)
+	require.Equal(t, target, updated.Metadata.CodeAgentConfig)
+}
+
+func TestFailedOrgBotStartupTurnRequiresExactDisconnected422Retry(t *testing.T) {
+	srv, mem := newForkTestServer(t)
+	session := newOrgChatSession("user_a")
+	session.Metadata.OrgWorkerID = "chief-of-staff"
+	seedParentWithInteractions(t, mem, session, 1)
+	now := time.Now()
+	_, err := mem.CreateInteraction(context.Background(), &types.Interaction{
+		ID: "int_healthy", SessionID: session.ID, UserID: session.Owner, GenerationID: session.GenerationID,
+		PromptID: "prompt_healthy", Created: now.Add(-time.Minute), Updated: now.Add(-time.Minute), State: types.InteractionStateComplete,
+	})
+	require.NoError(t, err)
+	_, err = mem.CreateInteraction(context.Background(), &types.Interaction{
+		ID: "int_waiting", SessionID: session.ID, UserID: session.Owner, GenerationID: session.GenerationID,
+		PromptID: "prompt_healthy", Created: now, Updated: now, State: types.InteractionStateWaiting,
+	})
+	require.NoError(t, err)
+
+	recovery, err := srv.failedOrgBotStartupTurn(context.Background(), session)
+	require.NoError(t, err)
+	require.Nil(t, recovery)
+}
+
+func TestFailedOrgBotStartupTurnRejectsMoreThanOneWaitingTurn(t *testing.T) {
+	srv, mem := newForkTestServer(t)
+	session := newOrgChatSession("user_a")
+	session.Metadata.OrgWorkerID = "chief-of-staff"
+	seedParentWithInteractions(t, mem, session, 1)
+	now := time.Now()
+	for _, interaction := range []*types.Interaction{
+		{ID: "int_failed", SessionID: session.ID, UserID: session.Owner, GenerationID: session.GenerationID,
+			PromptID: "prompt_activation_chief", Created: now.Add(-time.Minute), Updated: now.Add(-time.Minute),
+			State: types.InteractionStateError, Error: "Agent startup failed: failed to fetch config: status 422: provider disabled"},
+		{ID: "int_waiting_same_prompt", SessionID: session.ID, UserID: session.Owner, GenerationID: session.GenerationID,
+			PromptID: "prompt_activation_chief", Created: now, Updated: now, State: types.InteractionStateWaiting},
+		{ID: "int_other_waiting", SessionID: session.ID, UserID: session.Owner, GenerationID: session.GenerationID,
+			PromptID: "prompt_other", Created: now.Add(-2 * time.Minute), Updated: now.Add(-2 * time.Minute), State: types.InteractionStateWaiting},
+	} {
+		_, err := mem.CreateInteraction(context.Background(), interaction)
+		require.NoError(t, err)
+	}
+
+	recovery, err := srv.failedOrgBotStartupTurn(context.Background(), session)
+	require.NoError(t, err)
+	require.Nil(t, recovery)
 }
 
 func TestUpdateSessionExecutionConfigCanRetryPromptResetWithoutAnotherSwitch(t *testing.T) {

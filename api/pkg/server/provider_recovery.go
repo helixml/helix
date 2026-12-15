@@ -200,7 +200,7 @@ func (s *HelixAPIServer) recoverProviderFailedActivationAfterConfigChange(ctx co
 		state := session.Metadata.Recovery
 		cleared, err := s.Store.ClearSessionProviderRecovery(ctx, session.ID, state.PromptID, state.InteractionID)
 		if err != nil {
-			return false, err
+			return recovered, err
 		}
 		if cleared {
 			session.Metadata.Recovery = nil

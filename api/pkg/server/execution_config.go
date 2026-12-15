@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"reflect"
 	"strings"
+	"time"
 
 	external_agent "github.com/helixml/helix/api/pkg/external-agent"
 	"github.com/helixml/helix/api/pkg/store"
@@ -442,32 +443,89 @@ func (s *HelixAPIServer) applySessionCodeAgentExecutionConfig(
 	); err != nil {
 		return false, false, system.NewHTTPError400(err.Error())
 	}
-	recoverPrompts := func() *system.HTTPError {
-		resetCount, err := s.Store.ResetCrashedPromptsForSession(ctx, session.ID)
+	recoverPrompts := func(recoveryCtx context.Context) *system.HTTPError {
+		resetCount, err := s.Store.ResetCrashedPromptsForSession(recoveryCtx, session.ID)
 		if err != nil {
 			return system.NewHTTPError500(fmt.Sprintf("failed to reset crashed prompts after saving code-agent config: %v", err))
 		}
-		recoveredProviderPrompt, err := s.recoverProviderFailedActivationAfterConfigChange(ctx, session)
+		shouldNudge := resetCount > 0
+		var recoveryErr error
+		recoveredProviderPrompt, err := s.recoverProviderFailedActivationAfterConfigChange(recoveryCtx, session)
+		shouldNudge = shouldNudge || recoveredProviderPrompt
 		if err != nil {
-			return system.NewHTTPError500(fmt.Sprintf("failed to recover provider-failed prompt after saving code-agent config: %v", err))
+			recoveryErr = errors.Join(recoveryErr, fmt.Errorf("recover provider-failed prompt: %w", err))
 		}
-		if resetCount > 0 || recoveredProviderPrompt {
-			go s.processAnyPendingPrompt(context.Background(), session.ID)
+		recoveredStartupPrompt, err := s.recoverStoppedStartupPromptAfterConfigChange(recoveryCtx, session)
+		shouldNudge = shouldNudge || recoveredStartupPrompt
+		if err != nil {
+			recoveryErr = errors.Join(recoveryErr, fmt.Errorf("recover startup-failed prompt: %w", err))
+		}
+		if shouldNudge {
+			go func() {
+				nudgeCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+				defer cancel()
+				s.processAnyPendingPrompt(nudgeCtx, session.ID)
+			}()
+		}
+		if recoveryErr != nil {
+			return system.NewHTTPError500(fmt.Sprintf("failed to recover prompts after saving code-agent config: %v", recoveryErr))
 		}
 		return nil
 	}
-	if reflect.DeepEqual(session.Metadata.CodeAgentConfig, config) &&
+	sameConfig := reflect.DeepEqual(session.Metadata.CodeAgentConfig, config) &&
 		session.Metadata.CodeAgentOverrides == nil &&
-		sessionUsesAgentRuntime(session, config.Runtime) {
-		return false, false, recoverPrompts()
+		sessionUsesAgentRuntime(session, config.Runtime)
+
+	startupRecovery, err := s.failedOrgBotStartupTurn(ctx, session)
+	if err != nil {
+		return false, false, system.NewHTTPError500(err.Error())
+	}
+	if sameConfig && startupRecovery == nil {
+		return false, false, recoverPrompts(ctx)
 	}
 
 	live := s.hasRunningAgentContainer(ctx, session.ID)
-	var err error
-	if live {
-		err = s.cancelTurnsForSwitch(ctx, session.ID)
-	} else {
-		err = s.cancelOfflineTurnsForSwitch(ctx, session)
+	var unlockPromptDrain func()
+	var recoveryCancel context.CancelFunc
+	defer func() {
+		if unlockPromptDrain != nil {
+			unlockPromptDrain()
+		}
+		if recoveryCancel != nil {
+			recoveryCancel()
+		}
+	}()
+	if startupRecovery != nil {
+		unlockPromptDrain = s.lockPromptDrain(session.ID)
+		// StopDesktop intentionally outlives the HTTP request. Hydra has its own
+		// five-minute teardown budget, and the session/config writes must finish
+		// against the same bounded context after the container is confirmed gone.
+		ctx, recoveryCancel = context.WithTimeout(context.WithoutCancel(ctx), 6*time.Minute)
+		startupRecovery, err = s.stopFailedOrgBotStartup(ctx, session)
+		if err == nil && startupRecovery != nil {
+			live = false
+		}
+	}
+	if err == nil && startupRecovery == nil {
+		if unlockPromptDrain != nil {
+			current, reloadErr := s.Store.GetSession(ctx, session.ID)
+			if reloadErr != nil {
+				err = fmt.Errorf("reload session after failed startup recovery changed: %w", reloadErr)
+			} else {
+				*session = *current
+				if reflect.DeepEqual(session.Metadata.CodeAgentConfig, config) &&
+					session.Metadata.CodeAgentOverrides == nil &&
+					sessionUsesAgentRuntime(session, config.Runtime) {
+					return false, false, recoverPrompts(ctx)
+				}
+			}
+			live = s.hasRunningAgentContainer(ctx, session.ID)
+		}
+		if err == nil && live {
+			err = s.cancelTurnsForSwitch(ctx, session.ID)
+		} else if err == nil {
+			err = s.cancelOfflineTurnsForSwitch(ctx, session)
+		}
 	}
 	if err != nil {
 		return false, false, system.NewHTTPError409(
@@ -476,17 +534,33 @@ func (s *HelixAPIServer) applySessionCodeAgentExecutionConfig(
 
 	oldConfig := session.Metadata.CodeAgentConfig
 	oldOverrides := session.Metadata.CodeAgentOverrides
+	recoverStartupPromptAfterFailure := func(recoveryCtx context.Context) {
+		if startupRecovery == nil {
+			return
+		}
+		if _, recoveryErr := s.Store.RecoverFailedPrompt(
+			recoveryCtx, session.ID, startupRecovery.PromptID, startupRecovery.ID,
+		); recoveryErr != nil {
+			log.Error().Err(recoveryErr).
+				Str("session_id", session.ID).
+				Str("prompt_id", startupRecovery.PromptID).
+				Msg("Failed to recover startup prompt after code-agent config change failed")
+		}
+	}
 	session.Metadata.CodeAgentConfig = config
 	session.Metadata.CodeAgentOverrides = nil
 	if _, err := s.Store.UpdateSession(ctx, *session); err != nil {
 		session.Metadata.CodeAgentConfig = oldConfig
 		session.Metadata.CodeAgentOverrides = oldOverrides
+		cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+		recoverStartupPromptAfterFailure(cleanupCtx)
+		cancel()
 		return false, false, system.NewHTTPError500(fmt.Sprintf("failed to save code-agent config: %v", err))
 	}
-	rollback := func() {
+	rollback := func(rollbackCtx context.Context) {
 		session.Metadata.CodeAgentConfig = oldConfig
 		session.Metadata.CodeAgentOverrides = oldOverrides
-		if _, err := s.Store.UpdateSession(ctx, *session); err != nil {
+		if _, err := s.Store.UpdateSession(rollbackCtx, *session); err != nil {
 			log.Error().Err(err).Str("session_id", session.ID).Msg("Failed to roll back session code-agent config")
 		}
 	}
@@ -499,13 +573,131 @@ func (s *HelixAPIServer) applySessionCodeAgentExecutionConfig(
 			deliverLive:   live,
 		},
 	); switchErr != nil {
-		rollback()
+		if startupRecovery != nil {
+			cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+			rollback(cleanupCtx)
+			recoverStartupPromptAfterFailure(cleanupCtx)
+			cancel()
+		} else {
+			rollback(ctx)
+		}
 		return false, false, switchErr
 	}
-	if resetErr := recoverPrompts(); resetErr != nil {
+	if resetErr := recoverPrompts(ctx); resetErr != nil {
 		return true, live, resetErr
 	}
 	return true, live, nil
+}
+
+func (s *HelixAPIServer) stopFailedOrgBotStartup(ctx context.Context, session *types.Session) (*types.Interaction, error) {
+	recovery, err := s.failedOrgBotStartupTurn(ctx, session)
+	if err != nil || recovery == nil {
+		return recovery, err
+	}
+	if s.isExternalAgentConnected(session.ID) {
+		return nil, nil
+	}
+	if s.externalAgentExecutor == nil {
+		return nil, errors.New("external agent executor is not configured")
+	}
+	// HasRunningContainer can be false when executor tracking is stale. Hydra's
+	// idempotent stop confirms absence on the owning sandbox in either case.
+	if err := s.externalAgentExecutor.StopDesktop(ctx, session.ID); err != nil {
+		return nil, err
+	}
+	if s.hasRunningAgentContainer(ctx, session.ID) {
+		return nil, errors.New("failed startup desktop is still running after stop")
+	}
+	current, err := s.Store.GetSession(ctx, session.ID)
+	if err != nil {
+		return nil, fmt.Errorf("reload session after stopping failed startup desktop: %w", err)
+	}
+	*session = *current
+	settled, err := s.Store.MarkStaleInteractionErrorIfWaiting(
+		ctx, recovery.ID, recovery.GenerationID, recovery.Updated, externalAgentStoppedTurnError,
+	)
+	if err != nil {
+		return nil, fmt.Errorf("settle failed startup turn %s: %w", recovery.ID, err)
+	}
+	if !settled {
+		return nil, errors.New("failed startup turn changed while its desktop was stopping")
+	}
+	return recovery, nil
+}
+
+func (s *HelixAPIServer) failedOrgBotStartupTurn(ctx context.Context, session *types.Session) (*types.Interaction, error) {
+	if session == nil || session.Metadata.OrgWorkerID == "" || s.isExternalAgentConnected(session.ID) {
+		return nil, nil
+	}
+	interactions, _, err := s.Store.ListInteractions(ctx, &types.ListInteractionsQuery{
+		SessionID:    session.ID,
+		GenerationID: session.GenerationID,
+		PerPage:      2,
+		Order:        "created DESC, id DESC",
+	})
+	if err != nil {
+		return nil, fmt.Errorf("load recent interactions for failed startup recovery: %w", err)
+	}
+	if len(interactions) != 2 {
+		return nil, nil
+	}
+	waiting, failed := interactions[0], interactions[1]
+	if waiting == nil || failed == nil ||
+		waiting.State != types.InteractionStateWaiting ||
+		failed.State != types.InteractionStateError ||
+		waiting.PromptID == "" || waiting.PromptID != failed.PromptID ||
+		!strings.HasPrefix(failed.Error, "Agent startup failed: failed to fetch config: status 422:") {
+		return nil, nil
+	}
+	entry, err := s.Store.GetLatestActivationPromptHistoryEntry(ctx, session.ID)
+	if err != nil {
+		return nil, fmt.Errorf("load latest activation prompt for failed startup recovery: %w", err)
+	}
+	if entry == nil || entry.DeletedAt != nil || entry.ID != waiting.PromptID ||
+		(entry.Status != "sent" && entry.Status != "sending") {
+		return nil, nil
+	}
+	waitingInteractions, waitingCount, err := s.Store.ListInteractions(ctx, &types.ListInteractionsQuery{
+		SessionID:    session.ID,
+		GenerationID: session.GenerationID,
+		State:        types.InteractionStateWaiting,
+		PerPage:      2,
+		Order:        "created DESC, id DESC",
+	})
+	if err != nil {
+		return nil, fmt.Errorf("count waiting interactions for failed startup recovery: %w", err)
+	}
+	if waitingCount != 1 || len(waitingInteractions) != 1 || waitingInteractions[0].ID != waiting.ID {
+		return nil, nil
+	}
+	return waiting, nil
+}
+
+func (s *HelixAPIServer) recoverStoppedStartupPromptAfterConfigChange(ctx context.Context, session *types.Session) (bool, error) {
+	if session == nil || session.Metadata.OrgWorkerID == "" {
+		return false, nil
+	}
+	entry, err := s.Store.GetLatestActivationPromptHistoryEntry(ctx, session.ID)
+	if err != nil || entry == nil || entry.DeletedAt != nil {
+		return false, err
+	}
+	interactions, _, err := s.Store.ListInteractions(ctx, &types.ListInteractionsQuery{
+		SessionID:    session.ID,
+		PromptID:     entry.ID,
+		GenerationID: session.GenerationID,
+		PerPage:      2,
+		Order:        "created DESC, id DESC",
+	})
+	if err != nil {
+		return false, err
+	}
+	if len(interactions) != 2 || interactions[0].State != types.InteractionStateError ||
+		interactions[0].Error != externalAgentStoppedTurnError ||
+		interactions[1].State != types.InteractionStateError ||
+		!strings.HasPrefix(interactions[1].Error, "Agent startup failed: failed to fetch config: status 422:") {
+		return false, nil
+	}
+	return s.Store.RecoverFailedPrompt(ctx, session.ID, entry.ID, interactions[0].ID)
 }
 
 // cancelTurnsForSwitch drains every in-flight turn so the agent is idle before

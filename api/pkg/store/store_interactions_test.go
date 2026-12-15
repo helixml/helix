@@ -505,6 +505,34 @@ func (suite *PostgresStoreTestSuite) TestPostgresStore_ListInteractionsFiltersSt
 	suite.Equal(waiting.ID, interactions[0].ID)
 }
 
+func (suite *PostgresStoreTestSuite) TestListInteractionsFiltersPromptBeforeLimit() {
+	ctx := context.Background()
+	now := time.Now()
+	session, err := suite.db.CreateSession(ctx, types.Session{
+		ID: system.GenerateSessionID(), Owner: "user-prompt-filter", Created: now, Updated: now,
+	})
+	suite.Require().NoError(err)
+	suite.T().Cleanup(func() { _, _ = suite.db.DeleteSession(ctx, session.ID) })
+
+	failedAttempt := &types.Interaction{
+		ID: system.GenerateInteractionID(), SessionID: session.ID, UserID: session.Owner,
+		PromptID: "prompt-filter", Created: now.Add(-time.Minute), State: types.InteractionStateError,
+	}
+	switchSeed := &types.Interaction{
+		ID: system.GenerateInteractionID(), SessionID: session.ID, UserID: session.Owner,
+		Trigger: types.InteractionTriggerForkSeed, Created: now, State: types.InteractionStateComplete,
+	}
+	suite.Require().NoError(suite.db.CreateInteractions(ctx, failedAttempt, switchSeed))
+
+	interactions, total, err := suite.db.ListInteractions(ctx, &types.ListInteractionsQuery{
+		SessionID: session.ID, PromptID: failedAttempt.PromptID, PerPage: 1, Order: "created DESC, id DESC",
+	})
+	suite.Require().NoError(err)
+	suite.Equal(int64(1), total)
+	suite.Require().Len(interactions, 1)
+	suite.Equal(failedAttempt.ID, interactions[0].ID)
+}
+
 func (suite *PostgresStoreTestSuite) TestPostgresStore_ListInteractionsFiltersCompletedSuccessfully() {
 	ctx := context.Background()
 	userID := "user-success-filter-test"

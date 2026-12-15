@@ -170,6 +170,8 @@ definitions:
           owners and platform admins, or a member who may update the Bot's
           agent app. The UI hides edit, delete and re-parent controls when false.
         type: boolean
+      code_agent_config:
+        $ref: '#/definitions/types.CodeAgentExecutionConfig'
       code_agent_credential_type:
         $ref: '#/definitions/types.CodeAgentCredentialType'
       code_agent_runtime:

@@ -62,6 +62,7 @@ type Runtime = TypesCodeAgentRuntime
 
 interface CodeAgentConfigPickerProps {
   value?: TypesCodeAgentExecutionConfig
+  botDefaultConfig?: TypesCodeAgentExecutionConfig
   disabled?: boolean
   autoSelectDefault?: boolean
   interactiveEmbedTaskId?: string
@@ -255,6 +256,7 @@ function orgDefaultCodeAgentConfig(
 
 const CodeAgentConfigPicker: FC<CodeAgentConfigPickerProps> = ({
   value,
+  botDefaultConfig,
   disabled = false,
   autoSelectDefault = false,
   interactiveEmbedTaskId,
@@ -534,6 +536,29 @@ const CodeAgentConfigPicker: FC<CodeAgentConfigPickerProps> = ({
     && (!model.provider || matchesStoredRef(model.provider, value?.provider_ref || '', providers)))?.label
     || currentModel?.split('/').pop()
     || 'Select model'
+  const differsFromBotDefault = !!value && !!botDefaultConfig && (
+    value?.runtime !== botDefaultConfig.runtime
+    || value?.credential_type !== botDefaultConfig.credential_type
+    || (value?.provider_ref || '') !== (botDefaultConfig.provider_ref || '')
+    || value?.model !== botDefaultConfig.model
+    || (value?.reasoning_effort || '') !== (botDefaultConfig.reasoning_effort || '')
+    || (value?.service_tier || '') !== (botDefaultConfig.service_tier || '')
+    || (value?.goose_recipe_repo_url || '') !== (botDefaultConfig.goose_recipe_repo_url || '')
+    || JSON.stringify(value?.goose_recipes || []) !== JSON.stringify(botDefaultConfig.goose_recipes || [])
+  )
+  const configProviderLabel = (config?: TypesCodeAgentExecutionConfig) => {
+    if (!config) return ''
+    if (config.credential_type === TypesCodeAgentCredentialType.CodeAgentCredentialTypeSubscription) {
+      return config.runtime === TypesCodeAgentRuntime.CodeAgentRuntimeClaudeCode
+        ? 'Claude subscription'
+        : 'ChatGPT subscription'
+    }
+    const provider = resolveProviderEndpointRef(
+      providersForCodeAgentRuntime(providers, config.runtime),
+      config.provider_ref,
+    )
+    return provider ? getProviderEndpointLabel(provider, organizationName) : config.provider_ref || 'Unknown provider'
+  }
 
   const chooseModel = async (model: ModelOption) => {
     if (interactiveEmbedEnabled) {
@@ -716,6 +741,49 @@ const CodeAgentConfigPicker: FC<CodeAgentConfigPickerProps> = ({
 
           <Stack sx={{ minWidth: 0, flex: 1, bgcolor: 'background.paper' }}>
             <Box sx={{ px: 1.5, pt: 1.25 }}>
+              {differsFromBotDefault && botDefaultConfig && (
+                <Stack spacing={0.75} sx={{ mb: 1 }}>
+                  <Stack
+                    direction="row"
+                    alignItems="center"
+                    spacing={1}
+                    sx={{ p: 1, borderRadius: 1, border: '1px solid', borderColor: 'divider' }}
+                  >
+                    <AgentHarness runtime={value?.runtime || runtime} variant="short" size={16} />
+                    <Box sx={{ minWidth: 0, flex: 1 }}>
+                      <Typography variant="caption" color="text.secondary">Current chat</Typography>
+                      <Typography variant="body2" noWrap>
+                        {[value?.model, configProviderLabel(value)].filter(Boolean).join(' - ')}
+                      </Typography>
+                    </Box>
+                  </Stack>
+                  <Stack
+                    direction="row"
+                    alignItems="center"
+                    spacing={1}
+                    sx={{ p: 1, borderRadius: 1, bgcolor: 'action.hover' }}
+                  >
+                    <AgentHarness runtime={botDefaultConfig.runtime} variant="short" size={16} />
+                    <Box sx={{ minWidth: 0, flex: 1 }}>
+                      <Typography variant="caption" color="text.secondary">Bot settings</Typography>
+                      <Typography variant="body2" noWrap>
+                        {[botDefaultConfig.model, configProviderLabel(botDefaultConfig)].filter(Boolean).join(' - ')}
+                      </Typography>
+                    </Box>
+                    <Button
+                      size="small"
+                      disabled={disabled}
+                      onClick={() => {
+                        onChange(botDefaultConfig, 'user')
+                        setAnchor(null)
+                      }}
+                      sx={{ flexShrink: 0, textTransform: 'none' }}
+                    >
+                      Use bot settings
+                    </Button>
+                  </Stack>
+                </Stack>
+              )}
               <AgentHarness runtime={runtime} variant="long" size={17} showTooltip={false} />
 
               <Stack
