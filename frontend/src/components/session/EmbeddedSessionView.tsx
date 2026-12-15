@@ -23,6 +23,9 @@ import {
 // Keep this low — long-running agent sessions can have interactions with
 // hundreds of entries, each rendered as a Markdown component.
 const INTERACTIONS_TO_RENDER = 5;
+// Upper bound on pages fetched to close a gap between two polls of the
+// newest page (50 turns landing within one poll interval).
+const MAX_GAP_PAGES = 10;
 
 // Keys that scroll the transcript without producing a wheel or pointer event.
 const SCROLL_KEYS = new Set([
@@ -506,26 +509,67 @@ const EmbeddedSessionView = forwardRef<
 
   // Fold each poll of the newest page into the held transcript so turns that
   // scroll out of the live window stay on screen. A new generation (fork,
-  // regenerate) or a poll that no longer overlaps (more turns landed than fit
-  // on the page) restarts from the newest page rather than leaving a gap.
+  // regenerate) starts over. When more turns landed between two polls than
+  // fit on the page, the poll no longer overlaps what is held: fetch the pages
+  // in between before merging, so the transcript never shows a gap.
   const generationId = session?.generation_id;
   const heldGenerationRef = useRef(generationId);
+  const heldRef = useRef(heldInteractions);
+  heldRef.current = heldInteractions;
+  const bridgingRef = useRef(false);
+  const currentSessionIdRef = useRef(sessionId);
+  currentSessionIdRef.current = sessionId;
   useEffect(() => {
     const newestPage = paginatedData?.interactions;
     if (!newestPage) return;
-    const generationChanged = heldGenerationRef.current !== generationId;
-    heldGenerationRef.current = generationId;
-    setHeldInteractions((held) =>
-      generationChanged || !connectsToHeld(held, newestPage)
-        ? mergeInteractions([], newestPage)
-        : mergeInteractions(held, newestPage),
-    );
+    if (heldGenerationRef.current !== generationId) {
+      heldGenerationRef.current = generationId;
+      setHeldInteractions(mergeInteractions([], newestPage));
+      return;
+    }
+    if (connectsToHeld(heldRef.current, newestPage)) {
+      setHeldInteractions((held) => mergeInteractions(held, newestPage));
+      return;
+    }
+    if (bridgingRef.current) return;
+    bridgingRef.current = true;
+    const bridgeSessionId = sessionId;
+    void (async () => {
+      let bridged = mergeInteractions([], newestPage);
+      try {
+        for (let page = 1; page <= MAX_GAP_PAGES; page++) {
+          const response = await api.getApiClient().v1SessionsInteractionsDetail(bridgeSessionId, {
+            page,
+            per_page: INTERACTIONS_TO_RENDER,
+            order: 'desc',
+          });
+          const rows = response.data?.interactions || [];
+          bridged = mergeInteractions(bridged, rows);
+          if (rows.length === 0 || connectsToHeld(heldRef.current, rows)) break;
+        }
+      } catch {
+        // The next poll tries again.
+        return;
+      } finally {
+        bridgingRef.current = false;
+      }
+      if (currentSessionIdRef.current !== bridgeSessionId) return;
+      setHeldInteractions((held) =>
+        connectsToHeld(held, bridged) ? mergeInteractions(held, bridged) : bridged,
+      );
+    })();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [paginatedData?.interactions, generationId]);
 
-  const visibleInteractions = useMemo(
-    () => mergeInteractions(heldInteractions, paginatedData?.interactions || []),
-    [heldInteractions, paginatedData?.interactions],
-  );
+  // While a gap is being fetched, keep showing what is held rather than the
+  // newest page with a hole above it.
+  const visibleInteractions = useMemo(() => {
+    const newestPage = paginatedData?.interactions || [];
+    if (heldInteractions.length > 0 && !connectsToHeld(heldInteractions, newestPage)) {
+      return heldInteractions;
+    }
+    return mergeInteractions(heldInteractions, newestPage);
+  }, [heldInteractions, paginatedData?.interactions]);
 
   useEffect(() => {
     onInteractionsChange?.(visibleInteractions);

@@ -104,6 +104,18 @@ describe('EmbeddedSessionView older history', () => {
     expect(ids.length).toBeGreaterThan(5 + 21)
   })
 
+  it('fetches the turns in between when more replies land than one poll shows', async () => {
+    const rerender = renderView()
+    fireEvent.click(screen.getByRole('button', { name: /older messages/ }))
+    await waitFor(() => expect(renderedIds()).toHaveLength(10))
+
+    state.server.addTurns(12)
+    rerender()
+
+    const all = state.server.interactions.map((i) => i.id)
+    await waitFor(() => expect(renderedIds()).toEqual(all.slice(all.length - 22)))
+  })
+
   it('offers a retry when loading older turns fails', async () => {
     renderView()
     state.interactionsDetail.mockRejectedValueOnce(new Error('network'))
