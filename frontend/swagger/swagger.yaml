@@ -4039,23 +4039,23 @@ definitions:
     - FieldSlackChannel
   transport.Kind:
     enum:
-    - gitlab
-    - webhook
+    - github
     - helix_events
+    - gitlab
+    - local
     - cron
     - email
-    - github
-    - local
+    - webhook
     - slack
     type: string
     x-enum-varnames:
-    - KindGitLab
-    - KindWebhook
+    - KindGitHub
     - KindHelixEvents
+    - KindGitLab
+    - KindLocal
     - KindCron
     - KindEmail
-    - KindGitHub
-    - KindLocal
+    - KindWebhook
     - KindSlack
   transport.ResolvedActivation:
     properties:
@@ -9242,6 +9242,14 @@ definitions:
         type: array
       updated_at:
         type: string
+      viewer_role:
+        allOf:
+        - $ref: '#/definitions/types.OrganizationRole'
+        description: |-
+          ViewerRole is the requesting user's role in this organization, filled in
+          per request by GET /api/v1/organizations from the caller's own
+          memberships. Empty when the caller is not a member (an admin viewing an
+          org they don't belong to). Never persisted.
     type: object
   types.OrganizationInvitation:
     properties:

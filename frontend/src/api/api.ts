@@ -2621,13 +2621,13 @@ export enum TransportFieldType {
 }
 
 export enum TransportKind {
-  KindGitLab = "gitlab",
-  KindWebhook = "webhook",
+  KindGitHub = "github",
   KindHelixEvents = "helix_events",
+  KindGitLab = "gitlab",
+  KindLocal = "local",
   KindCron = "cron",
   KindEmail = "email",
-  KindGitHub = "github",
-  KindLocal = "local",
+  KindWebhook = "webhook",
   KindSlack = "slack",
 }
 
@@ -5869,6 +5869,13 @@ export interface TypesOrganization {
   /** Teams in the organization */
   teams?: TypesTeam[];
   updated_at?: string;
+  /**
+   * ViewerRole is the requesting user's role in this organization, filled in
+   * per request by GET /api/v1/organizations from the caller's own
+   * memberships. Empty when the caller is not a member (an admin viewing an
+   * org they don't belong to). Never persisted.
+   */
+  viewer_role?: TypesOrganizationRole;
 }
 
 export interface TypesOrganizationInvitation {
