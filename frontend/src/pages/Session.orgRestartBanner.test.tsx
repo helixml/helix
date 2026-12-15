@@ -99,6 +99,7 @@ vi.mock('../services/sessionService', () => ({
   useGetSessionExecutionConfig: () => ({ data: undefined }),
   useUpdateSessionExecutionConfig: () => ({ mutateAsync: vi.fn(), isPending: false }),
   useListSessionSteps: () => ({ data: [] }),
+  useListInteractions: () => ({ data: undefined }),
 }))
 vi.mock('../services/userService', () => ({
   useGetConfig: () => ({ data: { edition: 'self-hosted' } }),

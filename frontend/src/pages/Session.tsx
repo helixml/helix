@@ -29,6 +29,7 @@ import {
   useGetSessionIdleStatus,
   useGetSessionExecutionConfig,
   useUpdateSessionExecutionConfig,
+  useListInteractions,
 } from '../services/sessionService'
 
 import {
@@ -40,7 +41,7 @@ import {
   IShareSessionInstructions,
 } from '../types'
 
-import { TypesAgentType, TypesCodeAgentExecutionConfig, TypesMessageContentType, TypesMessage, TypesStepInfo, TypesSession, TypesInteractionState } from '../api/api'
+import { TypesAgentType, TypesCodeAgentExecutionConfig, TypesMessageContentType, TypesMessage, TypesStepInfo, TypesSession, TypesInteraction, TypesInteractionState } from '../api/api'
 import { lastSuccessfulInteractionIndex } from '../utils/interactionRecovery'
 
 import { useStreaming } from '../contexts/streaming'
@@ -260,9 +261,23 @@ const Session: FC<SessionProps> = ({ previewMode = false, orgChatView = false, s
 
   const { mutate: updateSession } = useUpdateSession(sessionID)
 
-  const { data: session, refetch: refetchSession } = useGetSession(sessionID, {
-    enabled: !!sessionID
+  // Org chat renders external-agent sessions through AgentChat, which pages
+  // interactions itself, so it reads the compact session. Only the legacy
+  // renderer below (plain model chats) needs the full transcript.
+  const { data: sessionSummary, refetch: refetchSessionSummary } = useGetSession(sessionID, {
+    enabled: !!sessionID,
+    skipInteractions: orgChatView,
   })
+  const needsFullTranscript = orgChatView && !!sessionSummary?.data
+    && sessionSummary.data.config?.agent_type !== TypesAgentType.AgentTypeZedExternal
+  const { data: fullSession, refetch: refetchFullSession } = useGetSession(sessionID, {
+    enabled: !!sessionID && needsFullTranscript,
+  })
+  const session = needsFullTranscript && fullSession ? fullSession : sessionSummary
+  const refetchSession = useCallback(
+    () => (needsFullTranscript ? refetchFullSession() : refetchSessionSummary()),
+    [needsFullTranscript, refetchFullSession, refetchSessionSummary],
+  )
   const sessionProjectID = session?.data?.project_id || ''
   const { data: sessionProject } = useGetProject(sessionProjectID, orgChatView && !!sessionProjectID)
 
@@ -303,6 +318,15 @@ const Session: FC<SessionProps> = ({ previewMode = false, orgChatView = false, s
   const [isCancelling, setIsCancelling] = useState(false)
 
   const isExternalAgent = session?.data?.config?.agent_type === TypesAgentType.AgentTypeZedExternal
+  const orgAgentChat = orgChatView && isExternalAgent
+  // Org agent chat: the latest turn drives the restart banner's working state
+  // (the same query AgentChat polls), and the Agents view reads whatever
+  // transcript AgentChat has loaded.
+  const { data: latestInteractionResponse } = useListInteractions(sessionID, 0, 1, 'desc', {
+    enabled: !!sessionID && orgAgentChat,
+    refetchInterval: 3000,
+  })
+  const [loadedInteractions, setLoadedInteractions] = useState<TypesInteraction[]>([])
 
   // A helix-org bot session carries its bot id on the session config. Only
   // this org chat surface needs it — other Session mounts (spec tasks,
@@ -524,9 +548,10 @@ const Session: FC<SessionProps> = ({ previewMode = false, orgChatView = false, s
 
   // Handle streaming state
   useEffect(() => {
-    if (!session?.data?.interactions || session?.data?.interactions.length === 0) return
-
-    const lastInteraction = session?.data?.interactions[session?.data?.interactions.length - 1]
+    const lastInteraction = orgAgentChat
+      ? latestInteractionResponse?.data?.interactions?.[0]
+      : session?.data?.interactions?.[session.data.interactions.length - 1]
+    if (!lastInteraction) return
     const shouldBeStreaming = lastInteraction.state !== INTERACTION_STATE_EDITING &&
                              lastInteraction.state !== INTERACTION_STATE_COMPLETE &&
                              lastInteraction.state !== INTERACTION_STATE_ERROR &&
@@ -536,7 +561,7 @@ const Session: FC<SessionProps> = ({ previewMode = false, orgChatView = false, s
     setIsStreaming(shouldBeStreaming)
 
     // Don't change block structure here - maintain consistency
-  }, [session?.data?.interactions])
+  }, [session?.data?.interactions, orgAgentChat, latestInteractionResponse?.data?.interactions])
 
   // Track which blocks are in viewport - simplify to just track visibility
   const updateVisibleBlocksInViewport = useCallback(() => {
@@ -1705,6 +1730,7 @@ const Session: FC<SessionProps> = ({ previewMode = false, orgChatView = false, s
           appendText={promptAppendText}
           orgBot={orgBot}
           onWelcomeChange={setBotProfileExpanded}
+          onInteractionsChange={setLoadedInteractions}
           welcomeWhenEmpty={!!orgBot}
           welcomeHeading={orgBot ? 'Start a conversation' : 'How can I help?'}
           starterPrompts={orgBot?.id === CHIEF_OF_STAFF_BOT_ID
@@ -1775,7 +1801,7 @@ const Session: FC<SessionProps> = ({ previewMode = false, orgChatView = false, s
           sessionSandbox={instanceSandbox}
           instanceOf={instanceBotDetail?.bot}
           subagentInteractions={mergeStreamingInteraction(
-            session.data.interactions || [],
+            loadedInteractions,
             currentResponses.get(session.data.id || sessionID),
           )}
           onAppendToChat={appendToChat}

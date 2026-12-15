@@ -73,6 +73,11 @@ import {
 import { splitSystemPrefix } from "./CollapsibleSystemPrefix";
 import { isSandboxOffline } from "../external-agent/sandboxState";
 import { seedPromptIndex } from "./minimalChatLogic";
+import {
+  connectsToHeld,
+  mergeInteractions,
+  nextOlderPage,
+} from "../../utils/transcriptPaging";
 
 interface EmbeddedSessionViewProps {
   sessionId: string;
@@ -99,6 +104,8 @@ interface EmbeddedSessionViewProps {
   // Cards asking the user to act (agent questions, PR proposals), rendered
   // after the last message so any number of them scroll with the thread.
   trailingContent?: ReactNode;
+  /** Receives the interactions currently loaded, oldest first. */
+  onInteractionsChange?: (interactions: TypesInteraction[]) => void;
 }
 
 export interface EmbeddedSessionViewHandle {
@@ -119,7 +126,7 @@ export interface EmbeddedSessionViewHandle {
 const EmbeddedSessionView = forwardRef<
   EmbeddedSessionViewHandle,
   EmbeddedSessionViewProps
->(({ sessionId, onScrollToBottom, enableInteractionDebugCopy, minimal = false, hasBriefingTurn = true, assistantName, assistantPortraitIndex, trailingContent }, ref) => {
+>(({ sessionId, onScrollToBottom, enableInteractionDebugCopy, minimal = false, hasBriefingTurn = true, assistantName, assistantPortraitIndex, trailingContent, onInteractionsChange }, ref) => {
   const account = useAccount();
   const api = useApi();
   const lightTheme = useLightTheme();
@@ -165,12 +172,11 @@ const EmbeddedSessionView = forwardRef<
     lastScrollHeightRef.current = container.scrollHeight;
   }, []);
 
-  // Pagination state: track which page we've loaded up to (page 0 = newest)
-  const [oldestPageLoaded, setOldestPageLoaded] = useState(0);
-  // Store older interactions loaded via pagination (newest first, so prepend older pages)
-  const [olderInteractions, setOlderInteractions] = useState<TypesInteraction[]>([]);
-  // Loading state for fetching older interactions
+  // Every interaction fetched so far (polled newest page + older pages loaded
+  // on demand), merged by id, oldest first. See utils/transcriptPaging.ts.
+  const [heldInteractions, setHeldInteractions] = useState<TypesInteraction[]>([]);
   const [isLoadingOlder, setIsLoadingOlder] = useState(false);
+  const [olderLoadFailed, setOlderLoadFailed] = useState(false);
 
   // Returns true if the viewport is "near enough" the bottom that we treat
   // it as caught up (used to hide the jump-to-latest pill).
@@ -397,8 +403,8 @@ const EmbeddedSessionView = forwardRef<
       lastScrollHeightRef.current = 0;
       shouldFollowLatestRef.current = true;
       setHasNewBelow(false);
-      setOldestPageLoaded(0);
-      setOlderInteractions([]);
+      setHeldInteractions([]);
+      setOlderLoadFailed(false);
 
       if (oldSessionId) {
         queryClient.removeQueries({
@@ -498,58 +504,68 @@ const EmbeddedSessionView = forwardRef<
     [session, sessionId, NewInference, scrollToBottom],
   );
 
-  // Handler for loading older interactions via API pagination
+  // Fold each poll of the newest page into the held transcript so turns that
+  // scroll out of the live window stay on screen. A new generation (fork,
+  // regenerate) or a poll that no longer overlaps (more turns landed than fit
+  // on the page) restarts from the newest page rather than leaving a gap.
+  const generationId = session?.generation_id;
+  const heldGenerationRef = useRef(generationId);
+  useEffect(() => {
+    const newestPage = paginatedData?.interactions;
+    if (!newestPage) return;
+    const generationChanged = heldGenerationRef.current !== generationId;
+    heldGenerationRef.current = generationId;
+    setHeldInteractions((held) =>
+      generationChanged || !connectsToHeld(held, newestPage)
+        ? mergeInteractions([], newestPage)
+        : mergeInteractions(held, newestPage),
+    );
+  }, [paginatedData?.interactions, generationId]);
+
+  const visibleInteractions = useMemo(
+    () => mergeInteractions(heldInteractions, paginatedData?.interactions || []),
+    [heldInteractions, paginatedData?.interactions],
+  );
+
+  useEffect(() => {
+    onInteractionsChange?.(visibleInteractions);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [visibleInteractions]);
+
+  // Offsets shift as new turns arrive, so ask for the page containing the
+  // first interaction older than everything held; overlap is deduped by id.
   const handleLoadOlder = useCallback(async () => {
     const container = containerRef.current;
     if (!container || isLoadingOlder) return;
 
-    // Save scroll position before expanding
     const prevScrollHeight = container.scrollHeight;
+    const prevScrollTop = container.scrollTop;
 
     setIsLoadingOlder(true);
+    setOlderLoadFailed(false);
     try {
-      const nextPage = oldestPageLoaded + 1;
-      const apiClient = api.getApiClient();
-      const response = await apiClient.v1SessionsInteractionsDetail(sessionId, {
-        page: nextPage,
+      const response = await api.getApiClient().v1SessionsInteractionsDetail(sessionId, {
+        page: nextOlderPage(visibleInteractions.length, INTERACTIONS_TO_RENDER),
         per_page: INTERACTIONS_TO_RENDER,
         order: 'desc',
       });
-
-      const newInteractions = response.data?.interactions || [];
-      if (newInteractions.length > 0) {
-        // Prepend older interactions (they come newest-first within the page,
-        // so we need to reverse then prepend)
-        setOlderInteractions(prev => [...newInteractions.reverse(), ...prev]);
-        setOldestPageLoaded(nextPage);
-      }
+      const olderPage = response.data?.interactions || [];
+      setHeldInteractions((held) => mergeInteractions(held, olderPage));
+    } catch {
+      setOlderLoadFailed(true);
+      return;
     } finally {
       setIsLoadingOlder(false);
     }
 
-    // After state update, restore scroll position so viewport doesn't jump
+    // Keep the message the user was reading in place.
     requestAnimationFrame(() => {
       if (containerRef.current) {
         const newScrollHeight = containerRef.current.scrollHeight;
-        containerRef.current.scrollTop += newScrollHeight - prevScrollHeight;
+        containerRef.current.scrollTop = prevScrollTop + newScrollHeight - prevScrollHeight;
       }
     });
-  }, [api, sessionId, oldestPageLoaded, isLoadingOlder]);
-
-  // Compute which interactions to render using paginated data
-  // paginatedData.interactions are newest-first (page 0), we reverse for display (oldest first)
-  // olderInteractions are already in oldest-first order from handleLoadOlder
-  // NOTE: These useMemos MUST be before any early returns to maintain consistent hook order
-  const newestInteractions = useMemo(() => {
-    const interactions = paginatedData?.interactions || [];
-    // Reverse to get oldest-first order for display
-    return [...interactions].reverse();
-  }, [paginatedData?.interactions]);
-
-  // Combine older (loaded via pagination) + newest (from initial fetch)
-  const visibleInteractions = useMemo(() => {
-    return [...olderInteractions, ...newestInteractions];
-  }, [olderInteractions, newestInteractions]);
+  }, [api, sessionId, visibleInteractions.length, isLoadingOlder]);
 
   const navigatorItems = useMemo<ChatTurnNavigatorItem[]>(() => {
     return visibleInteractions.flatMap((interaction) => {
@@ -592,10 +608,8 @@ const EmbeddedSessionView = forwardRef<
     [visibleInteractions],
   );
 
-  // Check if there are more pages to load
-  const totalPages = paginatedData?.totalPages || 1;
   const totalCount = paginatedData?.totalCount || 0;
-  const hasOlderInteractions = oldestPageLoaded < totalPages - 1;
+  const hasOlderInteractions = totalInteractions < totalCount;
   // The session's opening prompt, or -1 when it is not on screen.
   const seedIndex = seedPromptIndex(minimal, hasOlderInteractions, hasBriefingTurn);
   const remainingOlderCount = Math.max(0, totalCount - totalInteractions);
@@ -783,7 +797,11 @@ const EmbeddedSessionView = forwardRef<
                 mb: 1,
               }}
             >
-              {isLoadingOlder ? "Loading..." : `Show ${remainingOlderCount} older messages`}
+              {isLoadingOlder
+                ? "Loading..."
+                : olderLoadFailed
+                  ? "Couldn't load older messages. Retry"
+                  : `Show ${remainingOlderCount} older messages`}
             </Button>
           )}
           {visibleInteractions.map((interaction, index) => {

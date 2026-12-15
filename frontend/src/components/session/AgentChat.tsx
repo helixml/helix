@@ -6,7 +6,7 @@ import Typography from '@mui/material/Typography'
 import { alpha } from '@mui/material/styles'
 import { ChevronRight, CircleHelp, ListTodo, UsersRound } from 'lucide-react'
 
-import { TypesInteractionState } from '../../api/api'
+import { TypesInteraction, TypesInteractionState } from '../../api/api'
 import { useStreaming } from '../../contexts/streaming'
 import useApi from '../../hooks/useApi'
 import useSnackbar from '../../hooks/useSnackbar'
@@ -69,6 +69,8 @@ interface AgentChatProps {
   orgBot?: BotDTO
   /** Reports the authoritative empty-thread state to the surrounding profile. */
   onWelcomeChange?: (visible: boolean) => void
+  /** Receives the transcript interactions currently loaded, oldest first. */
+  onInteractionsChange?: (interactions: TypesInteraction[]) => void
 }
 
 // Inside an iframe (an embedded task) the host page owns focus.
@@ -106,6 +108,7 @@ const AgentChatContent: FC<AgentChatProps> = ({
   onSelectStarter,
   orgBot,
   onWelcomeChange,
+  onInteractionsChange,
 }) => {
   const api = useApi()
   const snackbar = useSnackbar()
@@ -145,6 +148,7 @@ const AgentChatContent: FC<AgentChatProps> = ({
   const steeringQueryEnabled = !!sessionId && !!specTaskId && !minimal
   const { data: steeringSessionResponse, refetch: refetchSteeringSession } = useGetSession(sessionId, {
     enabled: steeringQueryEnabled,
+    skipInteractions: true,
   })
   const steeringSupported = !!steeringSessionResponse?.data?.config?.agent_steering_supported
   // Session-keyed queue for sessions without a spec task; the spec-task
@@ -440,6 +444,7 @@ const AgentChatContent: FC<AgentChatProps> = ({
             hasBriefingTurn={hasBriefingTurn}
             assistantName={orgBot?.name || orgBot?.id}
             assistantPortraitIndex={orgBot?.portrait_index}
+            onInteractionsChange={onInteractionsChange}
             trailingContent={
               actionCards || pendingQuestionInteractions.length > 0 ? (
                 <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1 }}>

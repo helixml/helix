@@ -26,6 +26,7 @@ vi.mock('../../contexts/streaming', () => ({
 vi.mock('../../services/sessionService', () => ({
   GET_SESSION_QUERY_KEY: (id: string) => ['session', id],
   useGetSession: () => ({ data: undefined }),
+  useListInteractions: () => ({ data: undefined }),
 }))
 
 // Record every wakeSignal the viewer hands the stream. DesktopStreamViewer

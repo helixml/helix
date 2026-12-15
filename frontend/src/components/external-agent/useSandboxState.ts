@@ -5,6 +5,7 @@ export const useSandboxState = (sessionId: string, enabled: boolean = true) => {
   const { data: sessionResponse } = useGetSession(sessionId, {
     enabled: enabled && !!sessionId,
     refetchInterval: 3000,
+    skipInteractions: true,
   });
 
   const { sandboxState, statusMessage, hasDesktopLifecycleState } =
