@@ -5,6 +5,7 @@ import IconButton from '@mui/material/IconButton'
 import Typography from '@mui/material/Typography'
 import Slide from '@mui/material/Slide'
 import { X, Share, PlusSquare, Download, MoreVertical } from 'lucide-react'
+import helixLogo from '../../assets/helix-logo.webp'
 
 interface BeforeInstallPromptEvent extends Event {
   prompt: () => Promise<void>
@@ -121,7 +122,7 @@ const InstallPWA: React.FC = () => {
         <Box sx={{ display: 'flex', alignItems: 'center', gap: 2, pr: 4 }}>
           <Box
             component="img"
-            src="/img/logo.png"
+            src={helixLogo}
             alt="Helix"
             sx={{
               width: 48,

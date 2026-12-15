@@ -23,7 +23,7 @@ import ModelPricingDialog from "./ModelPricingDialog";
 import openaiLogo from '../../../assets/img/openai-logo.png';
 import togetheraiLogo from '../../../assets/img/together-logo.png';
 import vllmLogo from '../../../assets/img/vllm-logo.png';
-import helixLogo from '../../../assets/img/logo.png';
+import helixLogo from '../../assets/helix-logo.webp';
 import googleLogo from '../../../assets/img/providers/google.svg';
 import anthropicLogo from '../../../assets/img/providers/anthropic.png';
 import fireworksLogo from '../../../assets/img/providers/fireworks.png';
