@@ -46,6 +46,7 @@ type configRecoveryStore struct {
 	recoverErrors    []error
 	getSessionErrors []error
 	activationErrors []error
+	updateErrors     []error
 	drained          chan struct{}
 }
 
@@ -91,6 +92,17 @@ func (s *configRecoveryStore) GetLatestActivationPromptHistoryEntry(ctx context.
 	return s.Store.GetLatestActivationPromptHistoryEntry(ctx, sessionID)
 }
 
+func (s *configRecoveryStore) UpdateSession(ctx context.Context, session types.Session) (*types.Session, error) {
+	if len(s.updateErrors) > 0 {
+		err := s.updateErrors[0]
+		s.updateErrors = s.updateErrors[1:]
+		if err != nil {
+			return nil, err
+		}
+	}
+	return s.Store.UpdateSession(ctx, session)
+}
+
 func seedCodingAgent(mem *memorystore.MemoryStore, id, provider, model string) {
 	mem.SeedApp(&types.App{
 		ID:        id,
@@ -117,6 +129,27 @@ func newOrgChatSession(owner string) *types.Session {
 	session.Metadata.CodeAgentRuntime = types.CodeAgentRuntimeZedAgent
 	session.Metadata.ZedAgentName = types.CodeAgentRuntimeZedAgent.ZedAgentName()
 	return session
+}
+
+func seedFailedOrgBotStartup(t *testing.T, mem *memorystore.MemoryStore, session *types.Session, promptStatus string) string {
+	t.Helper()
+	ctx := context.Background()
+	promptID := "prompt_activation_chief"
+	require.NoError(t, mem.CreatePromptHistoryEntry(ctx, &types.PromptHistoryEntry{
+		ID: promptID, SessionID: session.ID, UserID: session.Owner, Status: promptStatus,
+	}))
+	now := time.Now()
+	for _, interaction := range []*types.Interaction{
+		{ID: "int_failed", SessionID: session.ID, UserID: session.Owner, GenerationID: session.GenerationID,
+			PromptID: promptID, Created: now.Add(-time.Minute), Updated: now.Add(-time.Minute),
+			State: types.InteractionStateError, Error: "Agent startup failed: failed to fetch config: status 422: provider disabled"},
+		{ID: "int_waiting", SessionID: session.ID, UserID: session.Owner, GenerationID: session.GenerationID,
+			PromptID: promptID, Created: now, Updated: now, State: types.InteractionStateWaiting},
+	} {
+		_, err := mem.CreateInteraction(ctx, interaction)
+		require.NoError(t, err)
+	}
+	return promptID
 }
 
 func callGetSessionExecutionConfig(t *testing.T, srv *HelixAPIServer, user types.User, sessionID string) *httptest.ResponseRecorder {
@@ -565,6 +598,98 @@ func TestUpdateSessionExecutionConfigDoesNotSaveWhenFailedDesktopCannotStop(t *t
 	stillWaiting, err := mem.GetInteraction(ctx, "int_waiting")
 	require.NoError(t, err)
 	require.Equal(t, types.InteractionStateWaiting, stillWaiting.State)
+}
+
+func TestUpdateSessionExecutionConfigRecoversStoppedStartupPromptWhenConfigSaveFails(t *testing.T) {
+	srv, mem := newForkTestServer(t)
+	ctx := context.Background()
+	ctrl := gomock.NewController(t)
+	executor := external_agent.NewMockExecutor(ctrl)
+	srv.externalAgentExecutor = executor
+	seedCodingAgent(mem, "app_parent", "anthropic", "claude-opus-4-7")
+	session := newOrgChatSession("user_a")
+	session.Metadata.OrgWorkerID = "chief-of-staff"
+	session.Metadata.ExternalAgentStatus = "running"
+	oldConfig := &types.CodeAgentExecutionConfig{
+		Runtime: types.CodeAgentRuntimeOpenCode, CredentialType: types.CodeAgentCredentialTypeAPIKey,
+		ProviderRef: "pe_old", Model: "glm-old",
+	}
+	session.Metadata.CodeAgentConfig = oldConfig
+	seedParentWithInteractions(t, mem, session, 1)
+	promptID := seedFailedOrgBotStartup(t, mem, session, "sending")
+	require.NoError(t, mem.CreatePromptHistoryEntry(ctx, &types.PromptHistoryEntry{
+		ID: "prompt_unaffected", SessionID: session.ID, UserID: session.Owner, Status: "sent",
+	}))
+	srv.Store = &configRecoveryStore{Store: mem, updateErrors: []error{errors.New("write failed")}}
+	gomock.InOrder(
+		executor.EXPECT().HasRunningContainer(gomock.Any(), session.ID).Return(true),
+		executor.EXPECT().StopDesktop(gomock.Any(), session.ID).Return(nil),
+		executor.EXPECT().HasRunningContainer(gomock.Any(), session.ID).Return(false),
+	)
+	target := &types.CodeAgentExecutionConfig{
+		Runtime: types.CodeAgentRuntimeOpenCode, CredentialType: types.CodeAgentCredentialTypeAPIKey,
+		ProviderRef: "anthropic", Model: "claude-sonnet-4-7",
+	}
+	rr := callUpdateSessionExecutionConfig(t, srv, types.User{ID: "user_a", TokenType: types.TokenTypeOIDC}, session.ID,
+		types.SessionExecutionConfigUpdateRequest{CodeAgentConfig: target})
+	require.Equal(t, http.StatusInternalServerError, rr.Code, rr.Body.String())
+	require.Contains(t, rr.Body.String(), "failed to save code-agent config: write failed")
+
+	updated, err := mem.GetSession(ctx, session.ID)
+	require.NoError(t, err)
+	require.Equal(t, oldConfig, updated.Metadata.CodeAgentConfig)
+	recovered, err := mem.GetPromptHistoryEntry(ctx, promptID)
+	require.NoError(t, err)
+	require.Equal(t, "pending", recovered.Status)
+	unaffected, err := mem.GetPromptHistoryEntry(ctx, "prompt_unaffected")
+	require.NoError(t, err)
+	require.Equal(t, "sent", unaffected.Status)
+}
+
+func TestUpdateSessionExecutionConfigRecoversStoppedStartupPromptWhenThreadSwitchFails(t *testing.T) {
+	srv, mem := newForkTestServer(t)
+	ctx := context.Background()
+	ctrl := gomock.NewController(t)
+	executor := external_agent.NewMockExecutor(ctrl)
+	srv.externalAgentExecutor = executor
+	seedCodingAgent(mem, "app_parent", "anthropic", "claude-opus-4-7")
+	session := newOrgChatSession("user_a")
+	session.Metadata.OrgWorkerID = "chief-of-staff"
+	session.Metadata.ExternalAgentStatus = "running"
+	oldConfig := &types.CodeAgentExecutionConfig{
+		Runtime: types.CodeAgentRuntimeOpenCode, CredentialType: types.CodeAgentCredentialTypeAPIKey,
+		ProviderRef: "pe_old", Model: "glm-old",
+	}
+	session.Metadata.CodeAgentConfig = oldConfig
+	seedParentWithInteractions(t, mem, session, 1)
+	promptID := seedFailedOrgBotStartup(t, mem, session, "sent")
+	require.NoError(t, mem.CreatePromptHistoryEntry(ctx, &types.PromptHistoryEntry{
+		ID: "prompt_unaffected", SessionID: session.ID, UserID: session.Owner, Status: "sending",
+	}))
+	srv.Store = &failCreateInteractionStore{Store: mem}
+	gomock.InOrder(
+		executor.EXPECT().HasRunningContainer(gomock.Any(), session.ID).Return(true),
+		executor.EXPECT().StopDesktop(gomock.Any(), session.ID).Return(nil),
+		executor.EXPECT().HasRunningContainer(gomock.Any(), session.ID).Return(false),
+	)
+	target := &types.CodeAgentExecutionConfig{
+		Runtime: types.CodeAgentRuntimeOpenCode, CredentialType: types.CodeAgentCredentialTypeAPIKey,
+		ProviderRef: "anthropic", Model: "claude-sonnet-4-7",
+	}
+	rr := callUpdateSessionExecutionConfig(t, srv, types.User{ID: "user_a", TokenType: types.TokenTypeOIDC}, session.ID,
+		types.SessionExecutionConfigUpdateRequest{CodeAgentConfig: target})
+	require.Equal(t, http.StatusInternalServerError, rr.Code, rr.Body.String())
+	require.Contains(t, rr.Body.String(), "write failed")
+
+	updated, err := mem.GetSession(ctx, session.ID)
+	require.NoError(t, err)
+	require.Equal(t, oldConfig, updated.Metadata.CodeAgentConfig)
+	recovered, err := mem.GetPromptHistoryEntry(ctx, promptID)
+	require.NoError(t, err)
+	require.Equal(t, "pending", recovered.Status)
+	unaffected, err := mem.GetPromptHistoryEntry(ctx, "prompt_unaffected")
+	require.NoError(t, err)
+	require.Equal(t, "sending", unaffected.Status)
 }
 
 func TestUpdateSessionExecutionConfigRetriesStartupPromptRecoveryWithoutAnotherSwitch(t *testing.T) {

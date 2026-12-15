@@ -534,17 +534,33 @@ func (s *HelixAPIServer) applySessionCodeAgentExecutionConfig(
 
 	oldConfig := session.Metadata.CodeAgentConfig
 	oldOverrides := session.Metadata.CodeAgentOverrides
+	recoverStartupPromptAfterFailure := func(recoveryCtx context.Context) {
+		if startupRecovery == nil {
+			return
+		}
+		if _, recoveryErr := s.Store.RecoverFailedPrompt(
+			recoveryCtx, session.ID, startupRecovery.PromptID, startupRecovery.ID,
+		); recoveryErr != nil {
+			log.Error().Err(recoveryErr).
+				Str("session_id", session.ID).
+				Str("prompt_id", startupRecovery.PromptID).
+				Msg("Failed to recover startup prompt after code-agent config change failed")
+		}
+	}
 	session.Metadata.CodeAgentConfig = config
 	session.Metadata.CodeAgentOverrides = nil
 	if _, err := s.Store.UpdateSession(ctx, *session); err != nil {
 		session.Metadata.CodeAgentConfig = oldConfig
 		session.Metadata.CodeAgentOverrides = oldOverrides
+		cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+		recoverStartupPromptAfterFailure(cleanupCtx)
+		cancel()
 		return false, false, system.NewHTTPError500(fmt.Sprintf("failed to save code-agent config: %v", err))
 	}
-	rollback := func() {
+	rollback := func(rollbackCtx context.Context) {
 		session.Metadata.CodeAgentConfig = oldConfig
 		session.Metadata.CodeAgentOverrides = oldOverrides
-		if _, err := s.Store.UpdateSession(ctx, *session); err != nil {
+		if _, err := s.Store.UpdateSession(rollbackCtx, *session); err != nil {
 			log.Error().Err(err).Str("session_id", session.ID).Msg("Failed to roll back session code-agent config")
 		}
 	}
@@ -557,7 +573,14 @@ func (s *HelixAPIServer) applySessionCodeAgentExecutionConfig(
 			deliverLive:   live,
 		},
 	); switchErr != nil {
-		rollback()
+		if startupRecovery != nil {
+			cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+			rollback(cleanupCtx)
+			recoverStartupPromptAfterFailure(cleanupCtx)
+			cancel()
+		} else {
+			rollback(ctx)
+		}
 		return false, false, switchErr
 	}
 	if resetErr := recoverPrompts(ctx); resetErr != nil {
