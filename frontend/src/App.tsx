@@ -8,8 +8,18 @@ import {
 } from '@tanstack/react-query'
 import AuthShell from './components/system/AuthShell'
 import useAnalyticsInit from './hooks/useAnalyticsInit'
+import { startOrgBotChatStartupReads } from './utils/orgBotStartup'
 
-const AppShell = React.lazy(() => import('./components/system/AppShell'))
+const loadAppShell = () => import('./components/system/AppShell')
+const AppShell = React.lazy(loadAppShell)
+
+// A cold Org Bot chat link starts its identity and bot reads, and fetches the
+// chunks the chat needs, before React mounts anything.
+startOrgBotChatStartupReads(window.location.pathname, () => {
+  void loadAppShell()
+  void import('./pages/OrgBotSessionResolver')
+  void import('./pages/Session')
+})
 
 // Create a client
 const queryClient = new QueryClient()

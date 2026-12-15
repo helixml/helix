@@ -101,6 +101,7 @@ const Layout: FC<{
     }
   });
   const [isResizingChatSidebar, setIsResizingChatSidebar] = useState(false);
+  const [readyOrgBotChat, setReadyOrgBotChat] = useState('');
   const [chatSidebarCollapsed, setChatSidebarCollapsed] = useState(() => {
     try {
       return parseChatSidebarCollapsed(window.localStorage.getItem(sidebarCollapsedStorageKey));
@@ -457,6 +458,8 @@ const Layout: FC<{
       collapsed={desktopChatSidebarCollapsed}
       collapse={() => setChatSidebarCollapsedAndPersist(true)}
       expand={() => setChatSidebarCollapsedAndPersist(false)}
+      readyOrgBotChat={readyOrgBotChat}
+      markOrgBotChatReady={setReadyOrgBotChat}
     >
       <MuiSnackbar
         open={showVersionBanner && hasNewVersion}
@@ -748,6 +751,28 @@ const Layout: FC<{
                 }}
               >
                 <Typography>Logging out...</Typography>
+              </Box>
+            ) : account.identityError ? (
+              <Box
+                sx={{
+                  display: "flex",
+                  flexDirection: "column",
+                  justifyContent: "center",
+                  alignItems: "center",
+                  gap: 2,
+                  height: "100%",
+                }}
+              >
+                <Typography color="error" role="alert">
+                  Could not load your account.
+                </Typography>
+                <Button
+                  variant="contained"
+                  onClick={account.retryIdentity}
+                  aria-label="Retry loading your account"
+                >
+                  Retry
+                </Button>
               </Box>
             ) : (
               children
