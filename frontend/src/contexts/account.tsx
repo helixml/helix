@@ -7,7 +7,7 @@ import useSnackbar from '../hooks/useSnackbar'
 import useOrganizations, { IOrganizationTools, defaultOrganizationTools } from '../hooks/useOrganizations'
 import { useGetConfig } from '../services/userService'
 import { useQueryClient } from '@tanstack/react-query'
-import { discardStartupReads, takeStartupIdentityRead } from '../utils/orgBotStartup'
+import { discardStartupReads, takeStartupIdentityRead, whenOrgBotChatReady } from '../utils/orgBotStartup'
 
 import {
   IApiKey,
@@ -308,7 +308,9 @@ export const useAccountContext = (): IAccountContext => {
       localStorage.removeItem('logout_reason')
     }
 
-    setIdentityError(undefined)
+    // Kept until this read has an answer: clearing it early would look like
+    // "signed out" for a moment and trigger the sign-in redirect.
+    let nextIdentityError: string | undefined
     try {
       const client = api.getApiClient()
       let user: IKeycloakUser | undefined
@@ -379,9 +381,10 @@ export const useAccountContext = (): IAccountContext => {
       if (!isAuthError(e)) {
         // Not a sign-in problem: keep the viewer on this page with a retry
         // rather than bouncing them to sign-in.
-        setIdentityError(errorMessage || 'Could not load your account.')
+        nextIdentityError = errorMessage || 'Could not load your account.'
       }
     } finally {
+      setIdentityError(nextIdentityError)
       loading.setLoading(false)
       setInitialized(true)
     }
@@ -444,9 +447,14 @@ export const useAccountContext = (): IAccountContext => {
 
 
   useEffect(() => {
-    if (user) {
-      loadStatus()
-    }
+    if (!user) return
+    // A cold Org Bot chat link loads status (and the org list) only once the
+    // chat has started its own reads.
+    let cancelled = false
+    void whenOrgBotChatReady().then(() => {
+      if (!cancelled) loadStatus()
+    })
+    return () => { cancelled = true }
     // Server config is loaded via React Query (useGetConfig) automatically
   }, [user])
 

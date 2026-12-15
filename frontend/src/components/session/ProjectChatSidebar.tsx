@@ -86,7 +86,7 @@ import ChatSidebarBrandHeader from './ChatSidebarBrandHeader'
 import NewChatProjectDialog from './NewChatProjectDialog'
 import type { NewChatTarget } from './NewChatProjectDialog'
 import ProjectChatSidebarMobileBar, { MOBILE_BAR_CLEARANCE } from './ProjectChatSidebarMobileBar'
-import { useChatSidebar } from '../../contexts/chatSidebar'
+import { useOrgBotChatReady } from '../../utils/orgBotStartup'
 
 const RELATIVE_TIME_REFRESH_MS = 15000
 
@@ -143,11 +143,9 @@ const ProjectChatSidebar: FC<{
   const { openDialog } = useSettingsDialog()
   const orgSlug = router.params.org_id || ''
   const orgId = account.organizationTools.organization?.id || ''
-  // On an Org Bot chat link the sidebar waits for the bot read, so its
-  // project, bot, pin and presence reads never delay the chat itself.
-  const { readyOrgBotChat } = useChatSidebar()
-  const sidebarReadsAllowed = router.name !== 'org_bot_session'
-    || readyOrgBotChat === `${router.params.org_id || ''}:${router.params.bot_id || ''}`
+  // On a cold Org Bot chat link the sidebar waits until the chat has started
+  // its own reads, so its project, bot, pin and presence reads never delay it.
+  const sidebarReadsAllowed = useOrgBotChatReady()
   const currentUserId = account.user?.id || ''
   const storageKey = collapsedGroupsStorageKey(orgSlug)
   const preferencesStorageKey = sidebarPreferencesStorageKey(orgSlug)

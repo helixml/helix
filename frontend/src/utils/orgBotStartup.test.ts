@@ -14,6 +14,9 @@ vi.mock('../hooks/useApi', () => ({
 
 import {
   discardStartupReads,
+  isOrgBotChatReady,
+  markOrgBotChatReady,
+  whenOrgBotChatReady,
   parseOrgBotChatPath,
   startOrgBotChatStartupReads,
   takeStartupBotRead,
@@ -35,32 +38,46 @@ describe('org bot chat startup reads', () => {
   })
 
   it('does nothing on other routes', () => {
-    const preload = vi.fn()
-    expect(startOrgBotChatStartupReads('/orgs/helix', preload)).toBe(false)
+    expect(startOrgBotChatStartupReads('/orgs/helix')).toBe(false)
     expect(mocks.user).not.toHaveBeenCalled()
     expect(mocks.bot).not.toHaveBeenCalled()
-    expect(preload).not.toHaveBeenCalled()
+    expect(isOrgBotChatReady()).toBe(true)
   })
 
   it('starts identity and bot reads together, without waiting for either', async () => {
     mocks.user.mockReturnValue(new Promise(() => undefined))
     mocks.bot.mockResolvedValue({ data: { bot: { id: 'chief-of-staff', session_id: 'ses-1' } } })
-    const preload = vi.fn()
 
-    expect(startOrgBotChatStartupReads('/orgs/helix/chat/bots/chief-of-staff', preload)).toBe(true)
+    expect(startOrgBotChatStartupReads('/orgs/helix/chat/bots/chief-of-staff')).toBe(true)
 
     expect(mocks.user).toHaveBeenCalledOnce()
     expect(mocks.bot).toHaveBeenCalledWith('chief-of-staff', 'helix')
-    expect(preload).toHaveBeenCalledOnce()
     await expect(takeStartupBotRead('helix', 'chief-of-staff')).resolves.toEqual({
       bot: { id: 'chief-of-staff', session_id: 'ses-1' },
     })
   })
 
+  it('holds work back until the chat is ready', async () => {
+    mocks.user.mockResolvedValue({ data: { id: 'user-1' } })
+    mocks.bot.mockResolvedValue({ data: {} })
+    startOrgBotChatStartupReads('/orgs/helix/chat/bots/chief-of-staff')
+    expect(isOrgBotChatReady()).toBe(false)
+
+    const released = vi.fn()
+    void whenOrgBotChatReady().then(released)
+    await Promise.resolve()
+    expect(released).not.toHaveBeenCalled()
+
+    markOrgBotChatReady()
+    await vi.waitFor(() => expect(released).toHaveBeenCalledOnce())
+    expect(isOrgBotChatReady()).toBe(true)
+    await expect(whenOrgBotChatReady()).resolves.toBeUndefined()
+  })
+
   it('hands each read out once and only for the requested bot', async () => {
     mocks.user.mockResolvedValue({ data: { id: 'user-1' } })
     mocks.bot.mockResolvedValue({ data: { bot: { id: 'chief-of-staff' } } })
-    startOrgBotChatStartupReads('/orgs/helix/chat/bots/chief-of-staff', () => undefined)
+    startOrgBotChatStartupReads('/orgs/helix/chat/bots/chief-of-staff')
 
     expect(takeStartupBotRead('other-org', 'chief-of-staff')).toBeUndefined()
     expect(takeStartupBotRead('helix', 'other-bot')).toBeUndefined()
@@ -74,20 +91,21 @@ describe('org bot chat startup reads', () => {
   it('surfaces a failed read to the consumer so it can offer a retry', async () => {
     mocks.user.mockRejectedValue({ response: { status: 503 } })
     mocks.bot.mockRejectedValue({ response: { status: 503 } })
-    startOrgBotChatStartupReads('/orgs/helix/chat/bots/chief-of-staff', () => undefined)
+    startOrgBotChatStartupReads('/orgs/helix/chat/bots/chief-of-staff')
 
     await expect(takeStartupIdentityRead()).rejects.toEqual({ response: { status: 503 } })
     await expect(takeStartupBotRead('helix', 'chief-of-staff')).rejects.toEqual({ response: { status: 503 } })
   })
 
-  it('drops untaken reads when discarded', () => {
+  it('drops untaken reads and releases held work when discarded', () => {
     mocks.user.mockResolvedValue({ data: { id: 'user-1' } })
     mocks.bot.mockResolvedValue({ data: {} })
-    startOrgBotChatStartupReads('/orgs/helix/chat/bots/chief-of-staff', () => undefined)
+    startOrgBotChatStartupReads('/orgs/helix/chat/bots/chief-of-staff')
 
     discardStartupReads()
 
     expect(takeStartupIdentityRead()).toBeUndefined()
     expect(takeStartupBotRead('helix', 'chief-of-staff')).toBeUndefined()
+    expect(isOrgBotChatReady()).toBe(true)
   })
 })

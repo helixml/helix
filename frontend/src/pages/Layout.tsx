@@ -101,7 +101,6 @@ const Layout: FC<{
     }
   });
   const [isResizingChatSidebar, setIsResizingChatSidebar] = useState(false);
-  const [readyOrgBotChat, setReadyOrgBotChat] = useState('');
   const [chatSidebarCollapsed, setChatSidebarCollapsed] = useState(() => {
     try {
       return parseChatSidebarCollapsed(window.localStorage.getItem(sidebarCollapsedStorageKey));
@@ -458,8 +457,6 @@ const Layout: FC<{
       collapsed={desktopChatSidebarCollapsed}
       collapse={() => setChatSidebarCollapsedAndPersist(true)}
       expand={() => setChatSidebarCollapsedAndPersist(false)}
-      readyOrgBotChat={readyOrgBotChat}
-      markOrgBotChatReady={setReadyOrgBotChat}
     >
       <MuiSnackbar
         open={showVersionBanner && hasNewVersion}

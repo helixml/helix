@@ -575,13 +575,26 @@ describe('startup identity read', () => {
     expect(result.current.user).toBeUndefined()
     expect(mockNavigateReplace).not.toHaveBeenCalledWith('login')
 
-    setupAuthenticatedUser({ onboarding_completed: true })
+    let resolveRetry: ((value: unknown) => void) | undefined
+    mockV1AuthUserList.mockReturnValueOnce(new Promise((resolve) => { resolveRetry = resolve }))
+    let retry: Promise<void> | undefined
     await act(async () => {
-      await result.current.retryIdentity()
+      retry = result.current.retryIdentity() as unknown as Promise<void>
+    })
+
+    // While the retry is in flight the error stays up; clearing it early
+    // would look like "signed out" and trigger the sign-in redirect.
+    expect(result.current.identityError).toBeTruthy()
+    expect(mockNavigateReplace).not.toHaveBeenCalledWith('login')
+
+    await act(async () => {
+      resolveRetry?.({ data: { id: 'user-1', onboarding_completed: true } })
+      await retry
     })
 
     expect(result.current.identityError).toBeUndefined()
     expect(result.current.user?.id).toBe('user-1')
+    expect(mockNavigateReplace).not.toHaveBeenCalledWith('login')
   })
 
   it('drops all cached query data when the viewer signs out', async () => {
@@ -597,6 +610,24 @@ describe('startup identity read', () => {
     })
 
     expect(queryClient.getQueryData(['helix-org', 'my-org', 'bots', 'chief-of-staff'])).toBeUndefined()
+  })
+
+  it('loads account status only once a cold bot chat is ready', async () => {
+    setupAuthenticatedUser({ onboarding_completed: true })
+    let release: (() => void) | undefined
+    const readySpy = vi.spyOn(orgBotStartup, 'whenOrgBotChatReady').mockReturnValue(
+      new Promise<void>((resolve) => { release = resolve }),
+    )
+
+    const { result } = renderAccount()
+    await waitFor(() => expect(result.current.user?.id).toBe('user-1'))
+    expect(mockApiGet).not.toHaveBeenCalledWith('/api/v1/status')
+    expect(mockLoadOrganizations).not.toHaveBeenCalled()
+
+    await act(async () => { release?.() })
+    await waitFor(() => expect(mockLoadOrganizations).toHaveBeenCalledOnce())
+    expect(mockApiGet).toHaveBeenCalledWith('/api/v1/status')
+    readySpy.mockRestore()
   })
 
   it('keeps data loaded before the viewer resolved', async () => {

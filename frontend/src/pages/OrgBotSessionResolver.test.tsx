@@ -24,8 +24,8 @@ vi.mock('../contexts/account', () => ({
   useAccount: () => ({ user: mocks.user }),
 }))
 
-vi.mock('../contexts/chatSidebar', () => ({
-  useChatSidebar: () => ({ markOrgBotChatReady: mocks.markReady }),
+vi.mock('../utils/orgBotStartup', () => ({
+  markOrgBotChatReady: mocks.markReady,
 }))
 
 vi.mock('../components/helix-org/orgBotChatDraft', () => ({
@@ -96,15 +96,35 @@ describe('OrgBotSessionResolver', () => {
     expect(await screen.findByTestId('resolved-session')).toHaveTextContent('ses-existing')
   })
 
-  it('lets the sidebar load only once the bot read has settled', () => {
+  it('releases held-back reads only once the session is shown', async () => {
     mocks.listLoading = true
+    mocks.user = undefined
     const view = render(<OrgBotSessionResolver />)
     expect(mocks.markReady).not.toHaveBeenCalled()
 
     mocks.listLoading = false
     mocks.bots = [{ id: 'chief-of-staff', session_id: 'ses-existing' }]
     view.rerender(<OrgBotSessionResolver />)
-    expect(mocks.markReady).toHaveBeenCalledWith('my-org:chief-of-staff')
+    expect(mocks.markReady).not.toHaveBeenCalled()
+
+    mocks.user = { id: 'user-1', waitlisted: false }
+    view.rerender(<OrgBotSessionResolver />)
+    expect(await screen.findByTestId('resolved-session')).toHaveTextContent('ses-existing')
+    expect(mocks.markReady).toHaveBeenCalled()
+  })
+
+  it('releases held-back reads when there is no session to wait for', () => {
+    mocks.bots = [{ id: 'chief-of-staff', status: 'stopped' }]
+    render(<OrgBotSessionResolver />)
+    expect(mocks.markReady).toHaveBeenCalled()
+  })
+
+  it('releases held-back reads when the route unmounts', () => {
+    mocks.listLoading = true
+    const view = render(<OrgBotSessionResolver />)
+    expect(mocks.markReady).not.toHaveBeenCalled()
+    view.unmount()
+    expect(mocks.markReady).toHaveBeenCalled()
   })
 
   it('moves a queued draft into the durable session before rendering it', async () => {

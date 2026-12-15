@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import Box from '@mui/material/Box'
 import Button from '@mui/material/Button'
 import CircularProgress from '@mui/material/CircularProgress'
@@ -11,11 +11,8 @@ import { useActivateBot, useHelixOrgBot } from '../services/helixOrgService'
 import { consumeOrgBotChatDraft } from '../components/helix-org/orgBotChatDraft'
 import { CHIEF_OF_STAFF_BOT_ID } from '../utils/organizations'
 import { useAccount } from '../contexts/account'
-import { useChatSidebar } from '../contexts/chatSidebar'
-
-// Lazy so this route's chunk stays small: the bot read must not wait for the
-// whole chat page to download. App.tsx prefetches it on a cold deep link.
-const Session = lazy(() => import('./Session'))
+import { markOrgBotChatReady } from '../utils/orgBotStartup'
+import Session from './Session'
 
 export default function OrgBotSessionResolver() {
   const router = useRouter()
@@ -43,12 +40,6 @@ export default function OrgBotSessionResolver() {
   const sessionID = bot?.session_id || ''
   const botNotFound = (botQueryError as { response?: { status?: number } } | null)?.response?.status === 404
   const activateBot = useActivateBot(orgID)
-  const { markOrgBotChatReady } = useChatSidebar()
-  const botReadSettled = !botLoading
-
-  useEffect(() => {
-    if (botReadSettled) markOrgBotChatReady(botKey)
-  }, [botReadSettled, botKey]) // eslint-disable-line react-hooks/exhaustive-deps
   const currentStage = sessionID ? 2 : bot ? 1 : 0
   const stages = [
     ['Finding your agent', 'Checking your organization'],
@@ -101,12 +92,19 @@ export default function OrgBotSessionResolver() {
   // Chat renders only for a resolved, admitted viewer. Account startup sends
   // everyone else to sign-in or the waitlist.
   const viewerReady = !!account.user && !account.user.waitlisted
-  if (viewerReady && readySession?.botKey === botKey && readySession.sessionID === sessionID) {
-    return (
-      <Suspense fallback={<OpeningChat fullHeight />}>
-        <Session key={sessionID} orgChatView sessionId={sessionID} />
-      </Suspense>
-    )
+  const showSession = viewerReady && readySession?.botKey === botKey && readySession.sessionID === sessionID
+  // Session's own reads start in its effects, which run before this one, so
+  // the account status and sidebar reads released here queue behind them.
+  // With no session to show yet (error, intro, starting), nothing is held.
+  const chatSettled = showSession || (!botLoading && (!sessionID || botError))
+  useEffect(() => {
+    if (chatSettled) markOrgBotChatReady()
+  }, [chatSettled])
+  // Leaving the route (e.g. a waitlist redirect) must not keep anything held.
+  useEffect(() => () => markOrgBotChatReady(), [])
+
+  if (showSession) {
+    return <Session key={sessionID} orgChatView sessionId={sessionID} />
   }
 
   const showIntroduction = router.params.intro === '1' && introConfirmedBotKey === botKey && !sessionID
@@ -151,7 +149,10 @@ export default function OrgBotSessionResolver() {
           </Button>
         </>
       ) : !showIntroduction ? (
-        <OpeningChat />
+        <Box role="status" sx={{ display: 'flex', alignItems: 'center', gap: 1.5 }}>
+          <CircularProgress size={20} color="secondary" />
+          <Typography color="text.secondary">Opening chat…</Typography>
+        </Box>
       ) : (
         <Box
           sx={{
@@ -222,24 +223,6 @@ export default function OrgBotSessionResolver() {
           </Box>
         </Box>
       )}
-    </Box>
-  )
-}
-
-function OpeningChat({ fullHeight = false }: { fullHeight?: boolean }) {
-  return (
-    <Box
-      role="status"
-      sx={{
-        display: 'flex',
-        alignItems: 'center',
-        justifyContent: 'center',
-        gap: 1.5,
-        ...(fullHeight && { minHeight: '100vh' }),
-      }}
-    >
-      <CircularProgress size={20} color="secondary" />
-      <Typography color="text.secondary">Opening chat…</Typography>
     </Box>
   )
 }
