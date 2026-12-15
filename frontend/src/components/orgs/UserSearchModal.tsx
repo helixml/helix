@@ -21,9 +21,7 @@ import Tooltip from '@mui/material/Tooltip'
 
 import useApi from '../../hooks/useApi'
 import useDebounce from '../../hooks/useDebounce'
-import useOrganizations from '../../hooks/useOrganizations'
 import useAccount from '../../hooks/useAccount'
-import { isUserMemberOfOrganization } from '../../utils/organizations'
 
 import { TypesOrgUserLookupResponse, TypesUser } from '../../api/api'
 
@@ -63,9 +61,8 @@ const UserSearchModal: FC<UserSearchModalProps> = ({
   // Get the debounced search query to avoid excessive API calls
   const debouncedSearchQuery = useDebounce(searchQuery, 300)
 
-  // Get the searchUsers function from useOrganizations hook
-  const { searchUsers } = useOrganizations()
   const account = useAccount()
+  const { searchUsers } = account.organizationTools
   const api = useApi()
   
   // Check if a user is already a member of the organization

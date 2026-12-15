@@ -75,6 +75,9 @@ const embedToken = (() => {
 // The embed token, for URLs the page cannot attach a header to (an iframe src).
 export const getEmbedAccessToken = (): string | null => embedToken
 
+// The generated client outside React, for reads started before any component mounts.
+export const getApiClientSingleton = () => apiClientSingleton.api
+
 if (embedToken) {
   const authValue = `Bearer ${embedToken}`
   axios.defaults.headers.common['Authorization'] = authValue

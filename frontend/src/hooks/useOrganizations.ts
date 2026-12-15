@@ -1,5 +1,6 @@
 import { useState, useCallback, useEffect, useMemo, useRef } from 'react'
-import { TypesOrganization, TypesOrganizationMembership, TypesTeam, TypesCreateTeamRequest, TypesUpdateTeamRequest, TypesOrganizationRole, TypesAccessGrant, TypesCreateAccessGrantRequest, TypesUserSearchResponse } from '../api/api'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { TypesOrganization, TypesTeam, TypesCreateTeamRequest, TypesUpdateTeamRequest, TypesOrganizationRole, TypesAccessGrant, TypesCreateAccessGrantRequest, TypesUserSearchResponse } from '../api/api'
 import useApi from './useApi'
 import useSnackbar from './useSnackbar'
 import useRouter from './useRouter'
@@ -12,12 +13,38 @@ import {
   orgLandingRoute,
   resolveOrgAccess,
 } from '../utils/organizations'
+import {
+  organizationDetailQueryKey,
+  organizationsQueryKey,
+  organizationsQueryKeyRoot,
+  orgMembersQueryKey,
+  orgRolesQueryKey,
+  orgTeamsQueryKey,
+} from '../services/orgService'
 
 export interface IOrganizationTools {
+  /** The signed-in user's orgs, each carrying the caller's `member` and `viewer_role`. */
   organizations: TypesOrganization[],
-  loading: boolean,
+  /** The list request has settled (succeeded or failed) for the current user. */
   initialized: boolean,
+  /**
+   * The list request has succeeded for the current user. A failed list means
+   * "unknown", never "no orgs": only a loaded list may drive onboarding,
+   * org-picker or stale-org redirects.
+   */
+  listLoaded: boolean,
+  /**
+   * The list has never loaded for the current user and its last request
+   * failed (not retrying right now). Surfaces that need the list show an
+   * error with a retry (`loadOrganizations`) instead of waiting forever.
+   */
+  listFailed: boolean,
   orgID: string,
+  /**
+   * The URL's org, available as soon as the list resolves it. It has no
+   * memberships/roles/teams: load those with useOrganizationMembers /
+   * useOrganizationRoles / useOrganizationTeams where they are shown.
+   */
   organization?: TypesOrganization,
   // Access grants state
   appAccessGrants: TypesAccessGrant[],
@@ -27,7 +54,6 @@ export interface IOrganizationTools {
   createOrganization: (org: TypesOrganization) => Promise<TypesOrganization | null>,
   updateOrganization: (id: string, org: TypesOrganization) => Promise<boolean>,
   deleteOrganization: (id: string) => Promise<boolean>,
-  loadOrganization: (id: string) => Promise<void>,
   // Organization member management methods
   addMemberToOrganization: (organizationId: string, userReference: string, role?: string) => Promise<boolean>,
   deleteMemberFromOrganization: (organizationId: string, userId: string) => Promise<boolean>,
@@ -52,8 +78,9 @@ export interface IOrganizationTools {
 // Default implementation
 export const defaultOrganizationTools: IOrganizationTools = {
   organizations: [],
-  loading: false,
   initialized: false,
+  listLoaded: false,
+  listFailed: false,
   orgID: '',
   organization: undefined,
   appAccessGrants: [],
@@ -62,7 +89,6 @@ export const defaultOrganizationTools: IOrganizationTools = {
   createOrganization: async () => null,
   updateOrganization: async () => false,
   deleteOrganization: async () => false,
-  loadOrganization: async () => {},
   // Organization member management methods
   addMemberToOrganization: async () => false,
   deleteMemberFromOrganization: async () => false,
@@ -84,21 +110,32 @@ export const defaultOrganizationTools: IOrganizationTools = {
   deleteAppAccessGrant: async () => false,
 }
 
+const NO_ORGANIZATIONS: TypesOrganization[] = []
+
+const sortOrganizations = (orgs: TypesOrganization[]) =>
+  [...orgs].sort((a, b) => {
+    const aName = (a.display_name || a.name || '').toLowerCase()
+    const bName = (b.display_name || b.name || '').toLowerCase()
+    return aName.localeCompare(bName)
+  })
+
 /*
 
   WARNING: you cannot use `useAccount` inside this hook
   because this hook is used inside `useAccount`
-  
+
+  `userId` is the signed-in user, or '' while signed out / not yet known. The
+  org list loads as soon as it is set and is cached per user. Nothing here
+  reads any org's roster: the list carries the caller's own role, which is
+  all startup needs.
+
 */
-export default function useOrganizations(): IOrganizationTools {
+export default function useOrganizations(userId: string = ''): IOrganizationTools {
   const api = useApi()
   const snackbar = useSnackbar()
   const router = useRouter()
-  const [loading, setLoading] = useState<boolean>(false)
-  const [organizations, setOrganizations] = useState<TypesOrganization[]>([])
-  const [organization, setOrganization] = useState<TypesOrganization>()
-  const [initialized, setInitialized] = useState(false)
-  
+  const queryClient = useQueryClient()
+
   // State for app access grants
   const [appAccessGrants, setAppAccessGrants] = useState<TypesAccessGrant[]>([])
   const [loadingAccessGrants, setLoadingAccessGrants] = useState<boolean>(false)
@@ -106,22 +143,100 @@ export default function useOrganizations(): IOrganizationTools {
   // Extract org_id parameter from router
   const orgID = router.params.org_id || ''
 
-  // Orgs the API has refused us this session. Remembered so recovery can't
-  // ping-pong between two orgs that both answer 403.
+  // Orgs the API has refused the current user. Recovery never picks one as
+  // its target, so it can't ping-pong between two orgs that both answer 403.
   const inaccessibleOrgsRef = useRef<Set<string>>(new Set())
+  // The detail refusal already acted on (org id + error time): each refused
+  // request is handled once, and a new refusal after re-entering the org is
+  // handled again.
+  const handledRefusalRef = useRef('')
+  useEffect(() => {
+    inaccessibleOrgsRef.current = new Set()
+    handledRefusalRef.current = ''
+  }, [userId])
 
-  // Whether GET /organizations has ever actually succeeded. `initialized` is
-  // set in loadOrganizations' `finally`, so it is equally true after a failed
-  // list load — and an empty `organizations` then means "we don't know", not
-  // "you have no orgs". Only a successful load licenses us to conclude the
-  // URL's org isn't ours.
-  const orgListLoadedRef = useRef(false)
+  const listQuery = useQuery({
+    queryKey: organizationsQueryKey(userId),
+    queryFn: async () => {
+      const result = await api.getApiClient().v1OrganizationsList()
+      return sortOrganizations(result.data ?? [])
+    },
+    enabled: !!userId,
+    // A failed list is reported at once and treated as unknown; retrying
+    // with backoff would only hold startup and redirects back for seconds.
+    retry: false,
+  })
+  const organizations = listQuery.data ?? NO_ORGANIZATIONS
+  // Data only exists once a list request has succeeded for this user, and a
+  // later failed refetch keeps it, so this has the "has ever loaded" meaning
+  // stale-org recovery needs.
+  const listLoaded = listQuery.data !== undefined
+  const initialized = listQuery.isFetched
+  const listFailed = !listLoaded && listQuery.isError && !listQuery.isFetching
+
+  useEffect(() => {
+    if (!listQuery.error) return
+    console.error(listQuery.error)
+    snackbar.error(extractErrorMessage(listQuery.error) || 'Error loading organizations')
+  }, [listQuery.errorUpdatedAt])
+
+  // The URL org, resolved from the list by id or slug. This is all Projects
+  // and other org-scoped pages need to start their own requests.
+  const listEntry = orgID
+    ? organizations.find((org) => org.id === orgID || org.name === orgID)
+    : undefined
+  const canonicalOrgId = listEntry?.id || ''
+
+  // Re-read the selected org on its own. It is not on any page's critical
+  // path; it refreshes the org's fields and notices a membership revoked or
+  // an org deleted since the list loaded (403/404).
+  const detailQuery = useQuery({
+    queryKey: organizationDetailQueryKey(userId, canonicalOrgId),
+    queryFn: async () => {
+      const result = await api.getApiClient().v1OrganizationsDetail(canonicalOrgId)
+      return result.data
+    },
+    enabled: !!userId && !!canonicalOrgId,
+    retry: false,
+  })
+  const detailDenied = !!detailQuery.error && isOrgAccessDeniedError(detailQuery.error)
+
+  const organization = useMemo(() => {
+    if (!listEntry || detailDenied) return undefined
+    const detail = detailQuery.data
+    if (!detail || detail.id !== listEntry.id) return listEntry
+    // The detail row is fresher, but only the list knows the caller's role.
+    return {
+      ...listEntry,
+      ...detail,
+      member: listEntry.member,
+      viewer_role: listEntry.viewer_role,
+      project_count: listEntry.project_count,
+    }
+  }, [listEntry, detailQuery.data, detailDenied])
+
+  // Refetch the list (and selected-org detail) for whoever is signed in.
+  // Keyed on the prefix so callers never hold a stale user id.
+  const loadOrganizations = useCallback(async () => {
+    await queryClient.invalidateQueries({ queryKey: organizationsQueryKeyRoot })
+  }, [queryClient])
+
+  // Roster data is shown on People/Teams/access surfaces; refresh whatever of
+  // it is in use after a change. Member changes can also change the caller's
+  // own role, which lives on the list.
+  const refreshRoster = useCallback(async (organizationId: string) => {
+    await Promise.all([
+      queryClient.invalidateQueries({ queryKey: orgMembersQueryKey(organizationId) }),
+      queryClient.invalidateQueries({ queryKey: orgRolesQueryKey(organizationId) }),
+      queryClient.invalidateQueries({ queryKey: orgTeamsQueryKey(organizationId) }),
+    ])
+  }, [queryClient])
 
   // Leave an org we can't use. Called both when the org list says the URL org
   // isn't ours and when the org detail request answers 403/404. Sends the user
   // to a real org where possible, otherwise to the org picker, so they end up
   // somewhere usable instead of on a page that only produces failing requests.
-  const recoverFromInaccessibleOrg = useCallback((
+  const recoverFromInaccessibleOrg = (
     inaccessibleOrgRef: string,
     fallbackOrgSlug?: string,
   ) => {
@@ -138,166 +253,7 @@ export default function useOrganizations(): IOrganizationTools {
     // No usable org at all — don't bounce off the picker we're already on.
     if (router.name === 'orgs') return
     router.navigate('orgs')
-  }, [organizations, router])
-
-  // Load a single organization with all its details
-  const loadOrganization = async (id: string) => {
-    setLoading(true)
-    try {
-      const [orgResult, membersResult, rolesResult, teamsResult] = await Promise.all([
-        api.getApiClient().v1OrganizationsDetail(id),
-        api.getApiClient().v1OrganizationsMembersDetail(id),
-        api.getApiClient().v1OrganizationsRolesDetail(id),
-        api.getApiClient().v1OrganizationsTeamsDetail(id),
-      ])
-
-      // Fetch team memberships in parallel for each team
-      const teamsWithMemberships = await Promise.all(
-        teamsResult.data.map(async (team) => {
-          try {
-            // Only fetch members if team has an ID
-            if (team.id) {
-              const teamMembersResult = await api.getApiClient().v1OrganizationsTeamsMembersDetail(id, team.id)
-
-              // Sort team members by name in a case-insensitive manner
-              const sortedTeamMembers = [...teamMembersResult.data].sort((a, b) => {
-                // Handle any type issues by casting to any
-                const aUser = a.user as any
-                const bUser = b.user as any
-
-                // Get the name from FullName, fullName, or email as fallback
-                const aName = ((aUser?.full_name || aUser?.full_name  || a.user?.email || '')).toLowerCase()
-                const bName = ((bUser?.full_name || bUser?.full_name || b.user?.email || '')).toLowerCase()
-
-                return aName.localeCompare(bName)
-              })
-
-              return {
-                ...team,
-                memberships: sortedTeamMembers
-              }
-            }
-            // Return team with empty memberships if no ID
-            return {
-              ...team,
-              memberships: []
-            }
-          } catch (error) {
-            console.error(`Error loading members for team ${team.id || 'unknown'}:`, error)
-            return {
-              ...team,
-              memberships: []
-            }
-          }
-        })
-      )
-
-      // Sort organization members by name in a case-insensitive manner
-      const sortedOrgMembers = [...membersResult.data].sort((a, b) => {
-        // Handle any type issues by casting to any
-        const aUser = a.user as any
-        const bUser = b.user as any
-
-        // Get the name from FullName, fullName, or email as fallback
-        const aName = ((aUser?.full_name || aUser?.full_name || a.user?.email || '')).toLowerCase()
-        const bName = ((bUser?.full_name || bUser?.full_name || b.user?.email || '')).toLowerCase()
-
-        return aName.localeCompare(bName)
-      })
-
-      // Create a complete organization object with all details
-      const completeOrg = {
-        ...orgResult.data,
-        memberships: sortedOrgMembers,
-        roles: rolesResult.data,
-        teams: teamsWithMemberships
-      }
-
-      inaccessibleOrgsRef.current.delete(id)
-      setOrganization(completeOrg)
-    } catch (error) {
-      console.error(`Error loading organization ${id}:`, error)
-
-      // 403 (not a member) and 404 (org gone) both mean this org is not usable
-      // by us — most often because a stale `selected_org` from a previously
-      // signed-in user on this browser put us here. Forget it and leave, rather
-      // than sitting on a page that fires failing requests forever.
-      if (isOrgAccessDeniedError(error)) {
-        setOrganization(undefined)
-        clearSelectedOrg()
-        recoverFromInaccessibleOrg(id)
-        return
-      }
-
-      const errorMessage = extractErrorMessage(error)
-      snackbar.error(errorMessage || `Error loading organization details`)
-      // For other errors (401, 500, network errors), keep the current org state
-      // so the user can retry or wait for auth to recover
-    } finally {
-      setLoading(false)
-    }
   }
-
-  // this is called by the top level account context once we have a login
-  // so - we can know that when 'initialized' is true, we have a user
-  const loadOrganizations = useCallback(async () => {
-    setLoading(true)
-    try {
-      const result = await api.getApiClient().v1OrganizationsList()
-
-      // Fetch members for each organization in parallel
-      const orgsWithMembers = await Promise.all(result.data.map(async (org) => {
-        try {
-          // Only fetch members if org has an ID
-          if (org.id) {
-            // Call the API to get members for this organization
-            const membersResult = await api.getApiClient().v1OrganizationsMembersDetail(org.id)
-
-            // Sort organization members by name in a case-insensitive manner
-            const sortedMembers = [...membersResult.data].sort((a, b) => {
-              // Handle any type issues by casting to any
-              const aUser = a.user as any
-              const bUser = b.user as any
-
-              // Get the name from FullName, fullName, or email as fallback
-              const aName = ((aUser?.FullName || aUser?.fullName || a.user?.email || '')).toLowerCase()
-              const bName = ((bUser?.FullName || bUser?.fullName || b.user?.email || '')).toLowerCase()
-
-              return aName.localeCompare(bName)
-            })
-
-            // Create a new object with the members field populated
-            return {
-              ...org,
-              memberships: sortedMembers
-            }
-          }
-          return org
-        } catch (error) {
-          console.error(`Error fetching members for organization ${org.id}:`, error)
-          // Return the original org if there was an error fetching members
-          return org
-        }
-      }))
-
-      // Sort organizations by display_name (or name if display_name is not available)
-      const sortedOrgs = [...orgsWithMembers].sort((a, b) => {
-        const aName = (a.display_name || a.name || '').toLowerCase()
-        const bName = (b.display_name || b.name || '').toLowerCase()
-        return aName.localeCompare(bName)
-      })
-
-      setOrganizations(sortedOrgs)
-      orgListLoadedRef.current = true
-    } catch (error) {
-      console.error(error)
-      const errorMessage = extractErrorMessage(error)
-      snackbar.error(errorMessage || 'Error loading organizations')
-    } finally {
-      setLoading(false)
-      setInitialized(true)
-    }
-  }, [])
 
   const createOrganization = useCallback(async (org: TypesOrganization) => {
     try {
@@ -360,7 +316,7 @@ export default function useOrganizations(): IOrganizationTools {
       } else {
         snackbar.success('Member added')
       }
-      await loadOrganization(organizationId)
+      await Promise.all([refreshRoster(organizationId), loadOrganizations()])
       return true
     } catch (error) {
       console.error(error)
@@ -388,7 +344,7 @@ export default function useOrganizations(): IOrganizationTools {
         await api.getApiClient().v1OrganizationsMembersDelete(organizationId, userId)
         snackbar.success('Member removed')
       }
-      await loadOrganization(organizationId)
+      await Promise.all([refreshRoster(organizationId), loadOrganizations()])
       return true
     } catch (error) {
       console.error(error)
@@ -396,7 +352,7 @@ export default function useOrganizations(): IOrganizationTools {
       snackbar.error(errorMessage || 'Error removing member')
       return false
     }
-  }, [api, loadOrganization, snackbar])
+  }, [api, refreshRoster, loadOrganizations, snackbar])
 
   const createTeam = useCallback(async (organizationId: string, team: TypesTeam) => {
     if (!organizationId) {
@@ -411,7 +367,7 @@ export default function useOrganizations(): IOrganizationTools {
       }
       await api.getApiClient().v1OrganizationsTeamsCreate(organizationId, request)
       snackbar.success('Team created')
-      await loadOrganization(organizationId)
+      await refreshRoster(organizationId)
       return true
     } catch (error) {
       console.error(error)
@@ -446,7 +402,7 @@ export default function useOrganizations(): IOrganizationTools {
       // Use the provided ownerId instead of getting it from the account context
       if (!ownerId) {
         snackbar.info('Team created, but could not add owner as a member because owner ID is not provided')
-        await loadOrganization(organizationId)
+        await refreshRoster(organizationId)
         return true
       }
 
@@ -480,7 +436,7 @@ export default function useOrganizations(): IOrganizationTools {
       }
 
       snackbar.success('Team created and owner has been added as an admin')
-      await loadOrganization(organizationId)
+      await refreshRoster(organizationId)
       return true
     } catch (error) {
       console.error(error)
@@ -488,7 +444,7 @@ export default function useOrganizations(): IOrganizationTools {
       snackbar.error(errorMessage || 'Error creating team with creator')
       return false
     }
-  }, [api, loadOrganization, snackbar])
+  }, [api, refreshRoster, loadOrganizations, snackbar])
 
   const updateTeam = useCallback(async (organizationId: string, teamId: string, team: TypesTeam) => {
     if (!organizationId) {
@@ -502,7 +458,7 @@ export default function useOrganizations(): IOrganizationTools {
       }
       await api.getApiClient().v1OrganizationsTeamsUpdate(organizationId, teamId, request)
       snackbar.success('Team updated')
-      await loadOrganization(organizationId)
+      await refreshRoster(organizationId)
       return true
     } catch (error) {
       console.error(error)
@@ -521,7 +477,7 @@ export default function useOrganizations(): IOrganizationTools {
     try {
       await api.getApiClient().v1OrganizationsTeamsDelete(organizationId, teamId)
       snackbar.success('Team deleted')
-      await loadOrganization(organizationId)
+      await refreshRoster(organizationId)
       return true
     } catch (error) {
       console.error(error)
@@ -545,7 +501,7 @@ export default function useOrganizations(): IOrganizationTools {
 
       await api.getApiClient().v1OrganizationsTeamsMembersCreate(organizationId, teamId, request)
       snackbar.success('Member added to team')
-      await loadOrganization(organizationId)
+      await refreshRoster(organizationId)
       return true
     } catch (error) {
       console.error(error)
@@ -553,7 +509,7 @@ export default function useOrganizations(): IOrganizationTools {
       snackbar.error(errorMessage || 'Error adding member to team')
       return false
     }
-  }, [api, loadOrganization, snackbar])
+  }, [api, refreshRoster, loadOrganizations, snackbar])
 
   // Remove a member from a team
   const removeTeamMember = useCallback(async (organizationId: string, teamId: string, userId: string) => {
@@ -566,7 +522,7 @@ export default function useOrganizations(): IOrganizationTools {
       // Use the delete method from the useApi hook
       await api.delete(`/api/v1/organizations/${organizationId}/teams/${teamId}/members/${userId}`)
       snackbar.success('Member removed from team')
-      await loadOrganization(organizationId)
+      await refreshRoster(organizationId)
       return true
     } catch (error) {
       console.error(error)
@@ -616,7 +572,7 @@ export default function useOrganizations(): IOrganizationTools {
       await api.getApiClient().v1OrganizationsMembersUpdate(organizationId, userId, request)
 
       // Reload the organization to get the updated memberships
-      await loadOrganization(organizationId)
+      await Promise.all([refreshRoster(organizationId), loadOrganizations()])
 
       return true
     } catch (error) {
@@ -625,7 +581,7 @@ export default function useOrganizations(): IOrganizationTools {
       snackbar.error(errorMessage || 'Error updating member role')
       return false
     }
-  }, [api, snackbar, loadOrganization])
+  }, [api, snackbar, refreshRoster, loadOrganizations])
 
   // App access grants methods
   const listAppAccessGrants = useCallback(async (appId: string): Promise<TypesAccessGrant[]> => {
@@ -695,42 +651,55 @@ export default function useOrganizations(): IOrganizationTools {
     }
   }, [api, snackbar])
 
-  // Effect to load organization when orgIdParam changes
+  // The URL names an org the list doesn't contain: it was deleted, our
+  // membership was revoked, or (the common case) a `selected_org` left in
+  // localStorage by a previous user on this browser. Leave it rather than sit
+  // on a page that only produces 403s. Only a successfully loaded list can
+  // say so; a failed one says nothing.
   useEffect(() => {
-    if(!orgID) {
-      setOrganization(undefined)
-      return
-    }
-
-    if (!initialized) return
-
-    const useOrg = organizations.find((org) => org.id === orgID || org.name === orgID)
-    if (useOrg?.id) {
-      loadOrganization(useOrg.id)
-      return
-    }
-
-    // The URL names an org the API didn't list for us. Previously we just
-    // cleared the org and stayed put, which left the page (and every component
-    // reading org_id straight off the router) hammering the API with 403s and
-    // rendered the org switcher blank.
+    if (!orgID || canonicalOrgId) return
     const resolution = resolveOrgAccess({
       orgID,
       organizations,
-      orgListLoaded: orgListLoadedRef.current,
+      orgListLoaded: listLoaded,
       routeName: router.name,
     })
     if (resolution.status !== 'inaccessible') return
 
-    setOrganization(undefined)
     clearSelectedOrg()
     recoverFromInaccessibleOrg(orgID, resolution.fallbackOrgSlug)
-  }, [orgID, initialized, organizations, router.name])
+  }, [orgID, canonicalOrgId, listLoaded, listQuery.dataUpdatedAt, router.name])
+
+  useEffect(() => {
+    if (detailQuery.data?.id) inaccessibleOrgsRef.current.delete(detailQuery.data.id)
+  }, [detailQuery.dataUpdatedAt])
+
+  // The list said the org was ours but the org itself now refuses us (403) or
+  // is gone (404). Forget it, leave, and refresh the list so it drops out.
+  // Any other failure (401, 500, network) keeps the user in place to retry.
+  useEffect(() => {
+    const error = detailQuery.error
+    if (!error || !canonicalOrgId) return
+    console.error(`Error loading organization ${canonicalOrgId}:`, error)
+    if (isOrgAccessDeniedError(error)) {
+      // Leave once per refusal. Refresh only the list: re-requesting the
+      // refused detail would fail again and recover again in a loop.
+      const refusal = `${canonicalOrgId}:${detailQuery.errorUpdatedAt}`
+      if (handledRefusalRef.current === refusal) return
+      handledRefusalRef.current = refusal
+      clearSelectedOrg()
+      recoverFromInaccessibleOrg(canonicalOrgId)
+      queryClient.invalidateQueries({ queryKey: organizationsQueryKey(userId), exact: true })
+      return
+    }
+    snackbar.error(extractErrorMessage(error) || 'Error loading organization details')
+  }, [detailQuery.errorUpdatedAt, canonicalOrgId])
 
   return {
     organizations,
-    loading,
     initialized,
+    listLoaded,
+    listFailed,
     orgID,
     organization,
     // Access grants state
@@ -741,7 +710,6 @@ export default function useOrganizations(): IOrganizationTools {
     createOrganization,
     updateOrganization,
     deleteOrganization,
-    loadOrganization,
     // Org member methods
     addMemberToOrganization,
     deleteMemberFromOrganization,

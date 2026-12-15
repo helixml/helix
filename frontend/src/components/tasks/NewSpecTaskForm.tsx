@@ -66,6 +66,7 @@ import {
   saveSpecTaskSandboxRuntimePreference,
 } from "../../utils/specTaskSandboxRuntime";
 import { DEFAULT_SANDBOX_PRESET, defaultSandboxResourceOverrides } from "../../constants/sandboxPresets";
+import { NO_MEMBERS, useOrganizationMembers } from "../../services/orgService";
 
 function humanAttachmentSize(n: number): string {
   if (n >= 1024 * 1024) return `${(n / 1024 / 1024).toFixed(1)} MB`;
@@ -236,8 +237,9 @@ const NewSpecTaskForm: React.FC<NewSpecTaskFormProps> = ({
   const [assigneeAnchorEl, setAssigneeAnchorEl] =
     useState<HTMLElement | null>(null);
 
-  const orgMembers =
-    account.organizationTools.organization?.memberships || [];
+  const { data: orgMembers = NO_MEMBERS } = useOrganizationMembers(
+    account.organizationTools.organization?.id || "",
+  );
   const currentUserId = account.user?.id;
 
   // Pre-fill with current user once known. Don't overwrite a user choice

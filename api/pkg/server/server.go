@@ -1031,7 +1031,7 @@ func (apiServer *HelixAPIServer) ListenAndServe(ctx context.Context, _ *system.C
 	}
 	// Security headers go on the application router only, not around the
 	// vhost proxy: customer web services and previews set their own.
-	appHandler := securityHeadersMiddleware(apiServer.Cfg.WebServer.URL, apiServer.Cfg.WebServer.HSTSMaxAge, cleanWebSearchBasePath(apiServer.router))
+	appHandler := securityHeadersMiddleware(apiServer.Cfg.WebServer.URL, apiServer.Cfg.WebServer.HSTSMaxAge, serverTimingMiddleware(cleanWebSearchBasePath(apiServer.router)))
 	var handler http.Handler = NewVHostMiddleware(vhostCfg, apiServer, appHandler)
 
 	// Request audit trail: one durable record per request, wrapped around the

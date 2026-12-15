@@ -21,6 +21,11 @@ const mocks = vi.hoisted(() => ({
   desktopSessionEffects: [] as string[],
 }));
 
+// Org members are read through React Query; this test doesn't exercise them.
+vi.mock("../../services/orgService", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../services/orgService")>()),
+  useOrganizationMembers: () => ({ data: undefined, isLoading: false }),
+}));
 vi.mock("react-resizable-panels", () => ({
   Group: ({ children }: { children: React.ReactNode }) => <div>{children}</div>,
   Separator: () => <div />,

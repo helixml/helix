@@ -1,8 +1,20 @@
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import useApi from '../hooks/useApi';
-import type { TypesOrganization, TypesOrganizationMembership } from '../api/api';
+import type { TypesOrganization, TypesOrganizationMembership, TypesRole, TypesTeam, TypesUser } from '../api/api';
 
-export const orgListQueryKey = () => ["orgs"];
+// The signed-in user's org list (GET /organizations). Scoped by user id so a
+// sign-out/sign-in on the same tab can never serve the previous user's list.
+export const organizationsQueryKeyRoot = ["organizations"];
+export const organizationsQueryKey = (userId: string) => ["organizations", userId];
+
+// The selected org's own row (GET /organizations/{id}). Scoped by user id for
+// the same reason; used to notice a membership revoked since the list loaded.
+export const organizationDetailQueryKey = (userId: string, orgId: string) => [
+  "organizations",
+  userId,
+  "detail",
+  orgId,
+];
 
 export const orgQueryNameKey = (name: string) => [
   "org",
@@ -55,11 +67,25 @@ export const orgUsageQueryKey = (
   sessionOffset,
 ];
 
+// Org roster queries. Roster keys hold only org-wide data and are only ever
+// enabled for an org id taken from the signed-in user's own org list, so a
+// different user can't read another user's cached roster through them.
 export const orgMembersQueryKey = (id: string) => ["org", id, "members"];
+export const orgRolesQueryKey = (id: string) => ["org", id, "roles"];
+export const orgTeamsQueryKey = (id: string) => ["org", id, "teams"];
 
-// Live members list with presence (`online`). The account context loads
-// memberships once per org switch; surfaces that show who is online poll this
-// instead so a colleague opening or closing Helix shows within a minute.
+// Stable empty roster, so `data = NO_MEMBERS` defaults don't change identity
+// on every render while the members are still loading.
+export const NO_MEMBERS: TypesOrganizationMembership[] = [];
+
+const memberSortName = (member: { user?: TypesUser }) =>
+  (member.user?.full_name || member.user?.email || '').toLowerCase();
+
+export const sortMembersByName = <T extends { user?: TypesUser }>(members: T[]): T[] =>
+  [...members].sort((a, b) => memberSortName(a).localeCompare(memberSortName(b)));
+
+// Members of one org, sorted by name, with presence (`online`). Loaded only
+// by surfaces that show or pick people; nothing at app start depends on it.
 export function useOrganizationMembers(
   id: string,
   options?: { enabled?: boolean; refetchInterval?: number | false },
@@ -69,10 +95,46 @@ export function useOrganizationMembers(
     queryKey: orgMembersQueryKey(id),
     queryFn: async () => {
       const result = await api.getApiClient().v1OrganizationsMembersDetail(id);
-      return (result.data ?? []) as TypesOrganizationMembership[];
+      return sortMembersByName((result.data ?? []) as TypesOrganizationMembership[]);
     },
     enabled: !!id && (options?.enabled ?? true),
     refetchInterval: options?.refetchInterval,
+  });
+}
+
+export function useOrganizationRoles(id: string, options?: { enabled?: boolean }) {
+  const api = useApi();
+  return useQuery({
+    queryKey: orgRolesQueryKey(id),
+    queryFn: async () => {
+      const result = await api.getApiClient().v1OrganizationsRolesDetail(id);
+      return (result.data ?? []) as TypesRole[];
+    },
+    enabled: !!id && (options?.enabled ?? true),
+  });
+}
+
+// Teams of one org, each with its sorted members. A team whose member read
+// fails still renders, with no members, rather than hiding every team.
+export function useOrganizationTeams(id: string, options?: { enabled?: boolean }) {
+  const api = useApi();
+  return useQuery({
+    queryKey: orgTeamsQueryKey(id),
+    queryFn: async (): Promise<TypesTeam[]> => {
+      const client = api.getApiClient();
+      const teams = (await client.v1OrganizationsTeamsDetail(id)).data ?? [];
+      return Promise.all(teams.map(async (team) => {
+        if (!team.id) return { ...team, memberships: [] };
+        try {
+          const members = (await client.v1OrganizationsTeamsMembersDetail(id, team.id)).data ?? [];
+          return { ...team, memberships: sortMembersByName(members) };
+        } catch (error) {
+          console.error(`Error loading members for team ${team.id}:`, error);
+          return { ...team, memberships: [] };
+        }
+      }));
+    },
+    enabled: !!id && (options?.enabled ?? true),
   });
 }
 
@@ -121,7 +183,7 @@ export function useCreateOrg() {
       return response.data
     },
     onSuccess: (data) => {
-      queryClient.invalidateQueries({ queryKey: orgListQueryKey() })
+      queryClient.invalidateQueries({ queryKey: organizationsQueryKeyRoot })
       if (data.id) {
         queryClient.invalidateQueries({ queryKey: getOrgByIdQueryKey(data.id) })
       }
@@ -143,7 +205,7 @@ export function useDeleteOrg() {
       return response.data
     },
     onSuccess: (_, id) => {
-      queryClient.invalidateQueries({ queryKey: orgListQueryKey() })
+      queryClient.invalidateQueries({ queryKey: organizationsQueryKeyRoot })
       queryClient.removeQueries({ queryKey: getOrgByIdQueryKey(id) })
     },
   })

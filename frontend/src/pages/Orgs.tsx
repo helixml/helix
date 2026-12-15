@@ -5,6 +5,7 @@ import Container from '@mui/material/Container'
 
 import Page from '../components/system/Page'
 import OrgsTable from '../components/orgs/OrgsTable'
+import LoadErrorAlert from '../components/orgs/LoadErrorAlert'
 import EditOrgWindow from '../components/orgs/EditOrgWindow'
 import DeleteConfirmWindow from '../components/widgets/DeleteConfirmWindow'
 
@@ -69,13 +70,19 @@ const Orgs: FC = () => {
       }
     >
       <Container maxWidth="lg" sx={{ mt: 4 }}>
-        <OrgsTable
-          data={account.organizationTools.organizations}
-          userID={account.user?.id}
-          onEdit={handleEdit}
-          onDelete={handleDelete}
-          loading={account.organizationTools.loading}
-        />
+        {account.organizationTools.listFailed ? (
+          <LoadErrorAlert
+            message="Couldn't load your organizations."
+            onRetry={() => account.organizationTools.loadOrganizations()}
+          />
+        ) : (
+          <OrgsTable
+            data={account.organizationTools.organizations}
+            onEdit={handleEdit}
+            onDelete={handleDelete}
+            loading={!account.organizationTools.listLoaded}
+          />
+        )}
       </Container>
 
       <EditOrgWindow

@@ -1,4 +1,4 @@
-import React, { FC, useState, useEffect } from 'react'
+import React, { FC, useState } from 'react'
 import Container from '@mui/material/Container'
 import Box from '@mui/material/Box'
 import Typography from '@mui/material/Typography'
@@ -14,7 +14,9 @@ import useAccount from '../hooks/useAccount'
 import useRouter from '../hooks/useRouter'
 import useSnackbar from '../hooks/useSnackbar'
 
-import { TypesOrganizationMembership, TypesTeamMembership, TypesTeam, TypesUser } from '../api/api'
+import { TypesOrganizationMembership, TypesTeamMembership, TypesUser } from '../api/api'
+import { useOrganizationTeams } from '../services/orgService'
+import LoadErrorAlert from '../components/orgs/LoadErrorAlert'
 
 // Team People page that lists and manages team members
 const TeamPeople: FC = () => {
@@ -30,22 +32,13 @@ const TeamPeople: FC = () => {
   // State for the user search modal
   const [searchModalOpen, setSearchModalOpen] = useState(false)
   
-  // State for the current team
-  const [currentTeam, setCurrentTeam] = useState<TypesTeam | undefined>()
-
   // Extract org_id and team_id parameters from router
   const orgId = router.params.org_id
   const teamId = router.params.team_id
 
   const organization = account.organizationTools.organization
-  
-  // Find the current team in the organization's teams array
-  useEffect(() => {
-    if (account.organizationTools.organization?.teams && teamId) {
-      const team = account.organizationTools.organization.teams.find(t => t.id === teamId)
-      setCurrentTeam(team)
-    }
-  }, [account.organizationTools.organization, teamId])
+  const { data: teams, isLoading: teamsLoading, isError: teamsFailed, refetch: refetchTeams } = useOrganizationTeams(organization?.id || '')
+  const currentTeam = teamId ? teams?.find(t => t.id === teamId) : undefined
 
   // Handler for opening the search modal
   const handleAdd = () => {
@@ -109,6 +102,17 @@ const TeamPeople: FC = () => {
 
   if(!account.user) return null
   if(!organization) return null
+  if(teamsFailed && !teams) {
+    return (
+      <Page orgBreadcrumbs={true}>
+        <Container maxWidth="xl">
+          <Box sx={{ mt: 3 }}>
+            <LoadErrorAlert message="Couldn't load this team." onRetry={() => refetchTeams()} />
+          </Box>
+        </Container>
+      </Page>
+    )
+  }
   if(!currentTeam) return null
 
   return (
@@ -146,13 +150,13 @@ const TeamPeople: FC = () => {
             <MembersTable
               data={currentTeam.memberships}
               onDelete={handleDelete}
-              loading={account.organizationTools.loading}
+              loading={teamsLoading}
               showRoles={false}
               isOrgAdmin={isOrgOwner}
             />
           ) : (
             <Typography variant="body1" color="text.secondary" align="center">
-              {account.organizationTools.loading ? 'Loading team members...' : 'No team members found'}
+              {teamsLoading ? 'Loading team members...' : 'No team members found'}
             </Typography>
           )}
         </Box>

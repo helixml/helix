@@ -1,11 +1,16 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { renderHook, waitFor, act } from '@testing-library/react'
+import { createElement, type ReactNode } from 'react'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 
 // Mutable state for mock factories (vi.mock is hoisted above imports)
-const mockRouterState = { name: 'home' }
+const mockRouterState = { name: 'home', meta: {} as Record<string, any> }
 const mockOrgState = {
   initialized: true,
+  listLoaded: true,
   organizations: [] as any[],
+  organization: undefined as any,
+  userIds: [] as string[],
 }
 
 const mockNavigateReplace = vi.fn()
@@ -67,7 +72,7 @@ vi.mock('../hooks/useRouter', () => ({
   default: () => ({
     name: mockRouterState.name,
     params: {},
-    meta: {},
+    meta: mockRouterState.meta,
     navigate: mockNavigate,
     navigateReplace: mockNavigateReplace,
     setParams: vi.fn(),
@@ -93,17 +98,18 @@ vi.mock('../services/userService', () => ({
 }))
 
 vi.mock('../hooks/useOrganizations', () => ({
-  default: () => ({
+  default: (userId: string) => {
+    mockOrgState.userIds.push(userId)
+    return {
     initialized: mockOrgState.initialized,
+    listLoaded: mockOrgState.listLoaded,
     organizations: mockOrgState.organizations,
-    loading: false,
     orgID: '',
-    organization: undefined,
+    organization: mockOrgState.organization,
     loadOrganizations: mockLoadOrganizations,
     createOrganization: vi.fn(),
     updateOrganization: vi.fn(),
     deleteOrganization: vi.fn(),
-    loadOrganization: vi.fn(),
     addMemberToOrganization: vi.fn(),
     deleteMemberFromOrganization: vi.fn(),
     updateOrganizationMemberRole: vi.fn(),
@@ -120,16 +126,22 @@ vi.mock('../hooks/useOrganizations', () => ({
     deleteAppAccessGrant: vi.fn(),
     appAccessGrants: [],
     loadingAccessGrants: false,
-  }),
+    }
+  },
   defaultOrganizationTools: {
     organizations: [],
-    loading: false,
     initialized: false,
+    listLoaded: false,
     orgID: '',
   },
 }))
 
 import { useAccountContext } from './account'
+import * as orgBotStartup from '../utils/orgBotStartup'
+
+let queryClient = new QueryClient()
+const wrapper = ({ children }: { children: ReactNode }) => createElement(QueryClientProvider, { client: queryClient }, children)
+const renderAccount = () => renderHook(() => useAccountContext(), { wrapper })
 import { SELECTED_ORG_STORAGE_KEY } from '../utils/localStorage'
 
 function setupAuthenticatedUser(overrides: Record<string, any> = {}) {
@@ -148,6 +160,7 @@ function setupAuthenticatedUser(overrides: Record<string, any> = {}) {
 
 function setupUnauthenticated() {
   mockV1AuthAuthenticatedList.mockResolvedValue({ data: { authenticated: false } })
+  mockV1AuthUserList.mockRejectedValue({ response: { status: 401 }, message: 'Not authenticated' })
 }
 
 function setupDefaultApiResponses() {
@@ -171,10 +184,15 @@ function setupDefaultApiResponses() {
 describe('useAccountContext redirect logic', () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    queryClient = new QueryClient()
+    mockRouterState.meta = {}
     localStorage.clear()
     mockRouterState.name = 'home'
     mockOrgState.initialized = true
+    mockOrgState.listLoaded = true
     mockOrgState.organizations = []
+    mockOrgState.organization = undefined
+    mockOrgState.userIds = []
     setupDefaultApiResponses()
   })
 
@@ -182,7 +200,7 @@ describe('useAccountContext redirect logic', () => {
     it('fresh user with no orgs and incomplete onboarding redirects only to /onboarding, never /orgs', async () => {
       setupAuthenticatedUser({ onboarding_completed: false })
 
-      const { result } = renderHook(() => useAccountContext())
+      const { result } = renderAccount()
 
       await waitFor(() => {
         expect(result.current.initialized).toBe(true)
@@ -196,7 +214,7 @@ describe('useAccountContext redirect logic', () => {
       setupAuthenticatedUser({ onboarding_completed: completed })
       mockRouterState.name = 'artifact_viewer'
 
-      const { result } = renderHook(() => useAccountContext())
+      const { result } = renderAccount()
 
       await waitFor(() => {
         expect(result.current.initialized).toBe(true)
@@ -211,7 +229,7 @@ describe('useAccountContext redirect logic', () => {
     it('redirects to /onboarding when onboarding not completed and no orgs', async () => {
       setupAuthenticatedUser({ onboarding_completed: false })
 
-      const { result } = renderHook(() => useAccountContext())
+      const { result } = renderAccount()
 
       await waitFor(() => {
         expect(result.current.initialized).toBe(true)
@@ -224,7 +242,7 @@ describe('useAccountContext redirect logic', () => {
       setupAuthenticatedUser({ onboarding_completed: false })
       mockRouterState.name = 'onboarding'
 
-      const { result } = renderHook(() => useAccountContext())
+      const { result } = renderAccount()
 
       await waitFor(() => {
         expect(result.current.initialized).toBe(true)
@@ -236,7 +254,7 @@ describe('useAccountContext redirect logic', () => {
     it('does not redirect to /onboarding when onboarding is completed', async () => {
       setupAuthenticatedUser({ onboarding_completed: true })
 
-      const { result } = renderHook(() => useAccountContext())
+      const { result } = renderAccount()
 
       await waitFor(() => {
         expect(result.current.initialized).toBe(true)
@@ -249,7 +267,7 @@ describe('useAccountContext redirect logic', () => {
       setupAuthenticatedUser({ onboarding_completed: false })
       mockOrgState.organizations = [{ id: 'org-1', name: 'my-org', member: true }]
 
-      const { result } = renderHook(() => useAccountContext())
+      const { result } = renderAccount()
 
       await waitFor(() => {
         expect(result.current.initialized).toBe(true)
@@ -261,7 +279,7 @@ describe('useAccountContext redirect logic', () => {
     it('does not redirect to /onboarding when user is waitlisted', async () => {
       setupAuthenticatedUser({ waitlisted: true, onboarding_completed: false })
 
-      const { result } = renderHook(() => useAccountContext())
+      const { result } = renderAccount()
 
       await waitFor(() => {
         expect(result.current.initialized).toBe(true)
@@ -276,7 +294,7 @@ describe('useAccountContext redirect logic', () => {
     it('redirects to /orgs when onboarding completed and no org memberships', async () => {
       setupAuthenticatedUser({ onboarding_completed: true })
 
-      const { result } = renderHook(() => useAccountContext())
+      const { result } = renderAccount()
 
       await waitFor(() => {
         expect(result.current.initialized).toBe(true)
@@ -288,7 +306,7 @@ describe('useAccountContext redirect logic', () => {
     it('does not redirect to /orgs when onboarding is not completed (prevents loop)', async () => {
       setupAuthenticatedUser({ onboarding_completed: false })
 
-      const { result } = renderHook(() => useAccountContext())
+      const { result } = renderAccount()
 
       await waitFor(() => {
         expect(result.current.initialized).toBe(true)
@@ -301,7 +319,7 @@ describe('useAccountContext redirect logic', () => {
       setupAuthenticatedUser({ onboarding_completed: true })
       mockRouterState.name = 'orgs'
 
-      const { result } = renderHook(() => useAccountContext())
+      const { result } = renderAccount()
 
       await waitFor(() => {
         expect(result.current.initialized).toBe(true)
@@ -314,7 +332,7 @@ describe('useAccountContext redirect logic', () => {
       setupAuthenticatedUser({ onboarding_completed: true })
       mockOrgState.organizations = [{ id: 'org-1', name: 'my-org', member: true }]
 
-      const { result } = renderHook(() => useAccountContext())
+      const { result } = renderAccount()
 
       await waitFor(() => {
         expect(result.current.initialized).toBe(true)
@@ -330,7 +348,7 @@ describe('useAccountContext redirect logic', () => {
         { id: 'org-2', name: 'org-b', member: false },
       ]
 
-      const { result } = renderHook(() => useAccountContext())
+      const { result } = renderAccount()
 
       await waitFor(() => {
         expect(result.current.initialized).toBe(true)
@@ -344,7 +362,7 @@ describe('useAccountContext redirect logic', () => {
     it('after dismissing onboarding with no orgs, redirects to /orgs', async () => {
       setupAuthenticatedUser({ onboarding_completed: false })
 
-      const { result, rerender } = renderHook(() => useAccountContext())
+      const { result, rerender } = renderAccount()
 
       await waitFor(() => {
         expect(mockNavigateReplace).toHaveBeenCalledWith('onboarding')
@@ -369,7 +387,7 @@ describe('useAccountContext redirect logic', () => {
     it('redirects to /waitlist and blocks onboarding/orgs redirects', async () => {
       setupAuthenticatedUser({ waitlisted: true, onboarding_completed: false })
 
-      const { result } = renderHook(() => useAccountContext())
+      const { result } = renderAccount()
 
       await waitFor(() => {
         expect(result.current.initialized).toBe(true)
@@ -385,7 +403,7 @@ describe('useAccountContext redirect logic', () => {
     it('redirects to /login when not authenticated', async () => {
       setupUnauthenticated()
 
-      const { result } = renderHook(() => useAccountContext())
+      const { result } = renderAccount()
 
       await waitFor(() => {
         expect(result.current.initialized).toBe(true)
@@ -398,7 +416,7 @@ describe('useAccountContext redirect logic', () => {
       setupUnauthenticated()
       mockRouterState.name = 'embed_task'
 
-      const { result } = renderHook(() => useAccountContext())
+      const { result } = renderAccount()
 
       await waitFor(() => {
         expect(result.current.initialized).toBe(true)
@@ -412,8 +430,9 @@ describe('useAccountContext redirect logic', () => {
     it('does not redirect to /onboarding or /orgs until organizations are initialized', async () => {
       setupAuthenticatedUser({ onboarding_completed: false })
       mockOrgState.initialized = false
+      mockOrgState.listLoaded = false
 
-      const { result } = renderHook(() => useAccountContext())
+      const { result } = renderAccount()
 
       await waitFor(() => {
         expect(result.current.initialized).toBe(true)
@@ -422,6 +441,66 @@ describe('useAccountContext redirect logic', () => {
       expect(mockNavigateReplace).not.toHaveBeenCalledWith('onboarding')
       expect(mockNavigateReplace).not.toHaveBeenCalledWith('orgs')
     })
+
+    // A failed list settles (`initialized`) with no orgs. That is "unknown",
+    // not "no orgs": neither onboarding nor the picker may be forced on the
+    // user because GET /organizations blipped.
+    it.each([
+      ['onboarding', { onboarding_completed: false }],
+      ['orgs', { onboarding_completed: true }],
+    ])('does not redirect to /%s when the org list failed', async (target, user) => {
+      setupAuthenticatedUser(user)
+      mockOrgState.initialized = true
+      mockOrgState.listLoaded = false
+      mockOrgState.organizations = []
+
+      const { result } = renderAccount()
+      await waitFor(() => expect(result.current.initialized).toBe(true))
+      await waitFor(() => expect(result.current.user).toBeDefined())
+
+      expect(mockNavigateReplace).not.toHaveBeenCalledWith(target)
+    })
+  })
+
+  describe('org list identity', () => {
+    it('loads the org list for the signed-in user without waiting for /status', async () => {
+      setupAuthenticatedUser({ onboarding_completed: true })
+      mockApiGet.mockImplementation(() => new Promise(() => {}))
+
+      const { result } = renderAccount()
+      await waitFor(() => expect(result.current.user).toBeDefined())
+
+      expect(mockOrgState.userIds.at(-1)).toBe('user-1')
+      expect(mockLoadOrganizations).not.toHaveBeenCalled()
+    })
+
+    it('does not load orgs for a waitlisted account', async () => {
+      setupAuthenticatedUser({ waitlisted: true })
+
+      const { result } = renderAccount()
+      await waitFor(() => expect(result.current.user).toBeDefined())
+
+      expect(mockOrgState.userIds.every((id) => id === '')).toBe(true)
+    })
+  })
+
+  describe('org role', () => {
+    it.each([
+      ['owner', true, true],
+      ['member', false, true],
+      [undefined, false, false],
+    ])('derives isOrgAdmin/isOrgMember from viewer_role %s', async (role, admin, member) => {
+      setupAuthenticatedUser({ onboarding_completed: true })
+      mockOrgState.organizations = [{ id: 'org-1', name: 'my-org', member: !!role, viewer_role: role }]
+      // `owner` is the creator id and must not grant ownership by itself.
+      mockOrgState.organization = { id: 'org-1', name: 'my-org', owner: 'user-1', viewer_role: role }
+
+      const { result } = renderAccount()
+      await waitFor(() => expect(result.current.user).toBeDefined())
+
+      expect(result.current.isOrgAdmin).toBe(admin)
+      expect(result.current.isOrgMember).toBe(member)
+    })
   })
 
   describe('happy path - no redirects', () => {
@@ -429,7 +508,7 @@ describe('useAccountContext redirect logic', () => {
       setupAuthenticatedUser({ onboarding_completed: true })
       mockOrgState.organizations = [{ id: 'org-1', name: 'my-org', member: true }]
 
-      const { result } = renderHook(() => useAccountContext())
+      const { result } = renderAccount()
 
       await waitFor(() => {
         expect(result.current.initialized).toBe(true)
@@ -443,9 +522,12 @@ describe('useAccountContext redirect logic', () => {
 describe('logout', () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    queryClient = new QueryClient()
+    mockRouterState.meta = {}
     localStorage.clear()
     mockRouterState.name = 'org_chat'
     mockOrgState.initialized = true
+    mockOrgState.listLoaded = true
     mockOrgState.organizations = [{ id: 'org-1', name: 'my-org', member: true }]
     setupDefaultApiResponses()
     mockV1AuthLogoutCreate.mockResolvedValue({ data: {} })
@@ -458,7 +540,7 @@ describe('logout', () => {
     setupAuthenticatedUser({ onboarding_completed: true })
     localStorage.setItem(SELECTED_ORG_STORAGE_KEY, 'unmanned-org')
 
-    const { result } = renderHook(() => useAccountContext())
+    const { result } = renderAccount()
     await waitFor(() => expect(result.current.initialized).toBe(true))
 
     await act(async () => {
@@ -477,8 +559,11 @@ describe('logout', () => {
 describe('session expiry wiring', () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    queryClient = new QueryClient()
+    mockRouterState.meta = {}
     mockRouterState.name = 'home'
     mockOrgState.initialized = true
+    mockOrgState.listLoaded = true
     mockOrgState.organizations = [{ id: 'org-1', name: 'my-org', member: true }]
     mockConfigState.auth_provider = 'oidc'
     setupDefaultApiResponses()
@@ -486,7 +571,7 @@ describe('session expiry wiring', () => {
   })
 
   it('updates the handler config and rechecks a visible tab', async () => {
-    const hook = renderHook(() => useAccountContext())
+    const hook = renderAccount()
     await waitFor(() => expect(hook.result.current.user?.id).toBe('user-1'))
 
     expect(mockSessionExpirySetAuthProvider).toHaveBeenCalledWith('oidc')
@@ -502,5 +587,137 @@ describe('session expiry wiring', () => {
     hook.unmount()
     document.dispatchEvent(new Event('visibilitychange'))
     expect(mockSessionExpiryOnVisibilityChange).not.toHaveBeenCalled()
+  })
+})
+
+describe('startup identity read', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    queryClient = new QueryClient()
+    localStorage.clear()
+    mockRouterState.name = 'org_bot_session'
+    mockRouterState.meta = {}
+    mockOrgState.initialized = true
+    mockOrgState.organizations = [{ id: 'org-1', name: 'my-org', member: true }]
+    setupDefaultApiResponses()
+  })
+
+  it('reads the viewer with one /auth/user request on app routes', async () => {
+    setupAuthenticatedUser({ onboarding_completed: true })
+
+    const { result } = renderAccount()
+    await waitFor(() => expect(result.current.user?.id).toBe('user-1'))
+
+    expect(mockV1AuthUserList).toHaveBeenCalledOnce()
+    expect(mockV1AuthAuthenticatedList).not.toHaveBeenCalled()
+  })
+
+  it('keeps the authenticated check on sign-in pages', async () => {
+    mockRouterState.name = 'login'
+    mockRouterState.meta = { auth: true }
+    setupUnauthenticated()
+
+    const { result } = renderAccount()
+    await waitFor(() => expect(result.current.initialized).toBe(true))
+
+    expect(mockV1AuthAuthenticatedList).toHaveBeenCalledOnce()
+    expect(mockV1AuthUserList).not.toHaveBeenCalled()
+  })
+
+  it('uses the identity read started before mount instead of a second request', async () => {
+    const takeSpy = vi.spyOn(orgBotStartup, 'takeStartupIdentityRead').mockReturnValueOnce(
+      Promise.resolve({ id: 'user-1', name: 'Test User', email: 'a@b.c', onboarding_completed: true } as any),
+    )
+
+    const { result } = renderAccount()
+    await waitFor(() => expect(result.current.user?.id).toBe('user-1'))
+
+    expect(mockV1AuthUserList).not.toHaveBeenCalled()
+    expect(mockV1AuthAuthenticatedList).not.toHaveBeenCalled()
+    takeSpy.mockRestore()
+  })
+
+  it('shows a retryable error instead of sign-in when the identity read fails', async () => {
+    mockV1AuthUserList.mockRejectedValueOnce({ response: { status: 503 }, message: 'Service Unavailable' })
+
+    const { result } = renderAccount()
+    await waitFor(() => expect(result.current.identityError).toBeTruthy())
+
+    expect(result.current.user).toBeUndefined()
+    expect(mockNavigateReplace).not.toHaveBeenCalledWith('login')
+
+    let resolveRetry: ((value: unknown) => void) | undefined
+    mockV1AuthUserList.mockReturnValueOnce(new Promise((resolve) => { resolveRetry = resolve }))
+    let retry: Promise<void> | undefined
+    await act(async () => {
+      retry = result.current.retryIdentity() as unknown as Promise<void>
+    })
+
+    // While the retry is in flight the error stays up; clearing it early
+    // would look like "signed out" and trigger the sign-in redirect.
+    expect(result.current.identityError).toBeTruthy()
+    expect(mockNavigateReplace).not.toHaveBeenCalledWith('login')
+
+    await act(async () => {
+      resolveRetry?.({ data: { id: 'user-1', onboarding_completed: true } })
+      await retry
+    })
+
+    expect(result.current.identityError).toBeUndefined()
+    expect(result.current.user?.id).toBe('user-1')
+    expect(mockNavigateReplace).not.toHaveBeenCalledWith('login')
+  })
+
+  it('drops all cached query data when the viewer signs out', async () => {
+    setupAuthenticatedUser({ onboarding_completed: true })
+    mockV1AuthLogoutCreate.mockResolvedValue({ data: {} })
+    const { result } = renderAccount()
+    await waitFor(() => expect(result.current.user?.id).toBe('user-1'))
+
+    queryClient.setQueryData(['helix-org', 'my-org', 'bots', 'chief-of-staff'], { bot: { session_id: 'ses-1' } })
+
+    await act(async () => {
+      await result.current.onLogout()
+    })
+
+    expect(queryClient.getQueryData(['helix-org', 'my-org', 'bots', 'chief-of-staff'])).toBeUndefined()
+  })
+
+  it('loads account status and the org list only once a cold bot chat is ready', async () => {
+    setupAuthenticatedUser({ onboarding_completed: true })
+    let chatReady = false
+    let release: (() => void) | undefined
+    const readySpy = vi.spyOn(orgBotStartup, 'whenOrgBotChatReady').mockReturnValue(
+      new Promise<void>((resolve) => { release = resolve }),
+    )
+    const readyHookSpy = vi.spyOn(orgBotStartup, 'useOrgBotChatReady').mockImplementation(() => chatReady)
+    mockOrgState.userIds = []
+
+    const { result, rerender } = renderAccount()
+    await waitFor(() => expect(result.current.user?.id).toBe('user-1'))
+    expect(mockApiGet).not.toHaveBeenCalledWith('/api/v1/status')
+    expect(mockOrgState.userIds.every((id) => id === '')).toBe(true)
+
+    chatReady = true
+    await act(async () => { release?.() })
+    rerender()
+    await waitFor(() => expect(mockApiGet).toHaveBeenCalledWith('/api/v1/status'))
+    expect(mockOrgState.userIds.at(-1)).toBe('user-1')
+    readySpy.mockRestore()
+    readyHookSpy.mockRestore()
+  })
+
+  it('keeps data loaded before the viewer resolved', async () => {
+    let resolveUser: ((value: any) => void) | undefined
+    mockV1AuthUserList.mockReturnValueOnce(new Promise((resolve) => { resolveUser = resolve }))
+    const { result } = renderAccount()
+
+    queryClient.setQueryData(['helix-org', 'my-org', 'bots', 'chief-of-staff'], { bot: { session_id: 'ses-1' } })
+    await act(async () => {
+      resolveUser?.({ data: { id: 'user-1', onboarding_completed: true } })
+    })
+    await waitFor(() => expect(result.current.user?.id).toBe('user-1'))
+
+    expect(queryClient.getQueryData(['helix-org', 'my-org', 'bots', 'chief-of-staff'])).toEqual({ bot: { session_id: 'ses-1' } })
   })
 })

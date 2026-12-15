@@ -34,6 +34,7 @@ import {
   WorkersecretAvailableSource,
   ApiPutWorkerSecretRequest,
 } from '../api/api'
+import { takeStartupBotRead } from '../utils/orgBotStartup'
 
 // Re-exported aliases. Generated Api* types mark every field
 // optional; consumers use them as if fields are present. strict
@@ -608,6 +609,8 @@ export function useHelixOrgBot(botId: string | undefined, options?: { enabled?: 
     refetchInterval: options?.refetchInterval,
     queryFn: async () => {
       if (!botId) return null
+      const startupRead = takeStartupBotRead(orgID, botId)
+      if (startupRead) return startupRead
       const res = await api.getApiClient().v1OrgsBotsDetail2(botId, orgID)
       return res.data as BotDetailDTO
     },

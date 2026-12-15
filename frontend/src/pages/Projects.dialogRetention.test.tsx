@@ -33,7 +33,7 @@ vi.mock('../hooks/useAccount', () => ({
     user: { id: 'user-1' },
     setShowLoginWindow: vi.fn(),
     orgNavigate: vi.fn(),
-    organizationTools: { loading: false },
+    organizationTools: { listLoaded: true, orgID: '' },
   }),
 }))
 vi.mock('../hooks/useRouter', () => ({
