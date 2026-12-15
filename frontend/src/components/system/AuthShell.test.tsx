@@ -1,6 +1,6 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { lazy } from 'react'
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen } from '@testing-library/react'
 import { useTheme } from '@mui/material/styles'
 import createRouter from 'router5'
 import { RouterProvider } from 'react-router5'
@@ -83,13 +83,13 @@ describe('AuthShell provider composition', () => {
       </QueryClientProvider>,
     )
 
-    expect(await screen.findByText('loading...')).toBeInTheDocument()
+    expect(await screen.findByText('Account initializing')).toBeInTheDocument()
+    expect(screen.queryByRole('status', { name: 'Loading…' })).not.toBeInTheDocument()
     expect(await screen.findByText('Get a License Key to use Helix', { exact: false })).toBeInTheDocument()
 
     resolveAuthentication?.({ data: { authenticated: false } })
 
     expect(await screen.findByText('Account initialized')).toBeInTheDocument()
-    await waitFor(() => expect(screen.queryByText('loading...')).not.toBeInTheDocument())
     expect(screen.getByText('Route: login')).toBeInTheDocument()
     expect(screen.getByText('Theme: dark')).toBeInTheDocument()
 

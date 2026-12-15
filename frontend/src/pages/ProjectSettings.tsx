@@ -106,6 +106,7 @@ import {
   goldenBuildStatusLabel,
   isGoldenBuildActive,
 } from "../utils/goldenBuildStatus";
+import PageLoader from "../components/widgets/PageLoader";
 
 const DesktopStreamViewer = lazy(
   () => import("../components/external-agent/DesktopStreamViewer"),
@@ -859,16 +860,7 @@ const ProjectSettings: FC<ProjectSettingsProps> = ({ projectId, tab = 'general' 
   // Loading state
   if (isLoading) {
     return (
-      <Box
-        sx={{
-          display: "flex",
-          justifyContent: "center",
-          alignItems: "center",
-          height: "100%",
-        }}
-      >
-        <CircularProgress />
-      </Box>
+      <PageLoader fill />
     );
   }
 
