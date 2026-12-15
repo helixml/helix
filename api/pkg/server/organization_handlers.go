@@ -82,26 +82,36 @@ func (apiServer *HelixAPIServer) listOrganizations(rw http.ResponseWriter, r *ht
 
 		// Get all organizations the user is a member of. An org-scoped key
 		// sees only its own organization, not every org its owner joined.
-		organizations := []*types.Organization{}
+		visible := make([]*types.OrganizationMembership, 0, len(memberships))
+		orgIDs := make([]string, 0, len(memberships))
 		for _, membership := range memberships {
 			if user.OrganizationID != "" && membership.OrganizationID != user.OrganizationID {
 				continue
 			}
-			org, err := apiServer.Store.GetOrganization(r.Context(), &store.GetOrganizationQuery{
-				ID: membership.OrganizationID,
-			})
-			if err != nil {
-				if errors.Is(err, store.ErrNotFound) {
-					// Skip if org not found
-					continue
-				}
-				log.Err(err).Msg("error getting organization")
-				http.Error(rw, "Internal server error", http.StatusInternalServerError)
-				return
+			visible = append(visible, membership)
+			orgIDs = append(orgIDs, membership.OrganizationID)
+		}
+
+		found, err := apiServer.Store.ListOrganizations(r.Context(), &store.ListOrganizationsQuery{IDs: orgIDs})
+		if err != nil {
+			log.Err(err).Msg("error listing organizations")
+			http.Error(rw, "Internal server error", http.StatusInternalServerError)
+			return
+		}
+		orgByID := make(map[string]*types.Organization, len(found))
+		for _, org := range found {
+			orgByID[org.ID] = org
+		}
+
+		// Keep membership order; memberships whose org no longer exists are skipped.
+		organizations := make([]*types.Organization, 0, len(visible))
+		for _, membership := range visible {
+			org, ok := orgByID[membership.OrganizationID]
+			if !ok {
+				continue
 			}
 			org.Member = true
 			org.ViewerRole = membership.Role
-
 			organizations = append(organizations, org)
 		}
 
@@ -177,19 +187,27 @@ func (apiServer *HelixAPIServer) listOrganizations(rw http.ResponseWriter, r *ht
 	writeResponse(rw, organizations, http.StatusOK)
 }
 
+// populateOrgProjectCounts sets each org's total project count with one query.
+// orgs must already be filtered to what the caller may see.
 func (apiServer *HelixAPIServer) populateOrgProjectCounts(ctx context.Context, orgs []*types.Organization) {
+	orgIDs := make([]string, 0, len(orgs))
 	for _, org := range orgs {
-		if org == nil {
-			continue
+		if org != nil {
+			orgIDs = append(orgIDs, org.ID)
 		}
-		count, err := apiServer.Store.GetProjectsCount(ctx, &store.GetProjectsCountQuery{
-			OrganizationID: org.ID,
-		})
-		if err != nil {
-			log.Err(err).Str("org_id", org.ID).Msg("error getting project count for organization")
-			continue
+	}
+	if len(orgIDs) == 0 {
+		return
+	}
+	counts, err := apiServer.Store.GetProjectCountsByOrganization(ctx, orgIDs)
+	if err != nil {
+		log.Err(err).Msg("error getting project counts for organizations")
+		return
+	}
+	for _, org := range orgs {
+		if org != nil {
+			org.ProjectCount = int(counts[org.ID])
 		}
-		org.ProjectCount = int(count)
 	}
 }
 

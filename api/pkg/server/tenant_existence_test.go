@@ -74,8 +74,8 @@ func TestListOrganizationsOrgScopedKeySeesOnlyItsOrg(t *testing.T) {
 
 	mockStore.EXPECT().ListOrganizationMemberships(gomock.Any(), &store.ListOrganizationMembershipsQuery{UserID: caller.ID}).
 		Return([]*types.OrganizationMembership{{OrganizationID: "org_a"}, {OrganizationID: "org_b"}}, nil)
-	mockStore.EXPECT().GetOrganization(gomock.Any(), &store.GetOrganizationQuery{ID: "org_a"}).Return(&types.Organization{ID: "org_a"}, nil)
-	mockStore.EXPECT().GetProjectsCount(gomock.Any(), gomock.Any()).Return(int64(0), nil).AnyTimes()
+	mockStore.EXPECT().ListOrganizations(gomock.Any(), &store.ListOrganizationsQuery{IDs: []string{"org_a"}}).Return([]*types.Organization{{ID: "org_a"}}, nil)
+	mockStore.EXPECT().GetProjectCountsByOrganization(gomock.Any(), []string{"org_a"}).Return(map[string]int64{"org_a": 2}, nil)
 
 	req := httptest.NewRequest(http.MethodGet, "/api/v1/organizations", nil)
 	req = req.WithContext(setRequestUser(req.Context(), caller))
@@ -87,6 +87,7 @@ func TestListOrganizationsOrgScopedKeySeesOnlyItsOrg(t *testing.T) {
 	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &orgs))
 	require.Len(t, orgs, 1)
 	require.Equal(t, "org_a", orgs[0].ID)
+	require.Equal(t, 2, orgs[0].ProjectCount)
 }
 
 func TestCreateOrgAPIKeyRejectsUnsupportedFields(t *testing.T) {

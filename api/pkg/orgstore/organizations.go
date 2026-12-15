@@ -16,6 +16,9 @@ import (
 type ListOrganizationsQuery struct {
 	Owner     string
 	OwnerType types.OwnerType
+	// IDs restricts the result to these organizations when non-nil. An empty,
+	// non-nil slice matches nothing.
+	IDs []string
 }
 
 // CreateOrganization creates a new organization
@@ -151,6 +154,12 @@ func (s *Store) ListOrganizations(ctx context.Context, q *ListOrganizationsQuery
 		}
 		if q.OwnerType != "" {
 			query = query.Where("owner_type = ?", q.OwnerType)
+		}
+		if q.IDs != nil {
+			if len(q.IDs) == 0 {
+				return []*types.Organization{}, nil
+			}
+			query = query.Where("id IN ?", q.IDs)
 		}
 	}
 
