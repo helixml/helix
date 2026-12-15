@@ -147,6 +147,17 @@ func (s *PostgresStore) UpdateSpecTaskDesignReviewDocument(
 	reviewUpdates["updated_at"] = now
 	taskUpdates["updated_at"] = now
 	return s.gdb.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		// Match ApproveSpecTask's task-then-review order to avoid an inverse-lock deadlock.
+		var task types.SpecTask
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
+			Select("id").
+			Where("id = ?", taskID).
+			Take(&task).Error; err != nil {
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				return ErrSpecTaskDesignReviewNotEditable
+			}
+			return err
+		}
 		result := tx.Model(&types.SpecTaskDesignReview{}).
 			Where("id = ? AND spec_task_id = ? AND status NOT IN ?", reviewID, taskID, []types.SpecTaskDesignReviewStatus{
 				types.SpecTaskDesignReviewStatusApproved,

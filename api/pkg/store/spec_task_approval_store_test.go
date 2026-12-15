@@ -9,7 +9,10 @@ import (
 	"github.com/helixml/helix/api/pkg/system"
 	"github.com/helixml/helix/api/pkg/types"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
+
+type approvalLockOrderTestKey struct{}
 
 func (suite *PostgresStoreTestSuite) createApprovalFixture() (*types.SpecTask, *types.SpecTaskDesignReview) {
 	project := suite.createTestProject()
@@ -32,6 +35,195 @@ func approvalRequest(taskID, reviewID, userID string, at time.Time) SpecTaskAppr
 		TaskID: taskID, ReviewID: reviewID, ApprovedBy: userID, ApprovedAt: at,
 		QueuedBy: types.TurnProvenance{Origin: types.TurnOriginUser, UserID: userID},
 	}
+}
+
+func (suite *PostgresStoreTestSuite) TestDesignReviewDocumentUpdateUsesApprovalLockOrder() {
+	task, review := suite.createApprovalFixture()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	documentAtTask := make(chan struct{})
+	allowDocumentTask := make(chan struct{})
+	approvalAtTask := make(chan struct{})
+	allowApprovalTask := make(chan struct{})
+	approvalLockedTask := make(chan struct{})
+	allowApprovalReview := make(chan struct{})
+	var documentBeforeOnce sync.Once
+	var approvalBeforeOnce sync.Once
+	var approvalAfterOnce sync.Once
+	var releaseDocumentOnce sync.Once
+	var releaseApprovalTaskOnce sync.Once
+	var releaseApprovalReviewOnce sync.Once
+	releaseDocument := func() { releaseDocumentOnce.Do(func() { close(allowDocumentTask) }) }
+	releaseApprovalTask := func() { releaseApprovalTaskOnce.Do(func() { close(allowApprovalTask) }) }
+	releaseApprovalReview := func() { releaseApprovalReviewOnce.Do(func() { close(allowApprovalReview) }) }
+	defer releaseDocument()
+	defer releaseApprovalTask()
+	defer releaseApprovalReview()
+
+	queryCallback := "test:design-review-lock-order:query"
+	suite.Require().NoError(suite.db.gdb.Callback().Query().Before("gorm:query").Register(queryCallback, func(tx *gorm.DB) {
+		if tx.Statement.Table != "spec_tasks" {
+			return
+		}
+		switch tx.Statement.Context.Value(approvalLockOrderTestKey{}) {
+		case "document":
+			documentBeforeOnce.Do(func() {
+				close(documentAtTask)
+				<-allowDocumentTask
+			})
+		case "approval":
+			approvalBeforeOnce.Do(func() {
+				close(approvalAtTask)
+				<-allowApprovalTask
+			})
+		}
+	}))
+	updateCallback := "test:design-review-lock-order:update"
+	suite.Require().NoError(suite.db.gdb.Callback().Update().Before("gorm:update").Register(updateCallback, func(tx *gorm.DB) {
+		if tx.Statement.Table != "spec_tasks" || tx.Statement.Context.Value(approvalLockOrderTestKey{}) != "document" {
+			return
+		}
+		documentBeforeOnce.Do(func() {
+			close(documentAtTask)
+			<-allowDocumentTask
+		})
+	}))
+	queryAfterCallback := "test:design-review-lock-order:query-after"
+	suite.Require().NoError(suite.db.gdb.Callback().Query().After("gorm:query").Register(queryAfterCallback, func(tx *gorm.DB) {
+		if tx.Statement.Table != "spec_tasks" || tx.Statement.Context.Value(approvalLockOrderTestKey{}) != "approval" {
+			return
+		}
+		approvalAfterOnce.Do(func() {
+			close(approvalLockedTask)
+			<-allowApprovalReview
+		})
+	}))
+	defer suite.db.gdb.Callback().Query().Remove(queryCallback)
+	defer suite.db.gdb.Callback().Update().Remove(updateCallback)
+	defer suite.db.gdb.Callback().Query().Remove(queryAfterCallback)
+
+	blocker := suite.db.gdb.WithContext(ctx).Begin()
+	suite.Require().NoError(blocker.Error)
+	defer blocker.Rollback()
+	var blockedTask types.SpecTask
+	suite.Require().NoError(blocker.Clauses(clause.Locking{Strength: "UPDATE"}).Select("id").Where("id = ?", task.ID).Take(&blockedTask).Error)
+
+	documentErr := make(chan error, 1)
+	go func() {
+		documentCtx := context.WithValue(ctx, approvalLockOrderTestKey{}, "document")
+		documentErr <- suite.db.UpdateSpecTaskDesignReviewDocument(documentCtx, review.ID, task.ID,
+			map[string]any{"requirements_spec": "edited review"},
+			map[string]any{"requirements_spec": "edited task"},
+		)
+	}()
+
+	select {
+	case <-documentAtTask:
+	case <-ctx.Done():
+		suite.Require().NoError(ctx.Err(), "document update did not attempt the task lock")
+	}
+
+	probe := suite.db.gdb.WithContext(ctx).Begin()
+	suite.Require().NoError(probe.Error)
+	var probedReview types.SpecTaskDesignReview
+	probeErr := probe.Clauses(clause.Locking{Strength: "UPDATE", Options: "NOWAIT"}).
+		Select("id").Where("id = ?", review.ID).Take(&probedReview).Error
+	suite.Require().NoError(probe.Rollback().Error)
+
+	type approvalResult struct {
+		transitioned bool
+		err          error
+	}
+	approvalDone := make(chan approvalResult, 1)
+	go func() {
+		approvalCtx := context.WithValue(ctx, approvalLockOrderTestKey{}, "approval")
+		_, transitioned, err := suite.db.ApproveSpecTask(approvalCtx, approvalRequest(task.ID, review.ID, "approver", time.Now()))
+		approvalDone <- approvalResult{transitioned: transitioned, err: err}
+	}()
+
+	select {
+	case <-approvalAtTask:
+	case <-ctx.Done():
+		suite.Require().NoError(ctx.Err(), "approval did not attempt the task lock")
+	}
+	suite.Require().NoError(blocker.Commit().Error)
+	releaseApprovalTask()
+	select {
+	case <-approvalLockedTask:
+	case <-ctx.Done():
+		suite.Require().NoError(ctx.Err(), "approval did not acquire the task lock")
+	}
+	releaseDocument()
+	releaseApprovalReview()
+
+	var approval approvalResult
+	select {
+	case approval = <-approvalDone:
+	case <-ctx.Done():
+		suite.Require().NoError(ctx.Err(), "approval did not finish")
+	}
+	var updateErr error
+	select {
+	case updateErr = <-documentErr:
+	case <-ctx.Done():
+		suite.Require().NoError(ctx.Err(), "document update did not finish")
+	}
+
+	suite.Require().NoError(approval.err)
+	suite.True(approval.transitioned)
+	suite.ErrorIs(updateErr, ErrSpecTaskDesignReviewNotEditable)
+	suite.Require().NoError(probeErr, "document update locked the review before the task")
+
+	storedTask, err := suite.db.GetSpecTask(suite.ctx, task.ID)
+	suite.Require().NoError(err)
+	suite.Equal(types.TaskStatusSpecApproved, storedTask.Status)
+	suite.Empty(storedTask.RequirementsSpec)
+	storedReview, err := suite.db.GetSpecTaskDesignReview(suite.ctx, review.ID)
+	suite.Require().NoError(err)
+	suite.Equal(types.SpecTaskDesignReviewStatusApproved, storedReview.Status)
+	suite.Empty(storedReview.RequirementsSpec)
+}
+
+func (suite *PostgresStoreTestSuite) TestDesignReviewDocumentUpdateRejectsClosedReviews() {
+	for _, status := range []types.SpecTaskDesignReviewStatus{
+		types.SpecTaskDesignReviewStatusApproved,
+		types.SpecTaskDesignReviewStatusSuperseded,
+	} {
+		suite.Run(string(status), func() {
+			task, review := suite.createApprovalFixture()
+			review.Status = status
+			suite.Require().NoError(suite.db.UpdateSpecTaskDesignReview(suite.ctx, review))
+
+			err := suite.db.UpdateSpecTaskDesignReviewDocument(suite.ctx, review.ID, task.ID,
+				map[string]any{"requirements_spec": "edited review"},
+				map[string]any{"requirements_spec": "edited task"},
+			)
+			suite.ErrorIs(err, ErrSpecTaskDesignReviewNotEditable)
+
+			storedTask, err := suite.db.GetSpecTask(suite.ctx, task.ID)
+			suite.Require().NoError(err)
+			suite.Empty(storedTask.RequirementsSpec)
+			storedReview, err := suite.db.GetSpecTaskDesignReview(suite.ctx, review.ID)
+			suite.Require().NoError(err)
+			suite.Equal(status, storedReview.Status)
+			suite.Empty(storedReview.RequirementsSpec)
+		})
+	}
+}
+
+func (suite *PostgresStoreTestSuite) TestDesignReviewDocumentUpdateMissingTaskDoesNotWriteReview() {
+	_, review := suite.createApprovalFixture()
+	err := suite.db.UpdateSpecTaskDesignReviewDocument(suite.ctx, review.ID, "missing-task",
+		map[string]any{"requirements_spec": "edited review"},
+		map[string]any{"requirements_spec": "edited task"},
+	)
+	suite.ErrorIs(err, ErrSpecTaskDesignReviewNotEditable)
+
+	storedReview, err := suite.db.GetSpecTaskDesignReview(suite.ctx, review.ID)
+	suite.Require().NoError(err)
+	suite.Equal(types.SpecTaskDesignReviewStatusPending, storedReview.Status)
+	suite.Empty(storedReview.RequirementsSpec)
 }
 
 func (suite *PostgresStoreTestSuite) TestApproveSpecTaskRollsBackReviewWhenTaskWriteFails() {
