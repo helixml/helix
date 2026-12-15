@@ -5,7 +5,6 @@ import Typography from '@mui/material/Typography';
 import Tabs from '@mui/material/Tabs';
 import Tab from '@mui/material/Tab';
 import Paper from '@mui/material/Paper';
-import CircularProgress from '@mui/material/CircularProgress';
 import Alert from '@mui/material/Alert';
 import Container from '@mui/material/Container';
 import Divider from '@mui/material/Divider';
@@ -23,6 +22,7 @@ import { useDesignReview } from '../services/designReviewService'
 import useAccount from '../hooks/useAccount'
 import { copyTextToClipboard } from '../utils/clipboard'
 import { normalizeSyntaxLanguage } from '../utils/syntaxLanguage'
+import PageLoader from '../components/widgets/PageLoader'
 
 type DocumentType = 'requirements' | 'technical_design' | 'implementation_plan'
 
@@ -73,9 +73,7 @@ export default function DesignDocPage() {
 
   if (isLoading) {
     return (
-      <Box sx={{ display: 'flex', justifyContent: 'center', alignItems: 'center', minHeight: '50vh' }}>
-        <CircularProgress />
-      </Box>
+      <PageLoader />
     )
   }
 

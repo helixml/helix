@@ -15,6 +15,7 @@ import NewSpecTaskForm from '../components/tasks/NewSpecTaskForm'
 import EmbedOrgBotWorkspace from '../components/helix-org/EmbedOrgBotWorkspace'
 import { useGetProject, useGetProjectExploratorySession } from '../services'
 import { initialQueryParams } from '../router'
+import PageLoader from '../components/widgets/PageLoader'
 
 // EmbedProjectPage is the token-authenticated embed for a PROJECT and the agent that
 // lives in it — built for an org bot, which owns exactly one project and one durable
@@ -93,8 +94,8 @@ const EmbedProjectPage: FC = () => {
 
   if (projectLoading) {
     return (
-      <Box sx={{ display: 'flex', justifyContent: 'center', alignItems: 'center', height: '100dvh', backgroundColor: bg }}>
-        <CircularProgress />
+      <Box sx={{ display: 'flex', height: '100dvh', backgroundColor: bg }}>
+        <PageLoader fill />
       </Box>
     )
   }

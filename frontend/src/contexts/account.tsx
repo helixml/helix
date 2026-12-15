@@ -1,7 +1,6 @@
 import { createContext, FC, useCallback, useEffect, useRef, useState, useContext, ReactNode } from 'react'
 import useApi from '../hooks/useApi'
 import { extractErrorMessage } from '../hooks/useErrorCallback'
-import useLoading from '../hooks/useLoading'
 import useRouter from '../hooks/useRouter'
 import useSnackbar from '../hooks/useSnackbar'
 import useOrganizations, { IOrganizationTools, defaultOrganizationTools } from '../hooks/useOrganizations'
@@ -89,7 +88,6 @@ export const useAccount = () => {
 export const useAccountContext = (): IAccountContext => {
   const api = useApi()
   const snackbar = useSnackbar()
-  const loading = useLoading()
   const router = useRouter()
   const [ admin, setAdmin ] = useState(false)
   const [ mobileMenuOpen, setMobileMenuOpen ] = useState(false)
@@ -268,8 +266,6 @@ export const useAccountContext = (): IAccountContext => {
   ])
 
   const initialize = useCallback(async () => {
-    loading.setLoading(true)
-
     // Check for logout reason and show snackbar
     const logoutReason = localStorage.getItem('logout_reason')
     if (logoutReason) {
@@ -332,7 +328,6 @@ export const useAccountContext = (): IAccountContext => {
         snackbar.error(errorMessage)
       }
     } finally {
-      loading.setLoading(false)
       setInitialized(true)
     }
   }, [])

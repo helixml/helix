@@ -43,6 +43,7 @@ import useApi from "../hooks/useApi";
 import { extractErrorMessage } from "../hooks/useErrorCallback";
 import { IModelSubstitution, IAppCreateResponse } from "../types";
 import { SELECTED_ORG_STORAGE_KEY } from "../utils/localStorage";
+import PageLoader from "../components/widgets/PageLoader";
 
 const CodeBlock = styled("pre")(({ theme }) => ({
   backgroundColor: "#0f0f0f",
@@ -674,12 +675,7 @@ const ImportAgent: FC = () => {
   if (loading) {
     return (
       <Page>
-        <Container
-          maxWidth="md"
-          sx={{ mt: 4, display: "flex", justifyContent: "center" }}
-        >
-          <CircularProgress />
-        </Container>
+        <PageLoader />
       </Page>
     );
   }

@@ -6,7 +6,6 @@ import Typography from '@mui/material/Typography';
 import Tooltip from '@mui/material/Tooltip';
 import Breadcrumbs from '@mui/material/Breadcrumbs';
 import Link from '@mui/material/Link';
-import CircularProgress from '@mui/material/CircularProgress';
 import BackIcon from '@mui/icons-material/ArrowBack';
 import WorkspaceIcon from '@mui/icons-material/ViewModule';
 
@@ -19,6 +18,7 @@ import useAccount from '../hooks/useAccount'
 import useApi from '../hooks/useApi'
 import { useStreaming } from '../contexts/streaming'
 import { SESSION_TYPE_TEXT } from '../types'
+import PageLoader from '../components/widgets/PageLoader'
 
 /**
  * TeamDesktopPage - Standalone page for the Project Desktop (exploratory session)
@@ -54,9 +54,7 @@ const TeamDesktopPage: FC = () => {
   if (projectLoading) {
     return (
       <Page>
-        <Box sx={{ display: 'flex', justifyContent: 'center', alignItems: 'center', minHeight: '50vh' }}>
-          <CircularProgress />
-        </Box>
+        <PageLoader />
       </Page>
     )
   }

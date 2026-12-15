@@ -78,6 +78,7 @@ import ProjectMembersBar from "../components/project/ProjectMembersBar";
 import ProjectAccessDenied from "../components/project/ProjectAccessDenied";
 import { registerNewTaskShortcut } from "../components/tasks/specTaskKeyboardShortcuts";
 import ProjectTaskLaunchAccessAlert from "../components/tasks/ProjectTaskLaunchAccessAlert";
+import PageLoader from "../components/widgets/PageLoader";
 
 const NewSpecTaskForm = lazy(() => import("../components/tasks/NewSpecTaskForm"));
 const PreviewPanel = lazy(() => import("../components/app/PreviewPanel"));
@@ -627,16 +628,7 @@ const SpecTasksPage: FC = () => {
         orgBreadcrumbs={true}
         showDrawerButton={true}
       >
-        <Box
-          sx={{
-            display: "flex",
-            justifyContent: "center",
-            alignItems: "center",
-            minHeight: "60vh",
-          }}
-        >
-          <CircularProgress />
-        </Box>
+        <PageLoader />
       </Page>
     );
   }

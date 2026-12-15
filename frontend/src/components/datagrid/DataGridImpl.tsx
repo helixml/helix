@@ -1,6 +1,6 @@
 import '@inovua/reactdatagrid-community/index.css'
 import React, { FC, useCallback } from 'react'
-import { useTheme } from '@mui/material/styles'
+import { alpha, useTheme } from '@mui/material/styles'
 import ReactDataGrid from '@inovua/reactdatagrid-community'
 import Box from '@mui/material/Box'
 import { SxProps } from '@mui/system'
@@ -164,7 +164,7 @@ const DataGrid: FC<React.PropsWithChildren<DataGridProps>> = ({
             height: '100%',
             left: '0px',
             top: '0px',
-            backgroundColor: 'rgba(255,255,255,0.8)',
+            backgroundColor: (theme) => alpha(theme.palette.background.default, 0.85),
           }}
         >
           <Loading />
