@@ -1,6 +1,6 @@
-import { fireEvent, render, screen, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, within } from '@testing-library/react'
 import { createTheme, ThemeProvider } from '@mui/material/styles'
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { ISnackbarData, SnackbarContext } from '../../contexts/snackbar'
 import Snackbar from './Snackbar'
@@ -10,10 +10,8 @@ const notifications: ISnackbarData[] = [
   { id: 'newest', message: 'Settings saved', severity: 'success' },
 ]
 
-function renderSnackbar(items = notifications) {
-  const dismissSnackbar = vi.fn()
-
-  render(
+function snackbarTree(items: ISnackbarData[], dismissSnackbar: (id: string) => void) {
+  return (
     <ThemeProvider theme={createTheme({ palette: { mode: 'dark' } })}>
       <SnackbarContext.Provider
         value={{
@@ -24,11 +22,21 @@ function renderSnackbar(items = notifications) {
       >
         <Snackbar />
       </SnackbarContext.Provider>
-    </ThemeProvider>,
+    </ThemeProvider>
   )
-
-  return dismissSnackbar
 }
+
+function renderSnackbar(items = notifications) {
+  const dismissSnackbar = vi.fn()
+  const result = render(snackbarTree(items, dismissSnackbar))
+  return Object.assign(dismissSnackbar, {
+    rerenderWith: (next: ISnackbarData[]) => result.rerender(snackbarTree(next, dismissSnackbar)),
+  })
+}
+
+afterEach(() => {
+  vi.useRealTimers()
+})
 
 describe('Snackbar', () => {
   it('layers notifications in the bottom-left with the newest on top', () => {
@@ -75,5 +83,50 @@ describe('Snackbar', () => {
     ])
 
     expect(screen.getByRole('alert')).toHaveTextContent('Save failed')
+  })
+
+  it('auto-hides non-error notifications', () => {
+    vi.useFakeTimers()
+    const dismissSnackbar = renderSnackbar([
+      { id: 'success', message: 'Task marked done', severity: 'success' },
+      { id: 'info', message: 'Upload started', severity: 'info' },
+      { id: 'warning', message: 'Disk nearly full', severity: 'warning' },
+    ])
+
+    act(() => { vi.advanceTimersByTime(10000) })
+
+    expect(dismissSnackbar).toHaveBeenCalledWith('success')
+    expect(dismissSnackbar).toHaveBeenCalledWith('info')
+    expect(dismissSnackbar).toHaveBeenCalledWith('warning')
+  })
+
+  it('keeps error notifications until dismissed', () => {
+    vi.useFakeTimers()
+    const dismissSnackbar = renderSnackbar([
+      { id: 'error', message: 'Save failed', severity: 'error' },
+    ])
+
+    act(() => { vi.advanceTimersByTime(60000) })
+
+    expect(dismissSnackbar).not.toHaveBeenCalled()
+    expect(screen.getByRole('alert')).toHaveTextContent('Save failed')
+  })
+
+  it('resumes auto-hide for new notifications after the stack empties while hovered', () => {
+    vi.useFakeTimers()
+    const dismissSnackbar = renderSnackbar([
+      { id: 'first', message: 'First', severity: 'success' },
+    ])
+
+    // Hover, then the stack empties under the pointer: no mouseleave fires.
+    fireEvent.mouseEnter(screen.getByLabelText('Notifications'))
+    dismissSnackbar.rerenderWith([])
+    dismissSnackbar.rerenderWith([
+      { id: 'second', message: 'Task marked done', severity: 'success' },
+    ])
+
+    expect(screen.getByLabelText('Notifications')).toHaveAttribute('data-expanded', 'false')
+    act(() => { vi.advanceTimersByTime(10000) })
+    expect(dismissSnackbar).toHaveBeenCalledWith('second')
   })
 })
