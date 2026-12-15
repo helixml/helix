@@ -1548,6 +1548,7 @@ const Session: FC<SessionProps> = ({ previewMode = false, orgChatView = false, s
                     leadingActions={isExternalAgent ? (
                       <CodeAgentExecutionControls
                         value={selectedCodeAgentConfig}
+                        botDefaultConfig={orgBot?.code_agent_config}
                         onChange={(config) => handleAgentModelChange('', {}, config)}
                         disabled={updateExecutionConfig.isPending}
                         compact
@@ -1715,6 +1716,7 @@ const Session: FC<SessionProps> = ({ previewMode = false, orgChatView = false, s
           leadingActions={(
             <CodeAgentExecutionControls
               value={selectedCodeAgentConfig}
+              botDefaultConfig={orgBot?.code_agent_config}
               onChange={(config) => handleAgentModelChange('', {}, config)}
               disabled={updateExecutionConfig.isPending}
               compact

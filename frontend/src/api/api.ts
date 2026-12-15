@@ -124,6 +124,7 @@ export interface ApiBotDTO {
    * agent app. The UI hides edit, delete and re-parent controls when false.
    */
   can_edit?: boolean;
+  code_agent_config?: TypesCodeAgentExecutionConfig;
   code_agent_credential_type?: TypesCodeAgentCredentialType;
   code_agent_runtime?: TypesCodeAgentRuntime;
   content?: string;

@@ -180,6 +180,75 @@ describe('CodeAgentConfigPicker', () => {
     expect(screen.getAllByText('Global / Anthropic').length).toBeGreaterThan(0)
   })
 
+  it('offers to apply the complete bot settings when the chat differs', () => {
+    const onChange = vi.fn()
+    const botSettings: TypesCodeAgentExecutionConfig = {
+      runtime: TypesCodeAgentRuntime.CodeAgentRuntimeGooseCode,
+      credential_type: TypesCodeAgentCredentialType.CodeAgentCredentialTypeAPIKey,
+      provider_ref: 'provider-1',
+      model: 'api-model',
+      reasoning_effort: 'high',
+      goose_recipe_repo_url: 'https://example.com/recipes.git',
+      goose_recipes: [{ name: 'review', path: 'recipes/review.yaml' }],
+    }
+    renderPicker(
+      <CodeAgentConfigPicker
+        onChange={onChange}
+        value={{
+          runtime: TypesCodeAgentRuntime.CodeAgentRuntimeOpenCode,
+          credential_type: TypesCodeAgentCredentialType.CodeAgentCredentialTypeAPIKey,
+          provider_ref: 'provider-1',
+          model: 'api-model',
+        }}
+        botDefaultConfig={botSettings}
+      />,
+    )
+
+    fireEvent.click(screen.getByRole('button', { name: 'Change coding agent' }))
+    expect(screen.getByText('Bot settings')).toBeInTheDocument()
+    expect(screen.getByText('Current chat')).toBeInTheDocument()
+    expect(screen.getAllByText(/api-model - Global \/ OpenAI/)).toHaveLength(2)
+    fireEvent.click(screen.getByRole('button', { name: 'Use bot settings' }))
+
+    expect(onChange).toHaveBeenCalledWith(botSettings, 'user')
+  })
+
+  it('detects a bot setting that differs only by Codex service tier', () => {
+    const onChange = vi.fn()
+    const current: TypesCodeAgentExecutionConfig = {
+      runtime: TypesCodeAgentRuntime.CodeAgentRuntimeCodexCLI,
+      credential_type: TypesCodeAgentCredentialType.CodeAgentCredentialTypeSubscription,
+      model: 'gpt-6-sol',
+    }
+    renderPicker(
+      <CodeAgentConfigPicker
+        onChange={onChange}
+        value={current}
+        botDefaultConfig={{ ...current, service_tier: 'fast' }}
+      />,
+    )
+
+    fireEvent.click(screen.getByRole('button', { name: 'Change coding agent' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Use bot settings' }))
+
+    expect(onChange).toHaveBeenCalledWith({ ...current, service_tier: 'fast' }, 'user')
+  })
+
+  it('does not offer bot settings when the chat already matches them', () => {
+    const config: TypesCodeAgentExecutionConfig = {
+      runtime: TypesCodeAgentRuntime.CodeAgentRuntimeOpenCode,
+      credential_type: TypesCodeAgentCredentialType.CodeAgentCredentialTypeAPIKey,
+      provider_ref: 'provider-1',
+      model: 'api-model',
+    }
+    renderPicker(
+      <CodeAgentConfigPicker onChange={vi.fn()} value={config} botDefaultConfig={{ ...config }} />,
+    )
+
+    fireEvent.click(screen.getByRole('button', { name: 'Change coding agent' }))
+    expect(screen.queryByRole('button', { name: 'Use bot settings' })).not.toBeInTheDocument()
+  })
+
   it('hides models from providers disabled for the selected harness', () => {
     providerState.providers = providerState.providers.map((provider) => ({
       ...provider,

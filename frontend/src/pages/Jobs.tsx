@@ -54,6 +54,7 @@ import type {
   TypesSession,
   TypesPaginatedSessionsList,
 } from '../api/api'
+import PageLoader from '../components/widgets/PageLoader'
 
 const AGENTS_MD_DEFAULT = `# Nightly README review
 This is the spec for the nightly agent that keeps \`README.md\` consistent with
@@ -609,9 +610,7 @@ const Jobs: FC = () => {
             {/* Files Tab */}
             <TabPanel value={activeTab} index={0}>
               {filesLoading ? (
-                <Box sx={{ display: 'flex', justifyContent: 'center', py: 4 }}>
-                  <CircularProgress />
-                </Box>
+                <PageLoader minHeight={240} />
               ) : !defaultRepoId ? (
                 <Alert severity="info">
                   This project has no git repository. Create one in project settings to use job files.

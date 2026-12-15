@@ -209,6 +209,7 @@ func (a *apiHandler) getBot(w http.ResponseWriter, r *http.Request) {
 	}
 
 	dto := botDTO(b, a.managerIDs(ctx, orgID, id))
+	dto.CodeAgentConfig = b.CodeAgentConfig
 	dto.CanEdit = a.botEditAllowed(ctx, orgID, b)
 	a.applyCanonicalAgentProfile(ctx, b, &dto, "get org bot")
 	if a.deps.Activations != nil {

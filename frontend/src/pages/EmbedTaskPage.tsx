@@ -2,13 +2,13 @@ import React, { FC } from 'react'
 import { useRoute } from 'react-router5'
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
-import CircularProgress from '@mui/material/CircularProgress';
 import Typography from '@mui/material/Typography';
 import { useTheme } from '@mui/material/styles';
 import SpecTaskDetailContent from '../components/tasks/SpecTaskDetailContent'
 import AgentChat from '../components/session/AgentChat'
 import { useSpecTask } from '../services/specTaskService'
 import { initialQueryParams } from '../router'
+import PageLoader from '../components/widgets/PageLoader'
 
 const EmbedTaskPage: FC = () => {
   const { route } = useRoute()
@@ -47,8 +47,8 @@ const EmbedTaskPage: FC = () => {
 
   if (isLoading) {
     return (
-      <Box sx={{ display: 'flex', justifyContent: 'center', alignItems: 'center', height: '100vh', backgroundColor: bg }}>
-        <CircularProgress />
+      <Box sx={{ display: 'flex', height: '100dvh', backgroundColor: bg }}>
+        <PageLoader fill />
       </Box>
     )
   }
@@ -68,8 +68,8 @@ const EmbedTaskPage: FC = () => {
       // The sandbox is still coming up. A spinner is the honest answer — the
       // host shows its own "starting your assistant" copy around this iframe.
       return (
-        <Box sx={{ display: 'flex', justifyContent: 'center', alignItems: 'center', height: '100dvh', backgroundColor: bg }}>
-          <CircularProgress />
+        <Box sx={{ display: 'flex', height: '100dvh', backgroundColor: bg }}>
+        <PageLoader fill />
         </Box>
       )
     }

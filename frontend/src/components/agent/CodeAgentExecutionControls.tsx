@@ -34,6 +34,7 @@ type MaybePromise = void | Promise<unknown>
 
 export interface CodeAgentExecutionControlsProps {
   value?: TypesCodeAgentExecutionConfig
+  botDefaultConfig?: TypesCodeAgentExecutionConfig
   onChange: (value: TypesCodeAgentExecutionConfig, source: CodeAgentConfigChangeSource) => MaybePromise
   sandboxResourceOverrides?: TypesSandboxResourceOverrides
   sandboxRuntime?: TypesSandboxRuntime
@@ -76,6 +77,7 @@ const compactButtonSx = {
 
 const CodeAgentExecutionControls: FC<CodeAgentExecutionControlsProps> = ({
   value,
+  botDefaultConfig,
   onChange,
   sandboxResourceOverrides,
   sandboxRuntime,
@@ -153,6 +155,7 @@ const CodeAgentExecutionControls: FC<CodeAgentExecutionControlsProps> = ({
   const agentControl = (
     <CodeAgentConfigPicker
       value={value}
+      botDefaultConfig={botDefaultConfig}
       disabled={controlsDisabled}
       autoSelectDefault={autoSelectDefault}
       interactiveEmbedTaskId={interactiveEmbedTaskId}

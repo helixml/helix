@@ -1,7 +1,6 @@
 import { FC, MouseEvent, useEffect, useState } from 'react'
 import Box from '@mui/material/Box'
 import Button from '@mui/material/Button'
-import CircularProgress from '@mui/material/CircularProgress'
 import IconButton from '@mui/material/IconButton'
 import Tooltip from '@mui/material/Tooltip'
 import ListItemIcon from '@mui/material/ListItemIcon'
@@ -23,6 +22,7 @@ import useRouter from '../hooks/useRouter'
 import useSnackbar from '../hooks/useSnackbar'
 import { useGetArtifactMarkdownSource, useGetArtifactViewer, useSetArtifactVisibility } from '../services/artifactService'
 import { copyTextToClipboard } from '../utils/clipboard'
+import PageLoader from '../components/widgets/PageLoader'
 
 const ArtifactViewer: FC = () => {
   const account = useAccount()
@@ -89,7 +89,7 @@ const ArtifactViewer: FC = () => {
   }
 
   if (isLoading) {
-    return <Box sx={{ height: '100%', display: 'grid', placeItems: 'center' }}><CircularProgress /></Box>
+    return <PageLoader fill />
   }
 
   if (!artifact || error) {
@@ -166,7 +166,7 @@ const ArtifactViewer: FC = () => {
       <Box sx={{ flex: 1, minHeight: 0, p: 1, bgcolor: 'background.default' }}>
         {isMarkdown ? (
           markdownSource.isLoading ? (
-            <Box sx={{ height: '100%', display: 'grid', placeItems: 'center' }}><CircularProgress /></Box>
+            <PageLoader fill />
           ) : markdownSource.isError || markdownSource.data === undefined ? (
             <Box sx={{ height: '100%', display: 'grid', placeItems: 'center' }}>
               <Typography color="text.secondary">The markdown source is unavailable.</Typography>

@@ -310,6 +310,7 @@ func (i *Interaction) ToOpenAIAssistantMessage() (openai.ChatCompletionMessage, 
 type ListInteractionsQuery struct {
 	AppID                 string
 	SessionID             string
+	PromptID              string
 	InteractionID         string
 	UserID                string
 	GenerationID          int // Use -1 to get all generations for a session
