@@ -373,6 +373,10 @@ export default function Onboarding() {
     [visibleSteps],
   );
 
+  // Restore only against a loaded list: the draft's org is validated against
+  // it, and restoring against a failed (empty) list would drop that org and
+  // let the draft writer overwrite the saved draft. A failed list shows a
+  // retry on the organization step instead.
   useEffect(() => {
     const userId = account.user?.id;
     if (
@@ -757,6 +761,8 @@ export default function Onboarding() {
       markStepCompleteByType("organization");
       return;
     }
+    // An unknown list can't prove the user owns no org yet.
+    if (!account.organizationTools.listLoaded) return;
     const params = new URLSearchParams(window.location.search);
     const urlOrgId = params.get("org_id");
     const canonicalOrg = existingOrgs.find((org) => org.id === urlOrgId && isViewerOwner(org))
@@ -903,6 +909,30 @@ export default function Onboarding() {
 
     switch (stepType) {
       case "organization":
+        // Until the org list has loaded, an owned org (or the draft's org)
+        // can't be recognised, so creating one here could duplicate it.
+        if (!account.organizationTools.listLoaded) {
+          return (
+            <Box sx={{ mt: 2.5, display: "flex", alignItems: "center", gap: 1.5 }}>
+              {account.organizationTools.listFailed ? (
+                <>
+                  <Typography sx={{ color: palette.TEXT_DIM, fontSize: "0.78rem" }}>
+                    Couldn't load your organizations.
+                  </Typography>
+                  <Button
+                    size="small"
+                    variant="outlined"
+                    onClick={() => account.organizationTools.loadOrganizations()}
+                  >
+                    Retry
+                  </Button>
+                </>
+              ) : (
+                <CircularProgress size={18} aria-label="Loading organizations" />
+              )}
+            </Box>
+          );
+        }
         return (
           <Fade in={isStepActive(stepIndex)} timeout={400}>
             <Box sx={{ mt: 2.5 }}>

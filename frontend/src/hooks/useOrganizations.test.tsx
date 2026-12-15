@@ -161,6 +161,27 @@ describe('useOrganizations list', () => {
     expect(mockV1OrganizationsList).toHaveBeenCalledTimes(1)
   })
 
+  it('reports a failed list as failed until a retry loads it', async () => {
+    mockV1OrganizationsList.mockRejectedValueOnce(httpError(500))
+    const { result } = await renderInitialized()
+    await waitFor(() => expect(result.current.listFailed).toBe(true))
+
+    const retry = deferred<{ data: any[] }>()
+    mockV1OrganizationsList.mockReturnValueOnce(retry.promise)
+    act(() => {
+      result.current.loadOrganizations()
+    })
+    // Retrying is loading again, not failed.
+    await waitFor(() => expect(result.current.listFailed).toBe(false))
+    expect(result.current.listLoaded).toBe(false)
+
+    await act(async () => {
+      retry.resolve({ data: [MY_ORG] })
+    })
+    await waitFor(() => expect(result.current.listLoaded).toBe(true))
+    expect(result.current.listFailed).toBe(false)
+  })
+
   it('never shows the previous user\'s orgs after switching user', async () => {
     const { result, rerender } = await renderInitialized('usr_a')
     expect(result.current.organizations).toHaveLength(1)

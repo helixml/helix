@@ -786,6 +786,41 @@ describe('Onboarding', () => {
     })
   })
 
+  it('offers a retry instead of creating an org or dropping the draft when the org list fails', async () => {
+    setAccountWithOrgs([])
+    mockAccountValue.organizationTools.listLoaded = false
+    mockAccountValue.organizationTools.listFailed = true
+    const draft = JSON.stringify({
+      activeStepType: 'provider',
+      completedStepTypes: ['signin', 'organization', 'subscription'],
+      orgMode: 'select',
+      selectedOrgId: 'org-1',
+      orgDisplayName: '',
+      createdOrgId: 'org-1',
+      createdOrgDuringOnboarding: false,
+      codingAccessOption: 'helix',
+    })
+    localStorage.setItem(onboardingDraftKey, draft)
+    const view = renderOnboarding()
+
+    expect(await screen.findByText("Couldn't load your organizations.")).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /create/i })).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
+    expect(mockLoadOrganizations).toHaveBeenCalled()
+    expect(mockCreateOrgMutateAsync).not.toHaveBeenCalled()
+    expect(localStorage.getItem(onboardingDraftKey)).toBe(draft)
+
+    setAccountWithOrgs([
+      { id: 'org-1', name: 'my-org', display_name: 'My Org', owner: 'user-1', member: true, viewer_role: 'owner' },
+    ])
+    view.rerenderOnboarding()
+
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: 'Launch Helix' })).toBeEnabled()
+    })
+    expect(mockCreateOrgMutateAsync).not.toHaveBeenCalled()
+  })
+
   it('resolves create to an org the caller owns now, not one they merely created', async () => {
     mockState.walletStatus = 'not_subscribed'
     setAccountWithOrgs([

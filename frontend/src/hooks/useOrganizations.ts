@@ -33,6 +33,12 @@ export interface IOrganizationTools {
    * org-picker or stale-org redirects.
    */
   listLoaded: boolean,
+  /**
+   * The list has never loaded for the current user and its last request
+   * failed (not retrying right now). Surfaces that need the list show an
+   * error with a retry (`loadOrganizations`) instead of waiting forever.
+   */
+  listFailed: boolean,
   orgID: string,
   /**
    * The URL's org, available as soon as the list resolves it. It has no
@@ -74,6 +80,7 @@ export const defaultOrganizationTools: IOrganizationTools = {
   organizations: [],
   initialized: false,
   listLoaded: false,
+  listFailed: false,
   orgID: '',
   organization: undefined,
   appAccessGrants: [],
@@ -157,6 +164,7 @@ export default function useOrganizations(userId: string = ''): IOrganizationTool
   // stale-org recovery needs.
   const listLoaded = listQuery.data !== undefined
   const initialized = listQuery.isFetched
+  const listFailed = !listLoaded && listQuery.isError && !listQuery.isFetching
 
   useEffect(() => {
     if (!listQuery.error) return
@@ -681,6 +689,7 @@ export default function useOrganizations(userId: string = ''): IOrganizationTool
     organizations,
     initialized,
     listLoaded,
+    listFailed,
     orgID,
     organization,
     // Access grants state
