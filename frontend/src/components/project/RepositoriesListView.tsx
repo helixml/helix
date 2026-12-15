@@ -35,6 +35,9 @@ import type { TypesGitRepository } from '../../api/api'
 
 interface RepositoriesListViewProps {
   repositories: TypesGitRepository[]
+  // True while the first repository read is in flight, so the empty state
+  // isn't shown before we know.
+  loading?: boolean
   searchQuery: string
   onSearchChange: (query: string) => void
   page: number
@@ -51,6 +54,7 @@ interface RepositoriesListViewProps {
 
 const RepositoriesListView: FC<RepositoriesListViewProps> = ({
   repositories,
+  loading,
   searchQuery,
   onSearchChange,
   page,
@@ -270,7 +274,11 @@ const RepositoriesListView: FC<RepositoriesListViewProps> = ({
         </Box>
       </Box>
 
-      {filteredRepositories.length === 0 && searchQuery ? (
+      {loading && repositories.length === 0 ? (
+        <Box sx={{ display: 'flex', justifyContent: 'center', py: 8 }}>
+          <CircularProgress size={24} aria-label="Loading repositories" />
+        </Box>
+      ) : filteredRepositories.length === 0 && searchQuery ? (
         <Card sx={{ textAlign: 'center', py: 8 }}>
           <CardContent>
             <GitBranch size={48} style={{ color: 'gray', marginBottom: 16 }} />

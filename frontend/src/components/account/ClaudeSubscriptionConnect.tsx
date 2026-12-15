@@ -36,6 +36,7 @@ import { formatClaudeAccountDetail, formatClaudeOrganizationRef } from './claude
 import { copyTextToClipboard } from '../../utils/clipboard'
 import SubscriptionIdentity from './SubscriptionIdentity'
 import { matchesAllTokens } from '../../utils/searchUtils'
+import { isViewerOwner } from '../../utils/organizations'
 import { APP_MONO_FONT_FAMILY } from '../../styles/typography'
 import { codeAgentHarnessesQueryKey } from '../../services/codeAgentHarnessesService'
 
@@ -283,13 +284,11 @@ const ClaudeSubscriptionConnect: FC<ClaudeSubscriptionConnectProps> = ({
   const hasSubscription = subscriptions && subscriptions.length > 0
 
   // Only an org owner may connect (or delete) an org-level subscription, so the
-  // owner picker must not offer orgs where this person is a plain member.
+  // owner picker must not offer orgs where this person is a plain member. The
+  // role is the caller's current one as reported by the org list.
   const currentUserID = account.user?.id
   const ownableOrgs = organizations.filter(
-    (org) =>
-      !!org.id &&
-      (account.admin ||
-        (org.memberships || []).some((m) => m.user_id === currentUserID && m.role === 'owner')),
+    (org) => !!org.id && (account.admin || isViewerOwner(org)),
   )
   // Multi-word search (AND across tokens), matching the rest of the app's
   // filter boxes rather than a naive substring test.

@@ -36,7 +36,9 @@ import GroupsIcon from '@mui/icons-material/Groups'
 import AdminPanelSettingsIcon from '@mui/icons-material/AdminPanelSettings'
 import LockPersonIcon from '@mui/icons-material/LockPerson'
 import SearchIcon from '@mui/icons-material/Search'
+import { useQueryClient } from '@tanstack/react-query'
 import useAccount from '../../hooks/useAccount'
+import { orgMembersQueryKey, useOrganizationRoles, useOrganizationTeams } from '../../services/orgService'
 import useApi from '../../hooks/useApi'
 import useLightTheme from '../../hooks/useLightTheme'
 import useDebounce from '../../hooks/useDebounce'
@@ -77,8 +79,10 @@ const AccessManagement: React.FC<AccessManagementProps> = ({
   // Get organization data from account context
   const account = useAccount();
   const api = useApi();
-  const orgTools = account.organizationTools;
-  const organization = orgTools.organization;
+  const organization = account.organizationTools.organization;
+  const queryClient = useQueryClient();
+  const { data: orgRoles } = useOrganizationRoles(organization?.id || '');
+  const { data: orgTeams } = useOrganizationTeams(organization?.id || '');
   const router = useRouter();
   const theme = useTheme();
   const lightTheme = useLightTheme();
@@ -110,9 +114,7 @@ const AccessManagement: React.FC<AccessManagementProps> = ({
   const [revokingInvitationId, setRevokingInvitationId] = useState<string | null>(null);
 
   // Extract roles from the organization
-  const availableRoles = useMemo(() => {
-    return organization?.roles || [];
-  }, [organization]);
+  const availableRoles = useMemo(() => orgRoles || [], [orgRoles]);
 
   // Filter grants into users and teams
   const userGrants = useMemo(() => {
@@ -124,16 +126,14 @@ const AccessManagement: React.FC<AccessManagementProps> = ({
   }, [accessGrants]);
 
   // Get organization teams
-  const teams = useMemo(() => {
-    return organization?.teams || [];
-  }, [organization]);
+  const teams = useMemo(() => orgTeams || [], [orgTeams]);
 
   const isCurrentUserProjectOwner = !!projectOwnerId && currentUser?.id === projectOwnerId;
   const ownerUser = projectOwner || (isCurrentUserProjectOwner ? currentUser : undefined);
   const ownerDisplayName = ownerUser?.full_name || ownerUser?.email || 'Project owner';
   const ownerDisplayEmail = ownerUser?.email || '-';
   const hasOwnerRow = !!projectOwnerId;
-  const effectiveOrganizationId = organizationId || organization?.id || orgTools.orgID;
+  const effectiveOrganizationId = organizationId || organization?.id || account.organizationTools.orgID;
 
   const existingGrantUserIds = useMemo(() => {
     return new Set(accessGrants.map(g => g.user_id).filter(Boolean));
@@ -411,7 +411,7 @@ const AccessManagement: React.FC<AccessManagementProps> = ({
           setOrgAddSnackbarSeverity('info');
           setOrgAddSnackbar(`Invitation created for ${userReference}. They will gain access once they create their account.`);
           await Promise.all([
-            orgTools.loadOrganization(effectiveOrganizationId),
+            queryClient.invalidateQueries({ queryKey: orgMembersQueryKey(effectiveOrganizationId) }),
             loadInvitations(),
           ]);
           handleCloseUserDialog();
@@ -421,7 +421,7 @@ const AccessManagement: React.FC<AccessManagementProps> = ({
         const newUserId = response.data?.membership?.user_id || userReference;
         setSelectedUserId(newUserId);
         setSelectedUserReference(userReference);
-        await orgTools.loadOrganization(effectiveOrganizationId);
+        await queryClient.invalidateQueries({ queryKey: orgMembersQueryKey(effectiveOrganizationId) });
       } catch (error) {
         console.error('Failed to add organization member before granting access:', error);
         setOrgAddSnackbarSeverity('error');
@@ -531,13 +531,6 @@ const AccessManagement: React.FC<AccessManagementProps> = ({
         return <LockPersonIcon fontSize="small" />;
     }
   };
-
-  // Load available roles when component mounts
-  useEffect(() => {
-    if (organization?.id && !organization.roles) {
-      orgTools.loadOrganization(organization.id);
-    }
-  }, [organization?.id]);
 
   return (
     <Box>      

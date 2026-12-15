@@ -105,21 +105,22 @@ const Projects: FC = () => {
     }
   }, [account.initialized, isLoggedIn]);
 
-  const isOrgResolved =
-    !account.organizationTools.orgID ||
-    !!account.organizationTools.organization;
-  const shouldLoadProjects =
-    isLoggedIn && !account.organizationTools.loading && isOrgResolved;
+  // On an org route, the org id comes from the signed-in user's own org list
+  // and nothing else: projects start as soon as that list resolves the URL
+  // org, without waiting for the org's detail or any member roster. Until
+  // then nothing is requested — in particular no personal-workspace fallback.
+  const isOrgRoute = !!account.organizationTools.orgID;
+  const currentOrgId = account.organizationTools.organization?.id || "";
+  const isOrgResolved = !isOrgRoute || !!currentOrgId;
+  const shouldLoadProjects = isLoggedIn && isOrgResolved;
   const {
     data: projects = [],
     isLoading,
     error,
-  } = useListProjects(account.organizationTools.organization?.id || "", {
+  } = useListProjects(currentOrgId, {
     enabled: shouldLoadProjects,
   });
-  const isProjectsLoading =
-    isLoading ||
-    (isLoggedIn && (account.organizationTools.loading || !isOrgResolved));
+  const isProjectsLoading = isLoading || (isLoggedIn && !isOrgResolved);
   const { data: sampleProjects = [] } = useListSampleProjects({
     enabled: isLoggedIn,
   });
@@ -177,14 +178,18 @@ const Projects: FC = () => {
   const [repositoryCreateError, setRepositoryCreateError] = useState("");
   const [linkingFromBrowser, setLinkingFromBrowser] = useState(false);
 
-  // Repository management
   const currentOrg = account.organizationTools.organization;
-  // List repos by organization_id when in org context, or by owner_id for personal workspace
+  // Repositories are read only by the Repositories tab and the create
+  // project dialog (from its first open, so it keeps its data while closing).
+  // In an org they are listed by the resolved org id; the personal owner
+  // listing is only for routes that have no org at all.
+  const needsRepositories =
+    isLoggedIn && (currentView === "repositories" || createDialogVisited);
   const { data: repositories = [], isLoading: reposLoading } =
     useGitRepositories(
-      currentOrg?.id
-        ? { organizationId: currentOrg.id, enabled: isLoggedIn }
-        : { ownerId: account.user?.id, enabled: isLoggedIn },
+      isOrgRoute
+        ? { organizationId: currentOrgId, enabled: needsRepositories && !!currentOrgId }
+        : { ownerId: account.user?.id, enabled: needsRepositories },
     );
 
   // Agent selection modal state for sample project fork
@@ -684,6 +689,7 @@ const Projects: FC = () => {
             <Suspense fallback={<CircularProgress size={24} />}>
               <RepositoriesListView
                 repositories={repositories}
+                loading={reposLoading}
                 searchQuery={reposSearchQuery}
                 onSearchChange={setReposSearchQuery}
                 page={reposPage}

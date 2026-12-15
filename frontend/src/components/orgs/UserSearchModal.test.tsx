@@ -19,15 +19,9 @@ vi.mock('../../hooks/useApi', () => ({
   }),
 }))
 
-vi.mock('../../hooks/useOrganizations', () => ({
-  default: () => ({
-    searchUsers: mockSearchUsers,
-  }),
-}))
-
 vi.mock('../../hooks/useAccount', () => ({
   default: () => ({
-    organizationTools: { organization: { id: 'org_test' } },
+    organizationTools: { organization: { id: 'org_test' }, searchUsers: mockSearchUsers },
   }),
 }))
 

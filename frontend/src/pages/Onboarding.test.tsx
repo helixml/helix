@@ -38,8 +38,10 @@ function setAccountWithOrgs(orgs: Array<{
   id: string
   name: string
   display_name: string
+  // `owner` is only the creator; the caller's own role is `viewer_role`.
   owner?: string
-  memberships?: Array<{ user_id: string; role: string }>
+  member?: boolean
+  viewer_role?: string
 }>, userOverrides: Record<string, unknown> = {}) {
   mockAccountValue = {
     user: {
@@ -49,7 +51,8 @@ function setAccountWithOrgs(orgs: Array<{
     organizationTools: {
       organizations: orgs,
       organization: orgs[0],
-      loading: false,
+      listLoaded: true,
+      initialized: true,
       orgID: '',
       loadOrganizations: mockLoadOrganizations,
     },
@@ -185,11 +188,13 @@ function renderOnboarding() {
     },
   })
 
-  return render(
+  const tree = () => (
     <QueryClientProvider client={queryClient}>
       <Onboarding />
-    </QueryClientProvider>,
+    </QueryClientProvider>
   )
+  const view = render(tree())
+  return { ...view, rerenderOnboarding: () => view.rerender(tree()) }
 }
 
 async function goToCodingAccessStep() {
@@ -246,8 +251,17 @@ describe('Onboarding', () => {
     mockV1TopUpsNewCreate.mockResolvedValue({})
     mockCreateOrgMutateAsync.mockResolvedValue(undefined)
     mockUpdateHarnesses.mockResolvedValue([])
+    // Like the real list refetch after creating an org: the new org comes back
+    // with the creator's current role, which the server reports as owner.
+    mockLoadOrganizations.mockImplementation(async () => {
+      const created = await mockCreateOrgMutateAsync.mock.results.at(-1)?.value
+      if (!created?.id) return
+      const orgs = mockAccountValue.organizationTools.organizations
+      if (orgs.some((org: { id: string }) => org.id === created.id)) return
+      setAccountWithOrgs([...orgs, { ...created, member: true, viewer_role: 'owner' }])
+    })
     setAccountWithOrgs([
-      { id: 'org-1', name: 'my-org', display_name: 'My Org', owner: 'user-1' },
+      { id: 'org-1', name: 'my-org', display_name: 'My Org', owner: 'user-1', member: true, viewer_role: 'owner' },
     ])
   })
 
@@ -635,7 +649,7 @@ describe('Onboarding', () => {
   it('shows confirmation and refreshes the wallet after returning from subscription checkout', async () => {
     mockState.walletStatus = 'not_subscribed'
     setAccountWithOrgs([
-      { id: 'org-1', name: 'my-org', display_name: 'My Org', owner: 'user-1' },
+      { id: 'org-1', name: 'my-org', display_name: 'My Org', owner: 'user-1', member: true, viewer_role: 'owner' },
     ])
     window.history.replaceState(
       {},
@@ -677,7 +691,7 @@ describe('Onboarding', () => {
 
   it('requires a non-owner to ask the owner before changing subscription policy', async () => {
     setAccountWithOrgs([
-      { id: 'org-1', name: 'my-org', display_name: 'My Org', owner: 'another-user' },
+      { id: 'org-1', name: 'my-org', display_name: 'My Org', owner: 'another-user', member: true, viewer_role: 'member' },
     ])
     renderOnboarding()
     await goToCodingAccessStep()
@@ -691,6 +705,115 @@ describe('Onboarding', () => {
     )).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Launch Helix' })).toBeDisabled()
     expect(mockUpdateHarnesses).not.toHaveBeenCalled()
+  })
+
+  // Ownership is the caller's current role from the org list. Being the org's
+  // creator (`owner`) is not ownership, and neither is a membership the admin
+  // doesn't have.
+  it.each([
+    ['a former owner who still created the org', { owner: 'user-1', member: true, viewer_role: 'member' }],
+    ['an admin who is not a member', { owner: 'another-user', member: false }],
+  ])('treats %s as a non-owner', async (_label, caller) => {
+    setAccountWithOrgs([
+      { id: 'org-1', name: 'my-org', display_name: 'My Org', ...caller },
+    ])
+    renderOnboarding()
+    await goToCodingAccessStep()
+
+    fireEvent.click(screen.getByRole('button', { name: /claude subscription/i }))
+    fireEvent.mouseDown(screen.getByLabelText('Claude model'))
+    fireEvent.click(screen.getByRole('option', { name: /Claude Fable 5/i }))
+
+    expect(screen.getByText(
+      'Ask an organization owner to set the Default Runtime.',
+    )).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Launch Helix' })).toBeDisabled()
+  })
+
+  it('does not trust an ownership flag saved in a restored draft', async () => {
+    setAccountWithOrgs([
+      { id: 'org-1', name: 'my-org', display_name: 'My Org', owner: 'user-1', member: true, viewer_role: 'member' },
+    ])
+    localStorage.setItem(onboardingDraftKey, JSON.stringify({
+      activeStepType: 'provider',
+      completedStepTypes: ['signin', 'organization', 'subscription'],
+      orgMode: 'select',
+      selectedOrgId: 'org-1',
+      orgDisplayName: '',
+      createdOrgId: 'org-1',
+      createdOrgDuringOnboarding: false,
+      codingAccessOption: 'helix',
+      // Written by an older build; must be ignored.
+      createdOrg: { id: 'org-1', viewer_is_owner: true },
+      viewer_is_owner: true,
+    }))
+    renderOnboarding()
+
+    await waitFor(() => {
+      expect(screen.getByText(
+        'Ask an organization owner to set the Default Runtime.',
+      )).toBeInTheDocument()
+    })
+    expect(screen.getByRole('button', { name: 'Launch Helix' })).toBeDisabled()
+  })
+
+  it('waits for a successful org list before restoring a draft', async () => {
+    setAccountWithOrgs([
+      { id: 'org-1', name: 'my-org', display_name: 'My Org', owner: 'user-1', member: true, viewer_role: 'owner' },
+    ])
+    mockAccountValue.organizationTools.listLoaded = false
+    mockAccountValue.organizationTools.organizations = []
+    localStorage.setItem(onboardingDraftKey, JSON.stringify({
+      activeStepType: 'provider',
+      completedStepTypes: ['signin', 'organization', 'subscription'],
+      orgMode: 'select',
+      selectedOrgId: 'org-1',
+      orgDisplayName: '',
+      createdOrgId: 'org-1',
+      createdOrgDuringOnboarding: false,
+      codingAccessOption: 'helix',
+    }))
+    const view = renderOnboarding()
+    expect(screen.queryByRole('button', { name: 'Launch Helix' })).not.toBeInTheDocument()
+
+    setAccountWithOrgs([
+      { id: 'org-1', name: 'my-org', display_name: 'My Org', owner: 'user-1', member: true, viewer_role: 'owner' },
+    ])
+    view.rerenderOnboarding()
+
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: 'Launch Helix' })).toBeEnabled()
+    })
+  })
+
+  it('resolves create to an org the caller owns now, not one they merely created', async () => {
+    mockState.walletStatus = 'not_subscribed'
+    setAccountWithOrgs([
+      { id: 'org-1', name: 'my-org', display_name: 'My Org', owner: 'user-1', member: true, viewer_role: 'member' },
+      { id: 'org-3', name: 'owned-org', display_name: 'Owned Org', owner: 'another-user', member: true, viewer_role: 'owner' },
+    ])
+    localStorage.setItem(onboardingDraftKey, JSON.stringify({
+      activeStepType: 'organization',
+      completedStepTypes: ['signin'],
+      orgMode: 'create',
+      selectedOrgId: '',
+      orgDisplayName: 'My Org',
+      createdOrgId: '',
+      createdOrgDuringOnboarding: true,
+    }))
+    renderOnboarding()
+
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: 'Create organization' })).toBeEnabled()
+    })
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Create organization' }))
+    })
+
+    expect(mockCreateOrgMutateAsync).not.toHaveBeenCalled()
+    await waitFor(() => {
+      expect(screen.getByText('Selected organization: Owned Org')).toBeInTheDocument()
+    })
   })
 
   it('does not rewrite policy when subscription access is already enabled', async () => {
@@ -762,7 +885,7 @@ describe('Onboarding', () => {
     // Refresh loses the localStorage draft; the URL must still restore the
     // canonical organization instead of offering to create another one.
     setAccountWithOrgs([
-      { id: 'org-2', name: 'new-org', display_name: 'New Org', owner: 'user-1' },
+      { id: 'org-2', name: 'new-org', display_name: 'New Org', owner: 'user-1', member: true, viewer_role: 'owner' },
     ])
     localStorage.clear()
     renderOnboarding()
@@ -839,7 +962,7 @@ describe('Onboarding', () => {
 
     mockState.walletStatus = 'active'
     setAccountWithOrgs([
-      { id: 'org-2', name: 'new-org', display_name: 'New Org', owner: 'user-1' },
+      { id: 'org-2', name: 'new-org', display_name: 'New Org', owner: 'user-1', member: true, viewer_role: 'owner' },
     ])
     window.history.replaceState(
       {},
@@ -887,7 +1010,7 @@ describe('Onboarding', () => {
   it('offers the 72-hour trial CTA to a user who has not completed onboarding', async () => {
     mockState.walletStatus = 'not_subscribed'
     setAccountWithOrgs(
-      [{ id: 'org-1', name: 'my-org', display_name: 'My Org', owner: 'user-1' }],
+      [{ id: 'org-1', name: 'my-org', display_name: 'My Org', owner: 'user-1', member: true, viewer_role: 'owner' }],
       { onboarding_completed: false },
     )
     renderOnboarding()
@@ -904,7 +1027,7 @@ describe('Onboarding', () => {
   it('shows a plain subscribe CTA for an already-onboarded user', async () => {
     mockState.walletStatus = 'not_subscribed'
     setAccountWithOrgs(
-      [{ id: 'org-1', name: 'my-org', display_name: 'My Org', owner: 'user-1' }],
+      [{ id: 'org-1', name: 'my-org', display_name: 'My Org', owner: 'user-1', member: true, viewer_role: 'owner' }],
       { onboarding_completed: true },
     )
     renderOnboarding()

@@ -71,10 +71,9 @@ const Orgs: FC = () => {
       <Container maxWidth="lg" sx={{ mt: 4 }}>
         <OrgsTable
           data={account.organizationTools.organizations}
-          userID={account.user?.id}
           onEdit={handleEdit}
           onDelete={handleDelete}
-          loading={account.organizationTools.loading}
+          loading={!account.organizationTools.listLoaded}
         />
       </Container>
 

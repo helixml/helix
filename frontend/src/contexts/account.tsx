@@ -1,4 +1,4 @@
-import { createContext, FC, useCallback, useEffect, useMemo, useRef, useState, useContext, ReactNode } from 'react'
+import { createContext, FC, useCallback, useEffect, useRef, useState, useContext, ReactNode } from 'react'
 import useApi from '../hooks/useApi'
 import { extractErrorMessage } from '../hooks/useErrorCallback'
 import useLoading from '../hooks/useLoading'
@@ -17,7 +17,7 @@ import {
 import { TypesFrontendLicenseInfo, TypesServerConfigForFrontend } from '../api/api'
 import { clearSelectedOrg } from '../utils/localStorage'
 import { isSignInExemptRoute, sessionExpiry } from '../utils/sessionExpiry'
-import { isEmbedRouteName } from '../utils/organizations'
+import { isEmbedRouteName, isViewerMember, isViewerOwner } from '../utils/organizations'
 
 // Scoped-key views deliberately see an empty org list, so account-level
 // recovery redirects must not replace their single-purpose UI.
@@ -91,17 +91,19 @@ export const useAccountContext = (): IAccountContext => {
   const snackbar = useSnackbar()
   const loading = useLoading()
   const router = useRouter()
-  const organizationTools = useOrganizations()
-  // Keep a ref to organizationTools so that orgNavigate always reads the latest
-  // state, even when called from stale closures (e.g. React.memo'd components
-  // that captured an old onTaskClick → old orgNavigate).
-  const organizationToolsRef = useRef(organizationTools)
-  organizationToolsRef.current = organizationTools
   const [ admin, setAdmin ] = useState(false)
   const [ mobileMenuOpen, setMobileMenuOpen ] = useState(false)
   const [ showLoginWindow, setShowLoginWindow ] = useState(false)
   const [ initialized, setInitialized ] = useState(false)
   const [ user, setUser ] = useState<IKeycloakUser>()
+  // The org list loads as soon as we know who is signed in, alongside
+  // /status rather than after it. Waitlisted accounts have no API access.
+  const organizationTools = useOrganizations(user && !user.waitlisted ? user.id || '' : '')
+  // Keep a ref to organizationTools so that orgNavigate always reads the latest
+  // state, even when called from stale closures (e.g. React.memo'd components
+  // that captured an old onTaskClick → old orgNavigate).
+  const organizationToolsRef = useRef(organizationTools)
+  organizationToolsRef.current = organizationTools
   const [ userMeta, setUserMeta ] = useState<{ slug: string }>()
   const [ credits, setCredits ] = useState(0)
   const [ loggingOut, setLoggingOut ] = useState(false)
@@ -120,33 +122,10 @@ export const useAccountContext = (): IAccountContext => {
   const [hasImageModels, setHasImageModels] = useState(false)
 
 
-  const isOrgAdmin = useMemo(() => {
-    if(admin) return true
-    if(!organizationTools.organization) return false
-    if(!user) return false
-    return organizationTools.organization?.memberships?.some(
-      m => m.user_id === user?.id && m.role === 'owner'
-    ) ? true : false
-  }, [
-    admin,
-    organizationTools.organization,
-    user,
-  ])
-
-  const isOrgMember = useMemo(() => {
-    if(admin) return true
-    if(isOrgAdmin) return true
-    if(!user) return false
-    if(!organizationTools.organization) return false
-    return organizationTools.organization?.memberships?.some(
-      m => m.user_id === user?.id
-    ) ? true : false
-  }, [
-    admin,
-    organizationTools.organization,
-    user,
-    isOrgAdmin,
-  ])
+  // Orgs have two roles, owner and member; the API reports the caller's own
+  // role on each listed org. System admins act as owners everywhere.
+  const isOrgAdmin = admin || isViewerOwner(organizationTools.organization)
+  const isOrgMember = isOrgAdmin || isViewerMember(organizationTools.organization)
 
 
   const loadStatus = useCallback(async () => {
@@ -160,7 +139,6 @@ export const useAccountContext = (): IAccountContext => {
       if (statusResult.slug) {
         setUserMeta({ slug: statusResult.slug })
       }
-      await organizationTools.loadOrganizations()
     } catch (error) {
       console.error('Error loading status:', error)
       // Don't propagate error - allow app to continue functioning
@@ -471,20 +449,21 @@ export const useAccountContext = (): IAccountContext => {
     if (user.onboarding_completed) return
     // Don't redirect if user dismissed onboarding this session
     if (onboardingDismissedRef.current) return
-    // Wait for organizations to be loaded before deciding
-    if (!organizationTools.initialized) return
+    // Only a successfully loaded list can say the user has no orgs; a failed
+    // one says nothing.
+    if (!organizationTools.listLoaded) return
     // Don't redirect if user already has organizations (not a fresh account)
     if (organizationTools.organizations.length > 0) return
 
     router.navigateReplace('onboarding')
-  }, [initialized, user, router.name, organizationTools.organizations.length, organizationTools.initialized])
+  }, [initialized, user, router.name, organizationTools.organizations.length, organizationTools.listLoaded])
 
   // Redirect to orgs page if user has no org memberships
   // Only redirect if onboarding is completed (or dismissed) to avoid a loop with /onboarding
   useEffect(() => {
     if (!initialized || !user) return
     if (user.waitlisted) return
-    if (!organizationTools.initialized) return
+    if (!organizationTools.listLoaded) return
     if (router.name === 'orgs') return
     // Same reason as the onboarding redirect above.
     if (isSinglePurposeRoute(router.name)) return
@@ -495,7 +474,7 @@ export const useAccountContext = (): IAccountContext => {
     if (hasMembership) return
 
     router.navigateReplace('orgs')
-  }, [initialized, user, router.name, organizationTools.organizations, organizationTools.initialized])
+  }, [initialized, user, router.name, organizationTools.organizations, organizationTools.listLoaded])
 
   return {
     initialized,

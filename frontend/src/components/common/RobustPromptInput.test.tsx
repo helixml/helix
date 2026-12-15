@@ -13,6 +13,11 @@ let draft = ''
 
 let pendingPrompts: PromptHistoryEntry[] = []
 
+// Org members are read through React Query; this test doesn't exercise them.
+vi.mock('../../services/orgService', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../services/orgService')>()),
+  useOrganizationMembers: () => ({ data: undefined, isLoading: false }),
+}));
 vi.mock('../../hooks/usePromptHistory', async () => {
   const actual = await vi.importActual<typeof import('../../hooks/usePromptHistory')>(
     '../../hooks/usePromptHistory'
