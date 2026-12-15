@@ -46,6 +46,7 @@ const mocks = vi.hoisted(() => ({
   pageProps: undefined as Record<string, unknown> | undefined,
   botCodeAgentConfig: undefined as Record<string, unknown> | undefined,
   executionControlsProps: undefined as Record<string, unknown> | undefined,
+  latestInteractions: undefined as { id: string; state: string }[] | undefined,
 }))
 
 const sessionData = {
@@ -99,6 +100,9 @@ vi.mock('../services/sessionService', () => ({
   useGetSessionExecutionConfig: () => ({ data: undefined }),
   useUpdateSessionExecutionConfig: () => ({ mutateAsync: vi.fn(), isPending: false }),
   useListSessionSteps: () => ({ data: [] }),
+  useListInteractions: () => ({
+    data: mocks.latestInteractions ? { data: { interactions: mocks.latestInteractions } } : undefined,
+  }),
 }))
 vi.mock('../services/userService', () => ({
   useGetConfig: () => ({ data: { edition: 'self-hosted' } }),
@@ -169,6 +173,7 @@ describe('Session org chat restart banner', () => {
     mocks.pageProps = undefined
     mocks.botCodeAgentConfig = undefined
     mocks.executionControlsProps = undefined
+    mocks.latestInteractions = undefined
     sessionData.project_id = ''
     sessionData.config.org_worker_id = 'bot-one'
     delete sessionData.config.agent_type
@@ -189,6 +194,20 @@ describe('Session org chat restart banner', () => {
     render(<Session orgChatView />)
     await screen.findByText('Prompt input')
     expect(screen.queryByTestId('agent-restart-required-banner')).toBeNull()
+  })
+
+  it('gates restart while the latest org agent turn is still running', async () => {
+    sessionData.config.agent_type = 'zed_external'
+    mocks.restartRequired = true
+    mocks.latestInteractions = [{ id: 'turn-2', state: 'waiting' }]
+    const view = render(<Session orgChatView />)
+
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Restart' })).toBeDisabled())
+    expect(screen.getByLabelText('The org bot is working — restart when the current turn finishes')).toBeInTheDocument()
+
+    mocks.latestInteractions = [{ id: 'turn-2', state: 'complete' }]
+    view.rerender(<Session orgChatView />)
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Restart' })).toBeEnabled())
   })
 
   it('passes the bot execution config to the chat runtime control', async () => {

@@ -31,6 +31,7 @@ vi.mock('../../contexts/streaming', () => ({
 vi.mock('../../services/sessionService', () => ({
   GET_SESSION_QUERY_KEY: (id: string) => ['session', id],
   useGetSession: () => ({ data: { data: { config: sessionConfig, interactions: [] } } }),
+  useListInteractions: () => ({ data: undefined }),
 }))
 
 vi.mock('./DesktopStreamViewer', () => ({

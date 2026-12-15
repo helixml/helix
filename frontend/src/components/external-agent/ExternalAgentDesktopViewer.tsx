@@ -1,4 +1,4 @@
-import React, { FC, lazy, Suspense, useState, useEffect, useCallback, useRef, useMemo } from "react";
+import React, { FC, lazy, Suspense, useState, useEffect, useCallback, useRef } from "react";
 import Box from "@mui/material/Box";
 import Button from "@mui/material/Button";
 import Typography from "@mui/material/Typography";
@@ -20,9 +20,9 @@ import useLightTheme from "../../hooks/useLightTheme";
 import useSnackbar from "../../hooks/useSnackbar";
 import { useStreaming } from "../../contexts/streaming";
 import { SESSION_TYPE_TEXT } from "../../types";
-import { Api } from "../../api/api";
+import { Api, TypesInteractionState } from "../../api/api";
 import { useQueryClient } from "@tanstack/react-query";
-import { GET_SESSION_QUERY_KEY, useGetSession } from "../../services/sessionService";
+import { GET_SESSION_QUERY_KEY, useGetSession, useListInteractions } from "../../services/sessionService";
 import { useSandboxState } from "./useSandboxState";
 
 const DesktopStreamViewer = lazy(() => import("./DesktopStreamViewer"));
@@ -188,16 +188,19 @@ const ExternalAgentDesktopViewer: FC<ExternalAgentDesktopViewerProps> = ({
   const [startingTooLong, setStartingTooLong] = useState(false);
   const [isStopping, setIsStopping] = useState(false);
 
-  // Determine if agent has an active (waiting) interaction — for cancel button
+  // Determine if agent has an active (waiting) interaction — for cancel button.
+  // Same latest-interaction query AgentChat polls, so React Query shares it.
   const { data: sessionForCancel } = useGetSession(sessionId, {
     enabled: !!sessionId,
     refetchInterval: 3000,
+    skipInteractions: true,
   });
-  const isAgentBusy = useMemo(() => {
-    const interactions = sessionForCancel?.data?.interactions;
-    if (!interactions || interactions.length === 0) return false;
-    return interactions[interactions.length - 1].state === 'waiting';
-  }, [sessionForCancel?.data?.interactions]);
+  const { data: latestInteractionResponse } = useListInteractions(sessionId, 0, 1, 'desc', {
+    enabled: !!sessionId,
+    refetchInterval: 3000,
+  });
+  const isAgentBusy =
+    latestInteractionResponse?.data?.interactions?.[0]?.state === TypesInteractionState.InteractionStateWaiting;
 
   const handleCancelTurn = useCallback(async () => {
     try {
