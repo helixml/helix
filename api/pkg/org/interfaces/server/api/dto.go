@@ -128,6 +128,9 @@ type BotDTO struct {
 	ReasoningEffort         string                        `json:"reasoning_effort,omitempty"`
 	CreatedAt               string                        `json:"created_at,omitempty"`
 	UpdatedAt               string                        `json:"updated_at,omitempty"`
+
+	CodeAgentConfig *types.CodeAgentExecutionConfig `json:"code_agent_config,omitempty"`
+
 	// DefaultInstructions is the built-in seed prompt for this node, when
 	// one exists (currently only the Chief of Staff every org is seeded
 	// with). It lets the UI offer "reset instructions" and hide that

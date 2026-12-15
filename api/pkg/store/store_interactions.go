@@ -838,6 +838,9 @@ func (s *PostgresStore) ListInteractions(ctx context.Context, query *types.ListI
 	if query.SessionID != "" {
 		q = q.Where("session_id = ?", query.SessionID)
 	}
+	if query.PromptID != "" {
+		q = q.Where("prompt_id = ?", query.PromptID)
+	}
 
 	if query.AppID != "" {
 		q = q.Where("app_id = ?", query.AppID)

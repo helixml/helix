@@ -216,11 +216,11 @@ func TestRESTBotServesBotOwnedExecutionConfigWhenAppReadFails(t *testing.T) {
 		t.Fatal(err)
 	}
 	bot = bot.WithAgentID("app-agent").WithCodeAgentConfig(&types.CodeAgentExecutionConfig{
-		Runtime:         types.CodeAgentRuntimeClaudeCode,
-		CredentialType:  types.CodeAgentCredentialTypeAPIKey,
-		ProviderRef:     "anthropic",
-		Model:           "claude-opus-5",
+		Runtime:         types.CodeAgentRuntimeCodexCLI,
+		CredentialType:  types.CodeAgentCredentialTypeSubscription,
+		Model:           "gpt-6-sol",
 		ReasoningEffort: "high",
+		ServiceTier:     "fast",
 	})
 	if err := st.Nodes.Create(ctx, bot); err != nil {
 		t.Fatal(err)
@@ -230,9 +230,9 @@ func TestRESTBotServesBotOwnedExecutionConfigWhenAppReadFails(t *testing.T) {
 
 	assertConfig := func(t *testing.T, what string, dto orgapi.BotDTO) {
 		t.Helper()
-		if dto.CodeAgentRuntime != types.CodeAgentRuntimeClaudeCode ||
-			dto.CodeAgentCredentialType != types.CodeAgentCredentialTypeAPIKey ||
-			dto.Provider != "anthropic" || dto.Model != "claude-opus-5" || dto.ReasoningEffort != "high" {
+		if dto.CodeAgentRuntime != types.CodeAgentRuntimeCodexCLI ||
+			dto.CodeAgentCredentialType != types.CodeAgentCredentialTypeSubscription ||
+			dto.Provider != "" || dto.Model != "gpt-6-sol" || dto.ReasoningEffort != "high" {
 			t.Fatalf("%s Bot-owned execution config = %+v", what, dto)
 		}
 	}
@@ -256,6 +256,10 @@ func TestRESTBotServesBotOwnedExecutionConfigWhenAppReadFails(t *testing.T) {
 	var detail orgapi.BotDetailDTO
 	decode(t, rec, &detail)
 	assertConfig(t, "detail", detail.Bot)
+	if detail.Bot.CodeAgentConfig == nil ||
+		detail.Bot.CodeAgentConfig.ServiceTier != "fast" {
+		t.Fatalf("detail complete execution config = %+v", detail.Bot.CodeAgentConfig)
+	}
 }
 
 func TestRESTUpdateAgentRollbackPreservesConcurrentBotMutation(t *testing.T) {

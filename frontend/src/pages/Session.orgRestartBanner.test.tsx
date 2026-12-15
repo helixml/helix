@@ -44,6 +44,8 @@ const mocks = vi.hoisted(() => ({
   activateMutateAsync: vi.fn(),
   snackbarError: vi.fn(),
   pageProps: undefined as Record<string, unknown> | undefined,
+  botCodeAgentConfig: undefined as Record<string, unknown> | undefined,
+  executionControlsProps: undefined as Record<string, unknown> | undefined,
 }))
 
 const sessionData = {
@@ -108,7 +110,11 @@ vi.mock('../services/projectService', () => ({
 }))
 vi.mock('../services/helixOrgService', () => ({
   useHelixOrgBot: (botId?: string) => ({
-    data: botId ? { bot: { id: botId, restart_required: mocks.restartRequired } } : undefined,
+    data: botId ? { bot: {
+      id: botId,
+      restart_required: mocks.restartRequired,
+      code_agent_config: mocks.botCodeAgentConfig,
+    } } : undefined,
   }),
   useRestartBotAgent: () => ({
     mutateAsync: mocks.restartMutateAsync,
@@ -133,7 +139,17 @@ vi.mock('../components/helix-org/OrgAgentSessionWorkspace', () => ({
 }))
 vi.mock('../components/session/InteractionLiveStream', () => ({ default: () => null }))
 vi.mock('../components/session/Interaction', () => ({ default: () => null }))
-vi.mock('../components/session/AgentChat', () => ({ default: () => <div>Agent chat</div> }))
+vi.mock('../components/session/AgentChat', () => ({
+  default: ({ leadingActions }: { leadingActions?: React.ReactNode }) => (
+    <div>Agent chat {leadingActions}</div>
+  ),
+}))
+vi.mock('../components/agent/CodeAgentExecutionControls', () => ({
+  default: (props: Record<string, unknown>) => {
+    mocks.executionControlsProps = props
+    return <div>Execution controls</div>
+  },
+}))
 vi.mock('../components/session/SessionToolbar', () => ({ default: () => null }))
 vi.mock('../components/session/ChatTurnNavigator', () => ({ default: () => null }))
 vi.mock('../components/common/RobustPromptInput', () => ({ default: () => <div>Prompt input</div> }))
@@ -151,6 +167,8 @@ describe('Session org chat restart banner', () => {
     mocks.activateMutateAsync.mockResolvedValue({})
     mocks.snackbarError.mockReset()
     mocks.pageProps = undefined
+    mocks.botCodeAgentConfig = undefined
+    mocks.executionControlsProps = undefined
     sessionData.project_id = ''
     sessionData.config.org_worker_id = 'bot-one'
     delete sessionData.config.agent_type
@@ -171,6 +189,22 @@ describe('Session org chat restart banner', () => {
     render(<Session orgChatView />)
     await screen.findByText('Prompt input')
     expect(screen.queryByTestId('agent-restart-required-banner')).toBeNull()
+  })
+
+  it('passes the bot execution config to the chat runtime control', async () => {
+    sessionData.config.agent_type = 'zed_external'
+    mocks.botCodeAgentConfig = {
+      runtime: 'opencode',
+      credential_type: 'api_key',
+      provider_ref: 'provider-1',
+      model: 'glm-5.3-flash',
+      reasoning_effort: 'high',
+    }
+
+    render(<Session orgChatView />)
+    await screen.findByText('Execution controls')
+
+    expect(mocks.executionControlsProps?.botDefaultConfig).toEqual(mocks.botCodeAgentConfig)
   })
 
   it('shows the API error when starting the bot is rejected', async () => {
