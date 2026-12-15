@@ -86,6 +86,7 @@ import ChatSidebarBrandHeader from './ChatSidebarBrandHeader'
 import NewChatProjectDialog from './NewChatProjectDialog'
 import type { NewChatTarget } from './NewChatProjectDialog'
 import ProjectChatSidebarMobileBar, { MOBILE_BAR_CLEARANCE } from './ProjectChatSidebarMobileBar'
+import { useOrgBotChatReady } from '../../utils/orgBotStartup'
 
 const RELATIVE_TIME_REFRESH_MS = 15000
 
@@ -142,6 +143,9 @@ const ProjectChatSidebar: FC<{
   const { openDialog } = useSettingsDialog()
   const orgSlug = router.params.org_id || ''
   const orgId = account.organizationTools.organization?.id || ''
+  // On a cold Org Bot chat link the sidebar waits until the chat has started
+  // its own reads, so its project, bot, pin and presence reads never delay it.
+  const sidebarReadsAllowed = useOrgBotChatReady()
   const currentUserId = account.user?.id || ''
   const storageKey = collapsedGroupsStorageKey(orgSlug)
   const preferencesStorageKey = sidebarPreferencesStorageKey(orgSlug)
@@ -216,14 +220,14 @@ const ProjectChatSidebar: FC<{
     orgId,
     ownerId: sidebarOwnerId,
     archived: showArchived,
-    enabled: !!currentUserId && !!orgId,
+    enabled: sidebarReadsAllowed && !!currentUserId && !!orgId,
     refetchInterval: 30000,
     staleTime: 30000,
   })
   // Polled so a bot starting or stopping (and its session appearing) shows
   // without a reload; the same list drives the org chart's status dots.
   const { data: orgAgents = [], isLoading: botsLoading } = useListHelixOrgBots({
-    enabled: !!account.user?.id && !!orgId,
+    enabled: sidebarReadsAllowed && !!account.user?.id && !!orgId,
     refetchInterval: 10000,
   })
   // Memoised on the query results (stable between fetches) so the project
@@ -271,12 +275,12 @@ const ProjectChatSidebar: FC<{
   const createGitRepository = useCreateGitRepository()
   const archiveSession = useArchiveSession()
   const archiveSpecTask = useArchiveSpecTask()
-  const { data: pinnedChats = [] } = usePinnedChats(!!account.user?.id)
+  const { data: pinnedChats = [] } = usePinnedChats(sidebarReadsAllowed && !!account.user?.id)
   const activeItemId = router.params.taskId || router.params.bot_id || router.params.session_id || ''
   // The account context loads memberships once; presence needs the polled
   // list, which also carries the `online` flag.
   const { data: liveMembers, isLoading: liveMembersLoading } = useOrganizationMembers(orgId, {
-    enabled: !!account.user?.id && !!orgId,
+    enabled: sidebarReadsAllowed && !!account.user?.id && !!orgId,
     refetchInterval: 30000,
   })
   const organizationMembers = liveMembers ?? account.organizationTools.organization?.memberships ?? []

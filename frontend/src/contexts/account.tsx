@@ -5,6 +5,8 @@ import useRouter from '../hooks/useRouter'
 import useSnackbar from '../hooks/useSnackbar'
 import useOrganizations, { IOrganizationTools, defaultOrganizationTools } from '../hooks/useOrganizations'
 import { useGetConfig } from '../services/userService'
+import { useQueryClient } from '@tanstack/react-query'
+import { discardStartupReads, takeStartupIdentityRead, whenOrgBotChatReady } from '../utils/orgBotStartup'
 
 import {
   IApiKey,
@@ -25,6 +27,10 @@ const isSinglePurposeRoute = (routeName?: string) =>
 
 export interface IAccountContext {
   initialized: boolean,
+  // Set when the startup identity read failed for a reason other than
+  // "signed out" (network, 5xx). The UI offers a retry instead of sign-in.
+  identityError?: string,
+  retryIdentity: () => void,
   credits: number,
   admin: boolean,
   organizationTools: IOrganizationTools,
@@ -57,6 +63,7 @@ export interface IAccountContext {
 
 export const AccountContext = createContext<IAccountContext>({
   initialized: false,
+  retryIdentity: () => { },
   credits: 0,
   admin: false,
   organizationTools: defaultOrganizationTools,
@@ -100,6 +107,8 @@ export const useAccountContext = (): IAccountContext => {
   const [ showLoginWindow, setShowLoginWindow ] = useState(false)
   const [ initialized, setInitialized ] = useState(false)
   const [ user, setUser ] = useState<IKeycloakUser>()
+  const [ identityError, setIdentityError ] = useState<string>()
+  const queryClient = useQueryClient()
   const [ userMeta, setUserMeta ] = useState<{ slug: string }>()
   const [ credits, setCredits ] = useState(0)
   const [ loggingOut, setLoggingOut ] = useState(false)
@@ -295,13 +304,32 @@ export const useAccountContext = (): IAccountContext => {
       localStorage.removeItem('logout_reason')
     }
 
+    // Kept until this read has an answer: clearing it early would look like
+    // "signed out" for a moment and trigger the sign-in redirect.
+    let nextIdentityError: string | undefined
     try {
       const client = api.getApiClient()
-      const authenticated = await client.v1AuthAuthenticatedList()
-      if (authenticated.data.authenticated) {
-        const userResponse = await client.v1AuthUserList()
-        const user = userResponse.data as IKeycloakUser
-
+      let user: IKeycloakUser | undefined
+      if (router.meta.auth) {
+        // Sign-in pages expect a signed-out visitor; ask without a 401.
+        const authenticated = await client.v1AuthAuthenticatedList()
+        if (authenticated.data.authenticated) {
+          user = (await client.v1AuthUserList()).data as IKeycloakUser
+        }
+      } else {
+        // App pages expect a signed-in viewer: one read that both checks the
+        // session and returns the user. 401/403 means signed out.
+        try {
+          const startupRead = takeStartupIdentityRead()
+          user = startupRead
+            ? await startupRead
+            : (await client.v1AuthUserList()).data as IKeycloakUser
+        } catch (e: any) {
+          const status = e?.response?.status
+          if (status !== 401 && status !== 403) throw e
+        }
+      }
+      if (user) {
         const win = (window as any)
         if (win.setUser) {
           win.setUser(user)
@@ -347,9 +375,12 @@ export const useAccountContext = (): IAccountContext => {
       }
 
       if (!isAuthError(e)) {
-        snackbar.error(errorMessage)
+        // Not a sign-in problem: keep the viewer on this page with a retry
+        // rather than bouncing them to sign-in.
+        nextIdentityError = errorMessage || 'Could not load your account.'
       }
     } finally {
+      setIdentityError(nextIdentityError)
       setInitialized(true)
     }
   }, [])
@@ -396,11 +427,29 @@ export const useAccountContext = (): IAccountContext => {
     initialize()
   }, [])
 
+  // Cached query data belongs to the viewer who loaded it. When the signed-in
+  // viewer changes or signs out without a page reload, drop all of it so no
+  // component can render another viewer's bots, sessions or messages.
+  const cacheViewerRef = useRef<string | undefined>(undefined)
+  useEffect(() => {
+    const viewerID = user?.id
+    if (cacheViewerRef.current && cacheViewerRef.current !== viewerID) {
+      discardStartupReads()
+      queryClient.clear()
+    }
+    cacheViewerRef.current = viewerID
+  }, [user?.id])
+
 
   useEffect(() => {
-    if (user) {
-      loadStatus()
-    }
+    if (!user) return
+    // A cold Org Bot chat link loads status (and the org list) only once the
+    // chat has started its own reads.
+    let cancelled = false
+    void whenOrgBotChatReady().then(() => {
+      if (!cancelled) loadStatus()
+    })
+    return () => { cancelled = true }
     // Server config is loaded via React Query (useGetConfig) automatically
   }, [user])
 
@@ -424,6 +473,7 @@ export const useAccountContext = (): IAccountContext => {
   useEffect(() => {
     if (!initialized) return
     if (user) return
+    if (identityError) return
     // Embed routes authenticate with a task/session-scoped API key rather than
     // an account cookie. The embed UI can load its bound resource even though
     // account initialization intentionally produces no normal signed-in user.
@@ -436,7 +486,7 @@ export const useAccountContext = (): IAccountContext => {
     }
 
     router.navigateReplace('login')
-  }, [initialized, user, router.name])
+  }, [initialized, user, router.name, identityError])
 
   // Redirect to waitlist page immediately if user is waitlisted (before loading anything else)
   useEffect(() => {
@@ -494,6 +544,8 @@ export const useAccountContext = (): IAccountContext => {
 
   return {
     initialized,
+    identityError,
+    retryIdentity: initialize,
     user,
     userMeta,
     admin,
