@@ -10,10 +10,13 @@ import { appendPromptDraft } from '../hooks/usePromptHistory'
 import { useActivateBot, useHelixOrgBot } from '../services/helixOrgService'
 import { consumeOrgBotChatDraft } from '../components/helix-org/orgBotChatDraft'
 import { CHIEF_OF_STAFF_BOT_ID } from '../utils/organizations'
+import { useAccount } from '../contexts/account'
+import { markOrgBotChatReady } from '../utils/orgBotStartup'
 import Session from './Session'
 
 export default function OrgBotSessionResolver() {
   const router = useRouter()
+  const account = useAccount()
   const orgID = router.params.org_id || ''
   const botID = router.params.bot_id || ''
   const botKey = `${orgID}:${botID}`
@@ -86,7 +89,21 @@ export default function OrgBotSessionResolver() {
     ? activationError.message
     : bot?.activation_error
 
-  if (readySession?.botKey === botKey && readySession.sessionID === sessionID) {
+  // Chat renders only for a resolved, admitted viewer. Account startup sends
+  // everyone else to sign-in or the waitlist.
+  const viewerReady = !!account.user && !account.user.waitlisted
+  const showSession = viewerReady && readySession?.botKey === botKey && readySession.sessionID === sessionID
+  // Session's own reads start in its effects, which run before this one, so
+  // the account status and sidebar reads released here queue behind them.
+  // With no session to show yet (error, intro, starting), nothing is held.
+  const chatSettled = showSession || (!botLoading && (!sessionID || botError))
+  useEffect(() => {
+    if (chatSettled) markOrgBotChatReady()
+  }, [chatSettled])
+  // Leaving the route (e.g. a waitlist redirect) must not keep anything held.
+  useEffect(() => () => markOrgBotChatReady(), [])
+
+  if (showSession) {
     return <Session key={sessionID} orgChatView sessionId={sessionID} />
   }
 
