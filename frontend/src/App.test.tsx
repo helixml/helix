@@ -52,7 +52,7 @@ describe('App route shells', () => {
 
     const loading = screen.getByRole('status', { name: 'Loading' })
     expect(loading).toBeVisible()
-    expect(screen.getByRole('progressbar')).toBeVisible()
+    expect(screen.getAllByRole('status')).toHaveLength(1)
     expect(await screen.findByTestId('app-shell')).toBeInTheDocument()
   })
 
