@@ -5,7 +5,7 @@ import { Cloud } from 'lucide-react'
 import { TypesUsageProviderKind } from '../../api/api'
 import type { TypesUsageBreakdownRow } from '../../api/api'
 import { PROVIDERS } from '../providers/types'
-import helixLogo from '../../../assets/img/logo.png'
+import helixLogo from '../../assets/helix-logo.webp'
 
 // Series colours for models, runtimes and providers. They skip green and purple,
 // which mean cache read and output on every token chart.

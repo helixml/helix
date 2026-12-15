@@ -7,6 +7,7 @@ import { PanelLeft } from 'lucide-react'
 
 import { TOOLBAR_HEIGHT } from '../../config'
 import useLightTheme from '../../hooks/useLightTheme'
+import helixLogo from '../../assets/helix-logo.webp'
 
 const HELIX_WORDMARK_FONT_FAMILY = '"Sora Variable", "Sora", sans-serif'
 
@@ -92,7 +93,7 @@ const ChatSidebarBrandHeader: FC<{ onCollapse: () => void }> = ({ onCollapse }) 
       >
         <Box
           component="img"
-          src="/img/logo.png"
+          src={helixLogo}
           alt=""
           sx={{ width: 22, height: 18, objectFit: 'contain' }}
         />

@@ -50,6 +50,7 @@ import {
   isNavigationRouteActive,
   isOrgProjectSettingsRoute,
 } from './UserOrgSelector.logic'
+import helixLogo from '../../assets/helix-logo.webp'
 
 // Shimmer animation for login button
 const shimmer = keyframes`
@@ -641,7 +642,7 @@ const UserOrgSelector: FC<UserOrgSelectorProps> = ({ sidebarVisible = false }) =
         }}
       >
         <img
-          src="/img/logo.png"
+          src={helixLogo}
           alt="Helix"
           loading="eager"
           style={{
@@ -958,7 +959,7 @@ const UserOrgSelector: FC<UserOrgSelectorProps> = ({ sidebarVisible = false }) =
             }}>
               <Box
                 component="img"
-                src="/img/logo.png"
+                src={helixLogo}
                 alt="Helix"
                 loading="eager"
                 sx={{
