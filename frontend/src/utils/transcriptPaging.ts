@@ -24,7 +24,8 @@ export const compareInteractions = (a: TypesInteraction, b: TypesInteraction) =>
 /**
  * Union of `held` and `incoming` by interaction id, oldest first. An
  * interaction present in both takes the `incoming` copy (fresher state).
- * Returns `held` itself when nothing changed so React state stays stable.
+ * Returns `held` itself when no id is new and no `updated`/`state` changed,
+ * so feeding a re-fetched but identical page into React state is a no-op.
  */
 export function mergeInteractions(
   held: readonly TypesInteraction[],
@@ -36,7 +37,8 @@ export function mergeInteractions(
   let changed = false
   for (const interaction of incoming) {
     if (!interaction.id) continue
-    if (byId.get(interaction.id) !== interaction) changed = true
+    const current = byId.get(interaction.id)
+    if (!current || current.updated !== interaction.updated || current.state !== interaction.state) changed = true
     byId.set(interaction.id, interaction)
   }
   if (!changed) return held as TypesInteraction[]

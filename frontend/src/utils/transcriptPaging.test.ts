@@ -44,9 +44,9 @@ describe('transcript paging', () => {
   })
 
   it('takes the fresher copy of an interaction and keeps the list stable otherwise', () => {
-    const waiting = makeInteraction(1, 'waiting')
-    const held = mergeInteractions([], [makeInteraction(0), waiting])
-    expect(mergeInteractions(held, [waiting])).toBe(held)
+    const held = mergeInteractions([], [makeInteraction(0), makeInteraction(1, 'waiting')])
+    // A re-fetched copy of the same rows is not a change.
+    expect(mergeInteractions(held, [makeInteraction(1, 'waiting')])).toBe(held)
 
     const done = makeInteraction(1, 'complete')
     expect(mergeInteractions(held, [done])[1]).toBe(done)

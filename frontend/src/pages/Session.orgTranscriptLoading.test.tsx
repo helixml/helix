@@ -158,7 +158,7 @@ describe('Session org bot chat transcript loading', () => {
 
   it('makes no full-transcript request on mount, polling, focus or invalidation', async () => {
     const { queryClient } = renderSession()
-    await screen.findByText('Prompt input')
+    await screen.findByText(/Agent chat/)
 
     await act(async () => { await vi.advanceTimersByTimeAsync(60_000) })
     await act(async () => {
