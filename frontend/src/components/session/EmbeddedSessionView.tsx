@@ -23,9 +23,8 @@ import {
 // Keep this low — long-running agent sessions can have interactions with
 // hundreds of entries, each rendered as a Markdown component.
 const INTERACTIONS_TO_RENDER = 5;
-// Upper bound on pages fetched to close a gap between two polls of the
-// newest page (50 turns landing within one poll interval).
-const MAX_GAP_PAGES = 10;
+// Page size for fetching turns that landed between two polls.
+const GAP_PAGE_SIZE = 50;
 
 // Keys that scroll the transcript without producing a wheel or pointer event.
 const SCROLL_KEYS = new Set([
@@ -77,6 +76,7 @@ import { splitSystemPrefix } from "./CollapsibleSystemPrefix";
 import { isSandboxOffline } from "../external-agent/sandboxState";
 import { seedPromptIndex } from "./minimalChatLogic";
 import {
+  compareInteractions,
   connectsToHeld,
   mergeInteractions,
   nextOlderPage,
@@ -537,15 +537,20 @@ const EmbeddedSessionView = forwardRef<
     void (async () => {
       let bridged = mergeInteractions([], newestPage);
       try {
-        for (let page = 1; page <= MAX_GAP_PAGES; page++) {
+        // Page back until the rows meet what is held. Turns arriving mid-walk
+        // only shift rows to later offsets, so pages overlap but never skip.
+        // The walk ends at the transcript's start, so held is replaced only
+        // when none of it is in the session any more.
+        for (let page = 0; ; page++) {
+          if (currentSessionIdRef.current !== bridgeSessionId) return;
           const response = await api.getApiClient().v1SessionsInteractionsDetail(bridgeSessionId, {
             page,
-            per_page: INTERACTIONS_TO_RENDER,
+            per_page: GAP_PAGE_SIZE,
             order: 'desc',
           });
           const rows = response.data?.interactions || [];
           bridged = mergeInteractions(bridged, rows);
-          if (rows.length === 0 || connectsToHeld(heldRef.current, rows)) break;
+          if (rows.length < GAP_PAGE_SIZE || connectsToHeld(heldRef.current, rows)) break;
         }
       } catch {
         // The next poll tries again.
@@ -554,9 +559,16 @@ const EmbeddedSessionView = forwardRef<
         bridgingRef.current = false;
       }
       if (currentSessionIdRef.current !== bridgeSessionId) return;
-      setHeldInteractions((held) =>
-        connectsToHeld(held, bridged) ? mergeInteractions(held, bridged) : bridged,
-      );
+      setHeldInteractions((held) => {
+        if (!connectsToHeld(held, bridged)) return bridged;
+        // A bridge page can reach past the oldest held turn; adding those
+        // would grow the history above the reader without them asking.
+        const oldestHeld = held[0];
+        return mergeInteractions(
+          held,
+          oldestHeld ? bridged.filter((row) => compareInteractions(row, oldestHeld) >= 0) : bridged,
+        );
+      });
     })();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [paginatedData?.interactions, generationId]);

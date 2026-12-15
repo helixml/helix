@@ -116,6 +116,18 @@ describe('EmbeddedSessionView older history', () => {
     await waitFor(() => expect(renderedIds()).toEqual(all.slice(all.length - 22)))
   })
 
+  it('keeps loaded history when a burst outruns many pages', async () => {
+    const rerender = renderView()
+    fireEvent.click(screen.getByRole('button', { name: /older messages/ }))
+    await waitFor(() => expect(renderedIds()).toHaveLength(10))
+
+    state.server.addTurns(120)
+    rerender()
+
+    const all = state.server.interactions.map((i) => i.id)
+    await waitFor(() => expect(renderedIds()).toEqual(all.slice(all.length - 130)))
+  })
+
   it('offers a retry when loading older turns fails', async () => {
     renderView()
     state.interactionsDetail.mockRejectedValueOnce(new Error('network'))
