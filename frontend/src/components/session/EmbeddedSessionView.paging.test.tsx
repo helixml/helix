@@ -128,6 +128,28 @@ describe('EmbeddedSessionView older history', () => {
     await waitFor(() => expect(renderedIds()).toEqual(all.slice(all.length - 130)))
   })
 
+  it('shows the newest turns below a retry marker when the gap cannot be fetched', async () => {
+    const rerender = renderView()
+    fireEvent.click(screen.getByRole('button', { name: /older messages/ }))
+    await waitFor(() => expect(renderedIds()).toHaveLength(10))
+    const all = () => state.server.interactions.map((i) => i.id)
+    const loaded = all().slice(-10)
+
+    state.interactionsDetail.mockRejectedValue(new Error('network'))
+    state.server.addTurns(12)
+    rerender()
+
+    const retry = await screen.findByRole('button', { name: "Some messages couldn't load. Retry" })
+    expect(renderedIds()).toEqual([...loaded, ...all().slice(-5)])
+    expect(screen.getByRole('button', { name: /older messages/ })).toBeDisabled()
+
+    state.interactionsDetail.mockImplementation((_id: string, query: { page: number; per_page: number }) =>
+      Promise.resolve({ data: state.server.page(query.page, query.per_page) }))
+    await act(async () => { fireEvent.click(retry) })
+    await waitFor(() => expect(renderedIds()).toEqual(all().slice(-22)))
+    expect(screen.queryByRole('button', { name: /couldn't load/ })).toBeNull()
+  })
+
   it('offers a retry when loading older turns fails', async () => {
     renderView()
     state.interactionsDetail.mockRejectedValueOnce(new Error('network'))

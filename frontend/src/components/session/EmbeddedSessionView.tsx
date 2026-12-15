@@ -13,6 +13,7 @@ import Typography from "@mui/material/Typography";
 import CircularProgress from "@mui/material/CircularProgress";
 import Button from "@mui/material/Button";
 import ExpandLessIcon from "@mui/icons-material/ExpandLess";
+import ExpandMoreIcon from "@mui/icons-material/ExpandMore";
 import KeyboardDoubleArrowDownIcon from "@mui/icons-material/KeyboardDoubleArrowDown";
 import { useQueryClient } from "@tanstack/react-query";
 import {
@@ -180,6 +181,11 @@ const EmbeddedSessionView = forwardRef<
   const [heldInteractions, setHeldInteractions] = useState<TypesInteraction[]>([]);
   const [isLoadingOlder, setIsLoadingOlder] = useState(false);
   const [olderLoadFailed, setOlderLoadFailed] = useState(false);
+  // Turns between the held transcript and the polled newest page could not be
+  // fetched. Both are shown, split by a retry marker, so new replies still
+  // appear while the gap stays open.
+  const [gapLoadFailed, setGapLoadFailed] = useState(false);
+  const [isBridging, setIsBridging] = useState(false);
 
   // Returns true if the viewport is "near enough" the bottom that we treat
   // it as caught up (used to hide the jump-to-latest pill).
@@ -408,6 +414,7 @@ const EmbeddedSessionView = forwardRef<
       setHasNewBelow(false);
       setHeldInteractions([]);
       setOlderLoadFailed(false);
+      setGapLoadFailed(false);
 
       if (oldSessionId) {
         queryClient.removeQueries({
@@ -519,69 +526,80 @@ const EmbeddedSessionView = forwardRef<
   const bridgingRef = useRef(false);
   const currentSessionIdRef = useRef(sessionId);
   currentSessionIdRef.current = sessionId;
+  const bridgeGap = useCallback(async (newestPage: TypesInteraction[]) => {
+    if (bridgingRef.current) return;
+    bridgingRef.current = true;
+    setIsBridging(true);
+    const bridgeSessionId = sessionId;
+    let bridged = mergeInteractions([], newestPage);
+    try {
+      // Page back until the rows meet what is held. Turns arriving mid-walk
+      // only shift rows to later offsets, so pages overlap but never skip.
+      // The walk ends at the transcript's start, so held is replaced only
+      // when none of it is in the session any more.
+      for (let page = 0; ; page++) {
+        if (currentSessionIdRef.current !== bridgeSessionId) return;
+        const response = await api.getApiClient().v1SessionsInteractionsDetail(bridgeSessionId, {
+          page,
+          per_page: GAP_PAGE_SIZE,
+          order: 'desc',
+        });
+        const rows = response.data?.interactions || [];
+        bridged = mergeInteractions(bridged, rows);
+        if (rows.length < GAP_PAGE_SIZE || connectsToHeld(heldRef.current, rows)) break;
+      }
+    } catch {
+      // Show the newest turns below a retry marker; the next poll or the
+      // marker's Retry tries again.
+      if (currentSessionIdRef.current === bridgeSessionId) setGapLoadFailed(true);
+      return;
+    } finally {
+      bridgingRef.current = false;
+      setIsBridging(false);
+    }
+    if (currentSessionIdRef.current !== bridgeSessionId) return;
+    setGapLoadFailed(false);
+    setHeldInteractions((held) => {
+      if (!connectsToHeld(held, bridged)) return bridged;
+      // A bridge page can reach past the oldest held turn; adding those
+      // would grow the history above the reader without them asking.
+      const oldestHeld = held[0];
+      return mergeInteractions(
+        held,
+        oldestHeld ? bridged.filter((row) => compareInteractions(row, oldestHeld) >= 0) : bridged,
+      );
+    });
+  }, [api, sessionId]);
+
   useEffect(() => {
     const newestPage = paginatedData?.interactions;
     if (!newestPage) return;
     if (heldGenerationRef.current !== generationId) {
       heldGenerationRef.current = generationId;
+      setGapLoadFailed(false);
       setHeldInteractions(mergeInteractions([], newestPage));
       return;
     }
     if (connectsToHeld(heldRef.current, newestPage)) {
+      setGapLoadFailed(false);
       setHeldInteractions((held) => mergeInteractions(held, newestPage));
       return;
     }
-    if (bridgingRef.current) return;
-    bridgingRef.current = true;
-    const bridgeSessionId = sessionId;
-    void (async () => {
-      let bridged = mergeInteractions([], newestPage);
-      try {
-        // Page back until the rows meet what is held. Turns arriving mid-walk
-        // only shift rows to later offsets, so pages overlap but never skip.
-        // The walk ends at the transcript's start, so held is replaced only
-        // when none of it is in the session any more.
-        for (let page = 0; ; page++) {
-          if (currentSessionIdRef.current !== bridgeSessionId) return;
-          const response = await api.getApiClient().v1SessionsInteractionsDetail(bridgeSessionId, {
-            page,
-            per_page: GAP_PAGE_SIZE,
-            order: 'desc',
-          });
-          const rows = response.data?.interactions || [];
-          bridged = mergeInteractions(bridged, rows);
-          if (rows.length < GAP_PAGE_SIZE || connectsToHeld(heldRef.current, rows)) break;
-        }
-      } catch {
-        // The next poll tries again.
-        return;
-      } finally {
-        bridgingRef.current = false;
-      }
-      if (currentSessionIdRef.current !== bridgeSessionId) return;
-      setHeldInteractions((held) => {
-        if (!connectsToHeld(held, bridged)) return bridged;
-        // A bridge page can reach past the oldest held turn; adding those
-        // would grow the history above the reader without them asking.
-        const oldestHeld = held[0];
-        return mergeInteractions(
-          held,
-          oldestHeld ? bridged.filter((row) => compareInteractions(row, oldestHeld) >= 0) : bridged,
-        );
-      });
-    })();
+    void bridgeGap(newestPage);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [paginatedData?.interactions, generationId]);
 
-  // While a gap is being fetched, keep showing what is held rather than the
-  // newest page with a hole above it.
+  const newestPage = paginatedData?.interactions;
+  const gapOpen =
+    heldInteractions.length > 0 && !connectsToHeld(heldInteractions, newestPage || []);
+  // While a gap is first being fetched, keep showing what is held rather than
+  // the newest page with a hole above it. If fetching it failed, show both.
   const visibleInteractions = useMemo(() => {
-    const newestPage = paginatedData?.interactions || [];
-    if (heldInteractions.length > 0 && !connectsToHeld(heldInteractions, newestPage)) {
-      return heldInteractions;
-    }
-    return mergeInteractions(heldInteractions, newestPage);
-  }, [heldInteractions, paginatedData?.interactions]);
+    if (gapOpen && !gapLoadFailed) return heldInteractions;
+    return mergeInteractions(heldInteractions, newestPage || []);
+  }, [heldInteractions, newestPage, gapOpen, gapLoadFailed]);
+  const gapAfterId =
+    gapOpen && gapLoadFailed ? heldInteractions[heldInteractions.length - 1]?.id : undefined;
 
   useEffect(() => {
     onInteractionsChange?.(visibleInteractions);
@@ -845,7 +863,7 @@ const EmbeddedSessionView = forwardRef<
               size="small"
               startIcon={isLoadingOlder ? <CircularProgress size={16} /> : <ExpandLessIcon />}
               onClick={handleLoadOlder}
-              disabled={isLoadingOlder}
+              disabled={isLoadingOlder || gapOpen}
               sx={{
                 alignSelf: "center",
                 color: "text.secondary",
@@ -866,43 +884,56 @@ const EmbeddedSessionView = forwardRef<
               isLastInteraction &&
               interaction.state === TypesInteractionState.InteractionStateWaiting;
             return (
-              <Interaction
-                key={interaction.id}
-                serverConfig={account.serverConfig}
-                interaction={interaction}
-                nextInteraction={visibleInteractions[index + 1]}
-                recoveredLater={index < lastSuccessIndex}
-                session={session}
-                highlightAllFiles={false}
-                onReloadSession={handleReloadSession}
-                onRegenerate={handleRegenerate}
-                isLastInteraction={isLastInteraction}
-                isOwner={isOwner}
-                isAdmin={account.admin}
-                scrollToBottom={scrollToBottom}
-                session_id={sessionId}
-                sessionSteps={sessionSteps?.data || []}
-                enableDebugCopy={enableInteractionDebugCopy}
-                hidePrompt={index === seedIndex}
-                assistantName={assistantName}
-                assistantPortraitIndex={assistantPortraitIndex}
-              >
-                {/* Every viewer who may read the session sees the reply stream
-                    in, with its spinner — not just the owner. The server
-                    already authorized them, and streaming.tsx subscribes them
-                    to the owner's updates; without this they saw the reply
-                    arrive in jumps on each poll, with no sign of activity. */}
-                {isLive && (
-                  <InteractionLiveStream
-                    session_id={sessionId}
-                    interaction={interaction}
-                    session={session}
-                    agentOffline={agentOffline}
-                    serverConfig={account.serverConfig}
-                    onMessageUpdate={scrollToBottom}
-                  />
+              <React.Fragment key={interaction.id}>
+                <Interaction
+                  serverConfig={account.serverConfig}
+                  interaction={interaction}
+                  nextInteraction={visibleInteractions[index + 1]}
+                  recoveredLater={index < lastSuccessIndex}
+                  session={session}
+                  highlightAllFiles={false}
+                  onReloadSession={handleReloadSession}
+                  onRegenerate={handleRegenerate}
+                  isLastInteraction={isLastInteraction}
+                  isOwner={isOwner}
+                  isAdmin={account.admin}
+                  scrollToBottom={scrollToBottom}
+                  session_id={sessionId}
+                  sessionSteps={sessionSteps?.data || []}
+                  enableDebugCopy={enableInteractionDebugCopy}
+                  hidePrompt={index === seedIndex}
+                  assistantName={assistantName}
+                  assistantPortraitIndex={assistantPortraitIndex}
+                >
+                  {/* Every viewer who may read the session sees the reply stream
+                      in, with its spinner — not just the owner. The server
+                      already authorized them, and streaming.tsx subscribes them
+                      to the owner's updates; without this they saw the reply
+                      arrive in jumps on each poll, with no sign of activity. */}
+                  {isLive && (
+                    <InteractionLiveStream
+                      session_id={sessionId}
+                      interaction={interaction}
+                      session={session}
+                      agentOffline={agentOffline}
+                      serverConfig={account.serverConfig}
+                      onMessageUpdate={scrollToBottom}
+                    />
+                  )}
+                </Interaction>
+                {interaction.id === gapAfterId && (
+                  <Button
+                    variant="text"
+                    size="small"
+                    startIcon={isBridging ? <CircularProgress size={16} /> : <ExpandMoreIcon />}
+                    onClick={() => newestPage && void bridgeGap(newestPage)}
+                    disabled={isBridging}
+                    sx={{ alignSelf: "center", color: "text.secondary", textTransform: "none" }}
+                  >
+                    {isBridging ? "Loading..." : "Some messages couldn't load. Retry"}
+                  </Button>
                 )}
-              </Interaction>
+              </React.Fragment>
             );
           })}
           {trailingContent}
