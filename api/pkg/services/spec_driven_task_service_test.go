@@ -648,6 +648,25 @@ func TestSpecDrivenTaskService_ApproveSpecs_NilSpecApprovalAndNilApprovedAt(t *t
 	require.NoError(t, err)
 }
 
+func TestSpecDrivenTaskService_ApproveSpecsSkipsArchivedTask(t *testing.T) {
+	ctrl := gomock.NewController(t)
+	defer ctrl.Finish()
+
+	mockStore := store.NewMockStore(ctrl)
+	service := NewSpecDrivenTaskService(
+		mockStore, nil, "test-helix-agent", nil, nil, nil, nil, nil,
+		NewDisabledKoditService(),
+	)
+	ctx := context.Background()
+	mockStore.EXPECT().GetSpecTask(ctx, "task-archived").Return(&types.SpecTask{
+		ID:       "task-archived",
+		Status:   types.TaskStatusSpecApproved,
+		Archived: true,
+	}, nil)
+
+	require.NoError(t, service.ApproveSpecs(ctx, &types.SpecTask{ID: "task-archived"}))
+}
+
 func TestSpecDrivenTaskService_ApproveSpecsUsesCustomBaseForNewBranch(t *testing.T) {
 	ctrl := gomock.NewController(t)
 	defer ctrl.Finish()

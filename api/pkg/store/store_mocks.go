@@ -73,6 +73,22 @@ func (mr *MockStoreMockRecorder) AppendInteractionThreadReseed(ctx, interactionI
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "AppendInteractionThreadReseed", reflect.TypeOf((*MockStore)(nil).AppendInteractionThreadReseed), ctx, interactionID, generationID, reseed)
 }
 
+// ApproveSpecTask mocks base method.
+func (m *MockStore) ApproveSpecTask(ctx context.Context, approval SpecTaskApproval) (*types.SpecTask, bool, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "ApproveSpecTask", ctx, approval)
+	ret0, _ := ret[0].(*types.SpecTask)
+	ret1, _ := ret[1].(bool)
+	ret2, _ := ret[2].(error)
+	return ret0, ret1, ret2
+}
+
+// ApproveSpecTask indicates an expected call of ApproveSpecTask.
+func (mr *MockStoreMockRecorder) ApproveSpecTask(ctx, approval any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ApproveSpecTask", reflect.TypeOf((*MockStore)(nil).ApproveSpecTask), ctx, approval)
+}
+
 // AttachRepositoryToProject mocks base method.
 func (m *MockStore) AttachRepositoryToProject(ctx context.Context, projectID, repoID string) error {
 	m.ctrl.T.Helper()
@@ -6805,6 +6821,20 @@ func (m *MockStore) RecordSessionAgentConfigApplied(ctx context.Context, session
 func (mr *MockStoreMockRecorder) RecordSessionAgentConfigApplied(ctx, sessionID, appliedAt, handoffDelivered any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "RecordSessionAgentConfigApplied", reflect.TypeOf((*MockStore)(nil).RecordSessionAgentConfigApplied), ctx, sessionID, appliedAt, handoffDelivered)
+}
+
+// RecordSpecTaskApprovalRetry mocks base method.
+func (m *MockStore) RecordSpecTaskApprovalRetry(ctx context.Context, taskID, message string) error {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "RecordSpecTaskApprovalRetry", ctx, taskID, message)
+	ret0, _ := ret[0].(error)
+	return ret0
+}
+
+// RecordSpecTaskApprovalRetry indicates an expected call of RecordSpecTaskApprovalRetry.
+func (mr *MockStoreMockRecorder) RecordSpecTaskApprovalRetry(ctx, taskID, message any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "RecordSpecTaskApprovalRetry", reflect.TypeOf((*MockStore)(nil).RecordSpecTaskApprovalRetry), ctx, taskID, message)
 }
 
 // RecoverFailedPrompt mocks base method.

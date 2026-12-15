@@ -1,10 +1,11 @@
-import { render, screen } from '@testing-library/react'
+import { fireEvent, render, screen } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { AUTO_OPENED_KEY } from '../lib/specTaskAutoOpen'
 import SpecTaskReviewPage from './SpecTaskReviewPage'
 
 const mocks = vi.hoisted(() => ({
   cacheTaskName: vi.fn(),
+  orgNavigate: vi.fn(),
   task: { id: 'task-1', name: 'Test task', project_id: 'project-2' },
 }))
 
@@ -26,7 +27,7 @@ vi.mock('../services', () => ({
   useGetProject: () => ({ data: { id: 'project-1', name: 'Test project' }, isLoading: false }),
 }))
 vi.mock('../hooks/useAccount', () => ({
-  default: () => ({ orgNavigate: vi.fn() }),
+  default: () => ({ orgNavigate: mocks.orgNavigate }),
 }))
 vi.mock('../lib/navHistory', () => ({ cacheTaskName: mocks.cacheTaskName }))
 vi.mock('../components/system/Page', () => ({
@@ -38,7 +39,13 @@ vi.mock('../components/system/Page', () => ({
   ),
 }))
 vi.mock('../components/spec-tasks/DesignReviewContent', () => ({
-  default: () => <div data-testid="review-content" />,
+  default: ({ onClose }: { onClose: () => void }) => (
+    <div data-testid="review-content">
+      <button onClick={onClose}>
+        Approve design
+      </button>
+    </div>
+  ),
 }))
 vi.mock('./NotFound', () => ({
   default: () => <div>Page not found</div>,
@@ -47,6 +54,8 @@ vi.mock('./NotFound', () => ({
 describe('SpecTaskReviewPage', () => {
   beforeEach(() => {
     mocks.cacheTaskName.mockClear()
+    mocks.orgNavigate.mockClear()
+    mocks.task = { id: 'task-1', name: 'Test task', project_id: 'project-2' }
     sessionStorage.clear()
   })
 
@@ -58,5 +67,18 @@ describe('SpecTaskReviewPage', () => {
     expect(screen.queryByTestId('review-toolbar')).not.toBeInTheDocument()
     expect(mocks.cacheTaskName).not.toHaveBeenCalled()
     expect(sessionStorage.getItem(AUTO_OPENED_KEY)).toBeNull()
+  })
+
+  it('navigates to the task once after approval', () => {
+    mocks.task = { id: 'task-1', name: 'Test task', project_id: 'project-1' }
+    render(<SpecTaskReviewPage />)
+
+    fireEvent.click(screen.getByRole('button', { name: 'Approve design' }))
+
+    expect(mocks.orgNavigate).toHaveBeenCalledOnce()
+    expect(mocks.orgNavigate).toHaveBeenCalledWith('project-task-detail', {
+      id: 'project-1',
+      taskId: 'task-1',
+    })
   })
 })

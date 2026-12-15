@@ -1,4 +1,4 @@
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { QueryClient, QueryClientProvider, QueryObserver } from "@tanstack/react-query";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -6,20 +6,24 @@ import DesignReviewContent from "./DesignReviewContent";
 
 const updateDocument = vi.fn();
 const snackbarSuccess = vi.fn();
+const snackbarError = vi.fn();
 const useGetSessionMock = vi.hoisted(() => vi.fn());
+const reviewMocks = vi.hoisted(() => ({
+  reviewStatus: "in_review" as "in_review" | "approved",
+  taskStatus: "spec_review",
+  submitReview: vi.fn(),
+  startImplementation: vi.fn(),
+}));
 
-vi.mock("../../services/designReviewService", () => ({
-  designReviewKeys: {
-    detail: (taskId: string, reviewId: string) => ["design-reviews", "detail", taskId, reviewId],
-    comments: (taskId: string, reviewId: string) => ["design-reviews", "detail", taskId, reviewId, "comments"],
-  },
+vi.mock("../../services/designReviewService", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../services/designReviewService")>()),
   getUnresolvedCount: () => 0,
   useDesignReview: () => ({
     data: {
       review: {
         id: "review-1",
         spec_task_id: "task-1",
-        status: "in_review",
+        status: reviewMocks.reviewStatus,
         git_commit_hash: "abcdef123456",
         git_branch: "helix-specs",
         git_pushed_at: "2026-09-14T10:00:00Z",
@@ -32,14 +36,13 @@ vi.mock("../../services/designReviewService", () => ({
   }),
   useDesignReviewComments: () => ({ data: { comments: [] }, isLoading: false }),
   useCommentQueueStatus: () => ({ data: undefined }),
-  useSubmitReview: () => ({ mutateAsync: vi.fn(), isPending: false }),
   useUpdateDesignReviewDocument: () => ({ mutateAsync: updateDocument, isPending: false }),
   useCreateComment: () => ({ mutateAsync: vi.fn(), isPending: false }),
   useResolveComment: () => ({ mutateAsync: vi.fn(), isPending: false }),
 }));
 
 vi.mock("../../services/specTaskService", () => ({
-  useSpecTask: () => ({ data: { id: "task-1", status: "spec_review" } }),
+  useSpecTask: () => ({ data: { id: "task-1", status: reviewMocks.taskStatus } }),
 }));
 vi.mock("../../services/sessionService", () => ({
   useGetSession: (...args: unknown[]) => useGetSessionMock(...args),
@@ -50,12 +53,20 @@ vi.mock("../session/Markdown", () => ({
 vi.mock("../../hooks/useSnackbar", () => ({
   default: () => ({
     success: snackbarSuccess,
-    error: vi.fn(),
+    error: snackbarError,
     warning: vi.fn(),
     info: vi.fn(),
   }),
 }));
-vi.mock("../../hooks/useApi", () => ({ default: () => ({ getApiClient: () => ({}) }) }));
+vi.mock("../../hooks/useApi", () => {
+  const useApi = () => ({
+    getApiClient: () => ({
+      v1SpecTasksDesignReviewsSubmitCreate: reviewMocks.submitReview,
+      v1SpecTasksApproveImplementationCreate: reviewMocks.startImplementation,
+    }),
+  });
+  return { default: useApi, useApi };
+});
 vi.mock("../../hooks/useAccount", () => ({ default: () => ({ user: null }) }));
 vi.mock("../../hooks/useOAuthFlow", () => ({ useOAuthFlow: () => ({ startOAuthFlow: vi.fn() }) }));
 vi.mock("../../services/oauthProvidersService", () => ({ useListOAuthProviders: () => ({ data: [] }) }));
@@ -85,8 +96,41 @@ vi.mock("./InlineCommentForm", () => ({
   ) : null,
 }));
 vi.mock("./CommentLogSidebar", () => ({ default: () => null }));
-vi.mock("./ReviewActionFooter", () => ({ default: () => <div data-testid="review-actions" /> }));
-vi.mock("./ReviewSubmitDialog", () => ({ default: () => null }));
+vi.mock("./ReviewActionFooter", () => ({
+  default: ({
+    reviewStatus,
+    onApprove,
+    onStartImplementation,
+  }: {
+    reviewStatus: string;
+    onApprove: () => void;
+    onStartImplementation: () => void;
+  }) => (
+    <div data-testid="review-actions">
+      {reviewStatus === "approved" ? (
+        <button onClick={onStartImplementation}>Start implementation</button>
+      ) : (
+        <button onClick={onApprove}>Approve review</button>
+      )}
+    </div>
+  ),
+}));
+vi.mock("./ReviewSubmitDialog", () => ({
+  default: ({
+    open,
+    onClose,
+    onSubmit,
+  }: {
+    open: boolean;
+    onClose: () => void;
+    onSubmit: () => void;
+  }) => open ? (
+    <div role="dialog" aria-label="Approve design">
+      <button onClick={onClose}>Cancel approval</button>
+      <button onClick={onSubmit}>Confirm approval</button>
+    </div>
+  ) : null,
+}));
 
 class ResizeObserverStub {
   observe() {}
@@ -98,6 +142,15 @@ describe("DesignReviewContent document editing", () => {
     updateDocument.mockReset();
     updateDocument.mockResolvedValue({});
     snackbarSuccess.mockReset();
+    snackbarError.mockReset();
+    reviewMocks.reviewStatus = "in_review";
+    reviewMocks.taskStatus = "spec_review";
+    reviewMocks.submitReview.mockReset();
+    reviewMocks.submitReview.mockResolvedValue({ data: {} });
+    reviewMocks.startImplementation.mockReset();
+    reviewMocks.startImplementation.mockResolvedValue({
+      data: { branch_name: "implementation/task-1" },
+    });
     useGetSessionMock.mockReset();
     useGetSessionMock.mockReturnValue({ data: undefined, isError: false });
     vi.stubGlobal("ResizeObserver", ResizeObserverStub);
@@ -300,5 +353,119 @@ describe("DesignReviewContent document editing", () => {
     await waitFor(() => expect(refetchQueries).toHaveBeenCalledWith({
       queryKey: ["design-reviews", "detail", "task-1", "review-1"],
     }));
+  });
+
+  it("submits approval once and refreshes active review and task queries once", async () => {
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const detailQuery = vi.fn().mockResolvedValue({ version: 1 });
+    const taskQuery = vi.fn().mockResolvedValue({ version: 1 });
+    const observers = [
+      new QueryObserver(queryClient, {
+        queryKey: ["design-reviews", "detail", "task-1", "review-1"],
+        queryFn: detailQuery,
+        initialData: { version: 0 },
+        staleTime: Infinity,
+      }),
+      new QueryObserver(queryClient, {
+        queryKey: ["spec-tasks", "task-1"],
+        queryFn: taskQuery,
+        initialData: { version: 0 },
+        staleTime: Infinity,
+      }),
+    ];
+    const unsubscribes = observers.map((observer) => observer.subscribe(() => {}));
+    const onClose = vi.fn();
+    render(
+      <QueryClientProvider client={queryClient}>
+        <DesignReviewContent specTaskId="task-1" reviewId="review-1" onClose={onClose} />
+      </QueryClientProvider>,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Approve review" }));
+    fireEvent.click(screen.getByRole("button", { name: "Confirm approval" }));
+
+    await waitFor(() => expect(reviewMocks.submitReview).toHaveBeenCalledOnce());
+    expect(reviewMocks.submitReview).toHaveBeenCalledWith(
+      "task-1",
+      "review-1",
+      { decision: "approve", overall_comment: undefined, review_id: "review-1" },
+    );
+    await waitFor(() => expect(onClose).toHaveBeenCalledOnce());
+    expect(snackbarSuccess).toHaveBeenCalledWith("Plan approved. Implementation queued.");
+    await waitFor(() => {
+      expect(detailQuery).toHaveBeenCalledOnce();
+      expect(taskQuery).toHaveBeenCalledOnce();
+      expect(queryClient.getQueryData(["design-reviews", "detail", "task-1", "review-1"]))
+        .toEqual({ version: 1 });
+      expect(queryClient.getQueryData(["spec-tasks", "task-1"]))
+        .toEqual({ version: 1 });
+    });
+    unsubscribes.forEach((unsubscribe) => unsubscribe());
+  });
+
+  it("refreshes the task once after starting an approved implementation", async () => {
+    reviewMocks.reviewStatus = "approved";
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const taskQuery = vi.fn().mockResolvedValue({ version: 1 });
+    const taskObserver = new QueryObserver(queryClient, {
+      queryKey: ["spec-tasks", "task-1"],
+      queryFn: taskQuery,
+      initialData: { version: 0 },
+      staleTime: Infinity,
+    });
+    const unsubscribe = taskObserver.subscribe(() => {});
+    const onClose = vi.fn();
+    render(
+      <QueryClientProvider client={queryClient}>
+        <DesignReviewContent specTaskId="task-1" reviewId="review-1" onClose={onClose} />
+      </QueryClientProvider>,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Start implementation" }));
+
+    await waitFor(() => expect(reviewMocks.startImplementation).toHaveBeenCalledOnce());
+    expect(reviewMocks.startImplementation).toHaveBeenCalledWith("task-1");
+    await waitFor(() => expect(onClose).toHaveBeenCalledOnce());
+    await waitFor(() => {
+      expect(taskQuery).toHaveBeenCalledOnce();
+      expect(queryClient.getQueryData(["spec-tasks", "task-1"]))
+        .toEqual({ version: 1 });
+    });
+    unsubscribe();
+  });
+
+  it("does not leave the review when approval fails", async () => {
+    reviewMocks.submitReview.mockRejectedValue(new Error("approval failed"));
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const onClose = vi.fn();
+    render(
+      <QueryClientProvider client={queryClient}>
+        <DesignReviewContent specTaskId="task-1" reviewId="review-1" onClose={onClose} />
+      </QueryClientProvider>,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Approve review" }));
+    fireEvent.click(screen.getByRole("button", { name: "Confirm approval" }));
+
+    await waitFor(() => expect(snackbarError).toHaveBeenCalledWith(
+      "Failed to submit review: approval failed",
+    ));
+    expect(onClose).not.toHaveBeenCalled();
+  });
+
+  it("does not submit or leave when approval is cancelled", () => {
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const onClose = vi.fn();
+    render(
+      <QueryClientProvider client={queryClient}>
+        <DesignReviewContent specTaskId="task-1" reviewId="review-1" onClose={onClose} />
+      </QueryClientProvider>,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Approve review" }));
+    fireEvent.click(screen.getByRole("button", { name: "Cancel approval" }));
+
+    expect(reviewMocks.submitReview).not.toHaveBeenCalled();
+    expect(onClose).not.toHaveBeenCalled();
   });
 });

@@ -66,12 +66,6 @@ const SpecTaskReviewPage: FC = () => {
     account.orgNavigate('project-task-detail', { id: projectId, taskId })
   }
 
-  const handleApproved = () => {
-    // After approval the agent is implementing - jump straight to the task's
-    // chat/desktop so the user lands where the action is.
-    account.orgNavigate('project-task-detail', { id: projectId, taskId })
-  }
-
   const handleOpenInWorkspace = () => {
     // Navigate to project specs page with split screen view and open this review
     account.orgNavigate('project-specs', { id: projectId, tab: 'workspace', openTask: taskId, openReview: reviewId })
@@ -129,7 +123,6 @@ const SpecTaskReviewPage: FC = () => {
           reviewId={reviewId}
           onClose={handleBack}
           onBack={handleBack}
-          onImplementationStarted={handleApproved}
           hideTitle={true}
         />
       </Box>

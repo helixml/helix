@@ -791,6 +791,38 @@ func (s *HelixAPIServer) approveSpecs(w http.ResponseWriter, r *http.Request) {
 	req.TaskID = taskID
 	req.ApprovedBy = user.ID
 	req.ApprovedAt = now
+	if req.Approved {
+		reviews, listErr := s.Store.ListSpecTaskDesignReviews(ctx, taskID)
+		if listErr != nil {
+			http.Error(w, fmt.Sprintf("failed to get design review: %v", listErr), http.StatusInternalServerError)
+			return
+		}
+		reviewID := ""
+		if len(reviews) > 0 {
+			reviewID = reviews[0].ID
+		}
+		var transitioned bool
+		existingTask, transitioned, err = s.Store.ApproveSpecTask(ctx, store.SpecTaskApproval{
+			TaskID: taskID, ReviewID: reviewID, ApprovedBy: user.ID,
+			OverallComment: req.Comments, ApprovedAt: now, QueuedBy: reviewer,
+		})
+		if err != nil {
+			if errors.Is(err, store.ErrSpecTaskNotAwaitingApproval) {
+				http.Error(w, err.Error(), http.StatusConflict)
+				return
+			}
+			http.Error(w, fmt.Sprintf("failed to update task approval: %v", err), http.StatusInternalServerError)
+			return
+		}
+		if transitioned && s.auditLogService != nil {
+			s.auditLogService.LogTaskApproved(ctx, existingTask, user.ID, user.Email)
+		}
+		log.Info().Str("task_id", taskID).Str("user_id", user.ID).Msg("Spec approval persisted")
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(existingTask)
+		return
+	}
+
 	existingTask.SpecApproval = &req
 	existingTask.StatusUpdatedAt = &now
 	existingTask.QueuedBy = reviewer
@@ -805,74 +837,26 @@ func (s *HelixAPIServer) approveSpecs(w http.ResponseWriter, r *http.Request) {
 	// Approving queues implementation and rejecting queues a revision; both
 	// are sent later by the orchestrator in the reviewer's name.
 	extraFields := map[string]any{"spec_approval": string(specApprovalJSON), "queued_by": reviewer}
-	if req.Approved {
-		existingTask.SpecApprovedBy = user.ID
-		existingTask.SpecApprovedAt = &now
-		nextStatus = types.TaskStatusSpecApproved
-		fromStatuses = []types.SpecTaskStatus{
-			types.TaskStatusSpecGeneration,
-			types.TaskStatusSpecReview,
-			types.TaskStatusSpecRevision,
-			types.TaskStatusSpecApproved,
-		}
-		extraFields["spec_approved_by"] = user.ID
-		extraFields["spec_approved_at"] = now
-	} else {
-		nextStatus = types.TaskStatusSpecRevision
-		fromStatuses = []types.SpecTaskStatus{
-			types.TaskStatusSpecGeneration,
-			types.TaskStatusSpecReview,
-			types.TaskStatusSpecRevision,
-			types.TaskStatusSpecApproved,
-		}
+	nextStatus = types.TaskStatusSpecRevision
+	fromStatuses = []types.SpecTaskStatus{
+		types.TaskStatusSpecGeneration,
+		types.TaskStatusSpecReview,
+		types.TaskStatusSpecRevision,
+		types.TaskStatusSpecApproved,
 	}
-
-	if req.Approved && (existingTask.Status == types.TaskStatusImplementationQueued ||
-		existingTask.Status == types.TaskStatusImplementation ||
-		existingTask.Status == types.TaskStatusQueuedImplementation) {
-		// A previous request already claimed or completed the handoff. Do not
-		// write an older status back; ApproveSpecs will re-drive pending work.
-	} else {
-		transitioned, transitionErr := s.Store.TransitionSpecTaskStatus(
-			ctx, taskID, fromStatuses, nextStatus, extraFields,
-		)
-		if transitionErr != nil {
-			log.Error().Err(transitionErr).Str("task_id", taskID).Msg("Failed to update task approval")
-			http.Error(w, fmt.Sprintf("failed to update task approval: %v", transitionErr), http.StatusInternalServerError)
-			return
-		}
-		if !transitioned {
-			http.Error(w, "task is no longer awaiting spec approval", http.StatusConflict)
-			return
-		}
-		existingTask.Status = nextStatus
+	transitioned, transitionErr := s.Store.TransitionSpecTaskStatus(ctx, taskID, fromStatuses, nextStatus, extraFields)
+	if transitionErr != nil {
+		log.Error().Err(transitionErr).Str("task_id", taskID).Msg("Failed to update task approval")
+		http.Error(w, fmt.Sprintf("failed to update task approval: %v", transitionErr), http.StatusInternalServerError)
+		return
 	}
-
-	// Log audit event for spec approval
-	if req.Approved && s.auditLogService != nil {
-		s.auditLogService.LogTaskApproved(ctx, existingTask, user.ID, user.Email)
+	if !transitioned {
+		http.Error(w, "task is no longer awaiting spec approval", http.StatusConflict)
+		return
 	}
+	existingTask.Status = nextStatus
 
-	// Keep DesignReview record in sync — callers of this endpoint bypass
-	// submitDesignReview, so the review record would otherwise stay "pending"
-	// while the task advances to implementation.
-	if req.Approved {
-		reviews, listErr := s.Store.ListSpecTaskDesignReviews(ctx, taskID)
-		if listErr == nil && len(reviews) > 0 {
-			latest := &reviews[len(reviews)-1]
-			if latest.Status != types.SpecTaskDesignReviewStatusApproved {
-				latest.Status = types.SpecTaskDesignReviewStatusApproved
-				latest.ApprovedAt = existingTask.SpecApprovedAt
-				if updateErr := s.Store.UpdateSpecTaskDesignReview(ctx, latest); updateErr != nil {
-					log.Warn().Err(updateErr).Str("review_id", latest.ID).Msg("Failed to sync design review status (continuing)")
-				}
-			}
-		}
-	}
-
-	// Approval is not complete until the durable implementation handoff exists.
-	// Returning 200 before this point leaves the approver with a task that can be
-	// stuck without any visible failure.
+	// Rejections still synchronously queue the revision turn.
 	if err := s.specDrivenTaskService.ApproveSpecs(ctx, existingTask); err != nil {
 		if errors.Is(err, services.ErrImplementationHandoffAlreadyClaimed) {
 			http.Error(w, err.Error(), http.StatusConflict)

@@ -3090,10 +3090,6 @@ const SpecTaskDetailContent: FC<SpecTaskDetailContentProps> = ({
                         specTaskId={task.id}
                         reviewId={latestDesignReview.id}
                         onClose={() => handleViewChange(isHeadless ? "changes" : "desktop")}
-                        onImplementationStarted={() => {
-                          void queryClient.invalidateQueries({ queryKey: ["spec-tasks", task.id] });
-                          handleViewChange(isHeadless ? "changes" : "desktop");
-                        }}
                         hideTitle
                         hideReviewActions={hideControls}
                         onQueueComment={upsertWorkspaceComment}
@@ -3321,10 +3317,6 @@ const SpecTaskDetailContent: FC<SpecTaskDetailContentProps> = ({
                     specTaskId={task.id}
                     reviewId={latestDesignReview.id}
                     onClose={() => handleViewChange("chat")}
-                    onImplementationStarted={() => {
-                      void queryClient.invalidateQueries({ queryKey: ["spec-tasks", task.id] });
-                      handleViewChange("chat");
-                    }}
                     hideTitle
                     hideReviewActions={hideControls}
                     onQueueComment={upsertWorkspaceComment}

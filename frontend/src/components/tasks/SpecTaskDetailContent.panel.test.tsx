@@ -19,6 +19,10 @@ const mocks = vi.hoisted(() => ({
   },
   setCurrentSessionId: vi.fn(),
   desktopSessionEffects: [] as string[],
+  isBigScreen: true,
+  routerParams: {} as Record<string, string>,
+  mergeParams: vi.fn(),
+  designReviews: [] as Array<{ id: string; status: string }>,
 }));
 
 // Org members are read through React Query; this test doesn't exercise them.
@@ -78,7 +82,13 @@ vi.mock("./DiffViewer", () => ({ default: () => null }));
 vi.mock("./SandboxBrowser", () => ({ default: () => null }));
 vi.mock("../session/SubagentsPanel", () => ({ default: () => null }));
 vi.mock("../usage/SessionUsagePanel", () => ({ default: () => null }));
-vi.mock("../spec-tasks/DesignReviewContent", () => ({ default: () => null }));
+vi.mock("../spec-tasks/DesignReviewContent", () => ({
+  default: ({ onClose }: { onClose: () => void }) => (
+    <button onClick={onClose}>
+      Approve embedded design
+    </button>
+  ),
+}));
 vi.mock("../tools/AgentToolsPicker", () => ({ default: () => null }));
 vi.mock("./TaskAttachmentsPanel", () => ({ default: () => null }));
 vi.mock("./SharePreviewSection", () => ({ default: () => null }));
@@ -92,7 +102,7 @@ vi.mock("./MarkDoneDialog", () => ({ default: () => null }));
 vi.mock("./ArchiveConfirmDialog", () => ({ default: () => null }));
 vi.mock("../specTask/CloneGroupProgress", () => ({ default: () => null }));
 
-vi.mock("../../hooks/useIsBigScreen", () => ({ default: () => true }));
+vi.mock("../../hooks/useIsBigScreen", () => ({ default: () => mocks.isBigScreen }));
 vi.mock("../../hooks/useIsPhone", () => ({ default: () => false }));
 vi.mock("../../hooks/useLightTheme", () => ({ default: () => ({ isLight: false }) }));
 vi.mock("../../hooks/useNativeDisplay", () => ({ useNativeDisplay: () => null }));
@@ -106,7 +116,7 @@ vi.mock("../../hooks/useApi", () => ({
   }),
 }));
 vi.mock("../../hooks/useRouter", () => ({
-  default: () => ({ params: {}, mergeParams: vi.fn(), navigate: vi.fn() }),
+  default: () => ({ params: mocks.routerParams, mergeParams: mocks.mergeParams, navigate: vi.fn() }),
 }));
 vi.mock("../../hooks/useOAuthFlow", () => ({ useOAuthFlow: () => ({ startOAuthFlow: vi.fn() }) }));
 vi.mock("../../hooks/useAccount", () => ({
@@ -156,7 +166,9 @@ vi.mock("../../services/sessionService", () => ({
   GET_SESSION_QUERY_KEY: (id: string) => ["session", id],
   useGetSession: () => ({ data: { data: { interactions: [], config: {} } } }),
 }));
-vi.mock("../../services/designReviewService", () => ({ useDesignReviews: () => ({ data: { reviews: [] } }) }));
+vi.mock("../../services/designReviewService", () => ({
+  useDesignReviews: () => ({ data: { reviews: mocks.designReviews } }),
+}));
 vi.mock("../../services/oauthProvidersService", () => ({ useListOAuthProviders: () => ({ data: [] }) }));
 vi.mock("../../services/specTaskPRProposalService", () => ({
   ACTIONABLE_PR_PROPOSAL_STATUSES: new Set(),
@@ -181,6 +193,12 @@ describe("SpecTaskDetailContent panel lifecycle", () => {
     mocks.setCurrentSessionId.mockClear();
     mocks.desktopSessionEffects.length = 0;
     mocks.task.completion_requested_at = undefined;
+    mocks.task.status = "pull_request";
+    mocks.task.sandbox_runtime = "ubuntu";
+    mocks.isBigScreen = true;
+    mocks.routerParams = {};
+    mocks.mergeParams.mockClear();
+    mocks.designReviews = [];
     Object.defineProperty(window, "matchMedia", {
       configurable: true,
       value: () => ({ matches: false, addEventListener() {}, removeEventListener() {} }),
@@ -273,5 +291,27 @@ describe("SpecTaskDetailContent panel lifecycle", () => {
     fireEvent.click(screen.getByRole("button", { name: "More actions" }));
     expect(screen.getByRole("menuitem", { name: "Terminal" })).toBeInTheDocument();
     expect(screen.getByRole("menuitem", { name: "Mark done" })).toBeInTheDocument();
+  });
+
+  it.each([
+    { layout: "desktop", isBigScreen: true, runtime: "ubuntu", expectedView: "desktop" },
+    { layout: "headless", isBigScreen: true, runtime: "headless-ubuntu", expectedView: "changes" },
+    { layout: "mobile", isBigScreen: false, runtime: "ubuntu", expectedView: "chat" },
+  ])("changes the $layout review view once after approval", async ({
+    isBigScreen,
+    runtime,
+    expectedView,
+  }) => {
+    mocks.task.status = "spec_review";
+    mocks.task.sandbox_runtime = runtime;
+    mocks.isBigScreen = isBigScreen;
+    mocks.routerParams = { view: "plan" };
+    mocks.designReviews = [{ id: "review-one", status: "pending" }];
+
+    render(<SpecTaskDetailContent taskId={mocks.task.id} allowContentCollapse />);
+    fireEvent.click(await screen.findByRole("button", { name: "Approve embedded design" }));
+
+    expect(mocks.mergeParams).toHaveBeenCalledOnce();
+    expect(mocks.mergeParams).toHaveBeenCalledWith({ view: expectedView });
   });
 });

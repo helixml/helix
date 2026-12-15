@@ -1348,6 +1348,9 @@ func (s *SpecDrivenTaskService) ApproveSpecs(ctx context.Context, task *types.Sp
 	if err != nil {
 		return fmt.Errorf("failed to get task: %w", err)
 	}
+	if task.Archived {
+		return nil
+	}
 
 	// Early-exit if the task is already past the spec phase. This is a fast-path
 	// for the common case; the authoritative race guard is the atomic
