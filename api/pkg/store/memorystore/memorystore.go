@@ -733,6 +733,9 @@ func (m *MemoryStore) ListInteractions(_ context.Context, query *types.ListInter
 		if query.SessionID != "" && i.SessionID != query.SessionID {
 			continue
 		}
+		if query.PromptID != "" && i.PromptID != query.PromptID {
+			continue
+		}
 		// GenerationID 0 is the default; -1 means "all generations"
 		if query.GenerationID >= 0 && i.GenerationID != query.GenerationID {
 			continue
