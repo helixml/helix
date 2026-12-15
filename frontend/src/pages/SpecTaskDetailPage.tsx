@@ -3,7 +3,6 @@ import { useRoute } from "react-router5";
 import Box from "@mui/material/Box";
 import IconButton from "@mui/material/IconButton";
 import Tooltip from "@mui/material/Tooltip";
-import CircularProgress from "@mui/material/CircularProgress";
 import Stack from "@mui/material/Stack";
 import TiledIcon from "@mui/icons-material/ViewModule";
 import AddIcon from "@mui/icons-material/Add";
@@ -19,6 +18,7 @@ import useAccount from "../hooks/useAccount";
 import { cacheTaskName } from "../lib/navHistory";
 import NotFound from "./NotFound";
 import ProjectTaskLaunchAccessAlert from "../components/tasks/ProjectTaskLaunchAccessAlert";
+import PageLoader from "../components/widgets/PageLoader";
 
 /**
  * SpecTaskDetailPage - Standalone page for viewing spec task details
@@ -97,16 +97,7 @@ const SpecTaskDetailPage: FC = () => {
   if (taskLoading || projectLoading) {
     return (
       <Page>
-        <Box
-          sx={{
-            display: "flex",
-            justifyContent: "center",
-            alignItems: "center",
-            minHeight: "50vh",
-          }}
-        >
-          <CircularProgress />
-        </Box>
+        <PageLoader />
       </Page>
     );
   }

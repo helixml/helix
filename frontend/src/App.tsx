@@ -1,5 +1,4 @@
 import React, { Suspense } from 'react'
-import CircularProgress from '@mui/material/CircularProgress'
 import { RouterProvider } from 'react-router5'
 import router, { useApplicationRoute } from './router'
 import {
@@ -7,6 +6,7 @@ import {
   QueryClientProvider,
 } from '@tanstack/react-query'
 import AuthShell from './components/system/AuthShell'
+import PageLoader from './components/widgets/PageLoader'
 import useAnalyticsInit from './hooks/useAnalyticsInit'
 import { startOrgBotChatStartupReads } from './utils/orgBotStartup'
 
@@ -32,31 +32,11 @@ function ApplicationRoute() {
   const appRoute = useApplicationRoute()
 
   return (
-    <Suspense fallback={<RouteLoading />}>
+    <Suspense fallback={<PageLoader minHeight="100vh" color="inherit" />}>
       {appRoute.meta.auth
         ? <AuthShell appRoute={appRoute} />
         : <AppShell appRoute={appRoute} />}
     </Suspense>
-  )
-}
-
-function RouteLoading() {
-  return (
-    <div
-      role="status"
-      aria-label="Loading"
-      style={{
-        position: 'fixed',
-        inset: 0,
-        background: 'inherit',
-        color: 'inherit',
-        display: 'flex',
-        alignItems: 'center',
-        justifyContent: 'center',
-      }}
-    >
-      <CircularProgress color="inherit" size={28} />
-    </div>
   )
 }
 

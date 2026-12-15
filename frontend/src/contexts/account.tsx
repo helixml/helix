@@ -1,7 +1,6 @@
 import { createContext, FC, useCallback, useEffect, useMemo, useRef, useState, useContext, ReactNode } from 'react'
 import useApi from '../hooks/useApi'
 import { extractErrorMessage } from '../hooks/useErrorCallback'
-import useLoading from '../hooks/useLoading'
 import useRouter from '../hooks/useRouter'
 import useSnackbar from '../hooks/useSnackbar'
 import useOrganizations, { IOrganizationTools, defaultOrganizationTools } from '../hooks/useOrganizations'
@@ -96,7 +95,6 @@ export const useAccount = () => {
 export const useAccountContext = (): IAccountContext => {
   const api = useApi()
   const snackbar = useSnackbar()
-  const loading = useLoading()
   const router = useRouter()
   const organizationTools = useOrganizations()
   // Keep a ref to organizationTools so that orgNavigate always reads the latest
@@ -299,8 +297,6 @@ export const useAccountContext = (): IAccountContext => {
   ])
 
   const initialize = useCallback(async () => {
-    loading.setLoading(true)
-
     // Check for logout reason and show snackbar
     const logoutReason = localStorage.getItem('logout_reason')
     if (logoutReason) {
@@ -385,7 +381,6 @@ export const useAccountContext = (): IAccountContext => {
       }
     } finally {
       setIdentityError(nextIdentityError)
-      loading.setLoading(false)
       setInitialized(true)
     }
   }, [])

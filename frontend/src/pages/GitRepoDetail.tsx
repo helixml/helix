@@ -89,6 +89,7 @@ import CreateProjectDialog from '../components/project/CreateProjectDialog'
 import { TypesExternalRepositoryType, TypesAzureDevOps, TypesGitRepository } from '../api/api'
 import { copyTextToClipboard } from '../utils/clipboard'
 import { extractErrorMessage } from '../hooks/useErrorCallback'
+import PageLoader from '../components/widgets/PageLoader'
 
 const TAB_NAMES = ['code', 'wiki', 'search', 'changelog', 'connect', 'settings', 'access', 'commits', 'pull-requests'] as const
 type TabName = typeof TAB_NAMES[number]
@@ -645,9 +646,7 @@ const GitRepoDetail: FC = () => {
     return (
       <Page breadcrumbTitle="" orgBreadcrumbs={false}>
         <Container maxWidth="xl" sx={{ mt: 4, mb: 4 }}>
-          <Box sx={{ display: 'flex', justifyContent: 'center', py: 8 }}>
-            <CircularProgress />
-          </Box>
+          <PageLoader />
         </Container>
       </Page>
     )

@@ -38,6 +38,7 @@ import type {
   TypesAzureDevOps,
   TypesRepositoryInfo,
 } from "../api/api";
+import PageLoader from "../components/widgets/PageLoader";
 
 const AgentSelectionModal = lazy(
   () => import("../components/project/AgentSelectionModal"),
@@ -614,16 +615,7 @@ const Projects: FC = () => {
     return (
       <Page breadcrumbTitle="Projects" orgBreadcrumbs={true}>
         <Container maxWidth="lg">
-          <Box
-            sx={{
-              display: "flex",
-              justifyContent: "center",
-              alignItems: "center",
-              minHeight: "400px",
-            }}
-          >
-            <CircularProgress />
-          </Box>
+          <PageLoader />
         </Container>
       </Page>
     );

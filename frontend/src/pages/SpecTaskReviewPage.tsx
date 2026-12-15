@@ -3,7 +3,6 @@ import { useRoute } from 'react-router5'
 import Box from '@mui/material/Box';
 import IconButton from '@mui/material/IconButton';
 import Tooltip from '@mui/material/Tooltip';
-import CircularProgress from '@mui/material/CircularProgress';
 import Stack from '@mui/material/Stack';
 import TiledIcon from '@mui/icons-material/ViewModule';
 
@@ -16,6 +15,7 @@ import useAccount from '../hooks/useAccount'
 import { cacheTaskName } from '../lib/navHistory'
 import { addAutoOpenedSpecTask } from '../lib/specTaskAutoOpen'
 import NotFound from './NotFound'
+import PageLoader from '../components/widgets/PageLoader'
 
 /**
  * SpecTaskReviewPage - Standalone page for spec review
@@ -84,9 +84,7 @@ const SpecTaskReviewPage: FC = () => {
   if (taskLoading || projectLoading || reviewLoading) {
     return (
       <Page>
-        <Box sx={{ display: 'flex', justifyContent: 'center', alignItems: 'center', minHeight: '50vh' }}>
-          <CircularProgress />
-        </Box>
+        <PageLoader />
       </Page>
     )
   }

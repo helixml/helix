@@ -119,6 +119,10 @@ const DOCUMENT_TAB_LABELS = {
   implementation_plan: "Plan",
 };
 
+const hideBelowToolbarWidth = (px: number) => ({
+  [`@container spec-doc-toolbar (max-width: ${px}px)`]: { display: "none" },
+});
+
 const TOOLBAR_ICON_BUTTON_SX = {
   width: 30,
   height: 30,
@@ -1512,12 +1516,16 @@ export default function DesignReviewContent({
           <Box
             sx={{
               display: "flex",
+              flexWrap: "wrap",
               alignItems: "center",
               justifyContent: "space-between",
               borderBottom: 1,
               borderColor: "divider",
               bgcolor: "background.default",
               minHeight: 48,
+              flexShrink: 0,
+              containerType: "inline-size",
+              containerName: "spec-doc-toolbar",
             }}
           >
             {/* Tabs on the left */}
@@ -1571,9 +1579,8 @@ export default function DesignReviewContent({
             <Tabs
               value={activeTab}
               onChange={(_, value) => handleTabChange(value)}
-              variant="scrollable"
-              scrollButtons="auto"
               sx={{
+                flexShrink: 0,
                 minHeight: 36,
                 my: 0.75,
                 ml: onBack ? 0 : 2,
@@ -1638,8 +1645,8 @@ export default function DesignReviewContent({
             </Tabs>
 
             {/* Git info and actions on the right */}
-            <Box display="flex" alignItems="center" gap={1.5} pr={2}>
-              <Box sx={{ display: { xs: "none", sm: "flex" } }}>
+            <Box display="flex" alignItems="center" gap={1.5} ml="auto" pl={1.5} pr={2}>
+              <Box sx={{ display: "flex", ...hideBelowToolbarWidth(onBack ? 795 : 665) }}>
                 <Tooltip title={`Commit: ${review.git_commit_hash}`}>
                   <Chip
                     icon={<GitBranch size={14} />}
@@ -1653,7 +1660,7 @@ export default function DesignReviewContent({
               <Typography
                 variant="caption"
                 color="text.secondary"
-                sx={{ whiteSpace: "nowrap", display: { xs: "none", sm: "block" } }}
+                sx={{ whiteSpace: "nowrap", ...hideBelowToolbarWidth(onBack ? 940 : 810) }}
               >
                 {new Date(review.git_pushed_at).toLocaleString()}
               </Typography>

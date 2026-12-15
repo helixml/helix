@@ -40,6 +40,7 @@ import type {
   TypesExternalRepositoryType,
   TypesRepositoryInfo,
 } from "../api/api";
+import PageLoader from "../components/widgets/PageLoader";
 
 const GitRepos: FC = () => {
   const account = useAccount();
@@ -406,9 +407,7 @@ const GitRepos: FC = () => {
         )}
 
         {isLoading ? (
-          <Box sx={{ display: "flex", justifyContent: "center", py: 8 }}>
-            <CircularProgress />
-          </Box>
+          <PageLoader minHeight={240} />
         ) : repositories && repositories.length > 0 ? (
           /* GitHub-style list view */
           <Box>
