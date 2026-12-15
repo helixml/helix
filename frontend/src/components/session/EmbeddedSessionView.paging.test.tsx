@@ -143,6 +143,12 @@ describe('EmbeddedSessionView older history', () => {
     expect(renderedIds()).toEqual([...loaded, ...all().slice(-5)])
     expect(screen.getByRole('button', { name: /older messages/ })).toBeDisabled()
 
+    // Re-rendering the same newest page does not request the gap again.
+    const attempts = state.interactionsDetail.mock.calls.length
+    rerender()
+    rerender()
+    expect(state.interactionsDetail.mock.calls.length).toBe(attempts)
+
     state.interactionsDetail.mockImplementation((_id: string, query: { page: number; per_page: number }) =>
       Promise.resolve({ data: state.server.page(query.page, query.per_page) }))
     await act(async () => { fireEvent.click(retry) })

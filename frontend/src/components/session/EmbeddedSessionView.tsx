@@ -24,6 +24,10 @@ import {
 // Keep this low — long-running agent sessions can have interactions with
 // hundreds of entries, each rendered as a Markdown component.
 const INTERACTIONS_TO_RENDER = 5;
+// Identifies a polled page by its turns and their last update.
+const pageSignature = (page: readonly TypesInteraction[]) =>
+  page.map((interaction) => `${interaction.id}@${interaction.updated}:${interaction.state}`).join(",");
+
 // Page size for fetching turns that landed between two polls.
 const GAP_PAGE_SIZE = 50;
 
@@ -524,6 +528,9 @@ const EmbeddedSessionView = forwardRef<
   const heldRef = useRef(heldInteractions);
   heldRef.current = heldInteractions;
   const bridgingRef = useRef(false);
+  // The newest page a gap fetch last failed for. Polls retry only once that
+  // page changes, so re-renders of the same data don't re-request in a loop.
+  const failedBridgePageRef = useRef<string | null>(null);
   const currentSessionIdRef = useRef(sessionId);
   currentSessionIdRef.current = sessionId;
   const bridgeGap = useCallback(async (newestPage: TypesInteraction[]) => {
@@ -551,13 +558,17 @@ const EmbeddedSessionView = forwardRef<
     } catch {
       // Show the newest turns below a retry marker; the next poll or the
       // marker's Retry tries again.
-      if (currentSessionIdRef.current === bridgeSessionId) setGapLoadFailed(true);
+      if (currentSessionIdRef.current === bridgeSessionId) {
+        failedBridgePageRef.current = pageSignature(newestPage);
+        setGapLoadFailed(true);
+      }
       return;
     } finally {
       bridgingRef.current = false;
       setIsBridging(false);
     }
     if (currentSessionIdRef.current !== bridgeSessionId) return;
+    failedBridgePageRef.current = null;
     setGapLoadFailed(false);
     setHeldInteractions((held) => {
       if (!connectsToHeld(held, bridged)) return bridged;
@@ -585,6 +596,7 @@ const EmbeddedSessionView = forwardRef<
       setHeldInteractions((held) => mergeInteractions(held, newestPage));
       return;
     }
+    if (failedBridgePageRef.current === pageSignature(newestPage)) return;
     void bridgeGap(newestPage);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [paginatedData?.interactions, generationId]);
