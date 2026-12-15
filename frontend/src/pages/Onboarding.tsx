@@ -60,6 +60,7 @@ import {
   TypesCodeAgentRuntime,
 } from "../api/api";
 import type { TypesCodeAgentExecutionConfig } from "../api/api";
+import helixLogo from "../assets/helix-logo.webp";
 
 const ACCENT = "#00e891";
 const ACCENT_DIM = "rgba(0, 232, 145, 0.08)";
@@ -196,7 +197,7 @@ const ALL_STEPS: StepConfig[] = [
   },
   {
     type: "provider",
-    icon: <img src="/img/logo.png" alt="" width={20} height={20} />,
+    icon: <img src={helixLogo} alt="" width={20} height={20} />,
     title: "Choose how to run your agents",
     subtitle: "Helix needs an LLM to run your agents.",
   },
@@ -1465,7 +1466,7 @@ export default function Onboarding() {
                         {option.id === "helix" ? (
                           <Box
                             component="img"
-                            src="/img/logo.png"
+                            src={helixLogo}
                             alt=""
                             sx={{ width: 18, height: 18, objectFit: "contain" }}
                           />

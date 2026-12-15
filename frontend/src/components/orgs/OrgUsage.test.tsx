@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest'
 
 import { buildSeriesChart, buildTypeChart } from './OrgUsage'
 import { UsageProviderIcon } from '../usage/usageProviders'
+import helixLogo from '../../assets/helix-logo.webp'
 
 describe('UsageProviderIcon', () => {
   it('uses the Helix logo for globally managed inference providers', () => {
@@ -10,7 +11,7 @@ describe('UsageProviderIcon', () => {
 
     const image = container.querySelector('img')
     expect(image).not.toBeNull()
-    expect(image?.getAttribute('src')).toContain('logo.png')
+    expect(image?.getAttribute('src')).toBe(helixLogo)
     expect(image).toHaveStyle({ width: '18px', height: '18px' })
   })
 })

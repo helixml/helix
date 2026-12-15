@@ -16,6 +16,16 @@ const mocks = vi.hoisted(() => ({
   errorStatus: 404,
   params: { org_id: 'my-org', bot_id: 'chief-of-staff' } as Record<string, string>,
   navigateReplace: vi.fn(),
+  user: { id: 'user-1', waitlisted: false } as { id: string; waitlisted?: boolean } | undefined,
+  markReady: vi.fn(),
+}))
+
+vi.mock('../contexts/account', () => ({
+  useAccount: () => ({ user: mocks.user }),
+}))
+
+vi.mock('../utils/orgBotStartup', () => ({
+  markOrgBotChatReady: mocks.markReady,
 }))
 
 vi.mock('../components/helix-org/orgBotChatDraft', () => ({
@@ -68,6 +78,53 @@ describe('OrgBotSessionResolver', () => {
     mocks.activate.mockResolvedValue({})
     mocks.refetch.mockResolvedValue({})
     mocks.consumeDraft.mockReturnValue('')
+    mocks.user = { id: 'user-1', waitlisted: false }
+  })
+
+  it('never renders chat for a waitlisted or unresolved viewer', async () => {
+    mocks.bots = [{ id: 'chief-of-staff', session_id: 'ses-existing' }]
+    mocks.user = { id: 'user-1', waitlisted: true }
+    const view = render(<OrgBotSessionResolver />)
+    expect(screen.queryByTestId('resolved-session')).toBeNull()
+
+    mocks.user = undefined
+    view.rerender(<OrgBotSessionResolver />)
+    expect(screen.queryByTestId('resolved-session')).toBeNull()
+
+    mocks.user = { id: 'user-1', waitlisted: false }
+    view.rerender(<OrgBotSessionResolver />)
+    expect(await screen.findByTestId('resolved-session')).toHaveTextContent('ses-existing')
+  })
+
+  it('releases held-back reads only once the session is shown', async () => {
+    mocks.listLoading = true
+    mocks.user = undefined
+    const view = render(<OrgBotSessionResolver />)
+    expect(mocks.markReady).not.toHaveBeenCalled()
+
+    mocks.listLoading = false
+    mocks.bots = [{ id: 'chief-of-staff', session_id: 'ses-existing' }]
+    view.rerender(<OrgBotSessionResolver />)
+    expect(mocks.markReady).not.toHaveBeenCalled()
+
+    mocks.user = { id: 'user-1', waitlisted: false }
+    view.rerender(<OrgBotSessionResolver />)
+    expect(await screen.findByTestId('resolved-session')).toHaveTextContent('ses-existing')
+    expect(mocks.markReady).toHaveBeenCalled()
+  })
+
+  it('releases held-back reads when there is no session to wait for', () => {
+    mocks.bots = [{ id: 'chief-of-staff', status: 'stopped' }]
+    render(<OrgBotSessionResolver />)
+    expect(mocks.markReady).toHaveBeenCalled()
+  })
+
+  it('releases held-back reads when the route unmounts', () => {
+    mocks.listLoading = true
+    const view = render(<OrgBotSessionResolver />)
+    expect(mocks.markReady).not.toHaveBeenCalled()
+    view.unmount()
+    expect(mocks.markReady).toHaveBeenCalled()
   })
 
   it('moves a queued draft into the durable session before rendering it', async () => {

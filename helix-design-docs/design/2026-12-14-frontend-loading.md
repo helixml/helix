@@ -25,6 +25,12 @@ transitions or drafts depend on it. Streaming Markdown coalesces intermediate
 updates, flushes final text immediately, and reprocesses unchanged text when
 citation maps, document URLs or retrieval context change.
 
+Brand images on startup surfaces are imported through the bundler, so they get
+hashed immutable URLs. They are sized for their largest rendered use at 2×.
+`index.html` loads no third-party font CSS: app fonts come from `TYPOGRAPHY`
+and the self-hosted `@fontsource-variable` imports. Evidence is in
+[frontend startup residual asset trim](2026-12-15-frontend-startup-trim.md).
+
 Focused tests cover lazy surfaces, scoped queries, visibility reads, streamed
 Markdown and syntax aliases. A production build and TypeScript check are
 required before merging. Browser smoke checks against a read-only fixture do

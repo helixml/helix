@@ -749,6 +749,28 @@ const Layout: FC<{
               >
                 <Typography>Logging out...</Typography>
               </Box>
+            ) : account.identityError ? (
+              <Box
+                sx={{
+                  display: "flex",
+                  flexDirection: "column",
+                  justifyContent: "center",
+                  alignItems: "center",
+                  gap: 2,
+                  height: "100%",
+                }}
+              >
+                <Typography color="error" role="alert">
+                  Could not load your account.
+                </Typography>
+                <Button
+                  variant="contained"
+                  onClick={account.retryIdentity}
+                  aria-label="Retry loading your account"
+                >
+                  Retry
+                </Button>
+              </Box>
             ) : (
               children
             )}

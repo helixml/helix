@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import Onboarding from './Onboarding'
+import helixLogo from '../assets/helix-logo.webp'
 
 const mockNavigateReplace = vi.fn()
 const mockNavigate = vi.fn()
@@ -284,7 +285,7 @@ describe('Onboarding', () => {
     const helix = screen.getByRole('button', { name: /helix models/i })
     expect(helix).toBeInTheDocument()
     expect(within(helix).getByText('Use a Helix model. Add credits to get started.')).toBeVisible()
-    expect(helix.querySelector('img[src="/img/logo.png"]')).toHaveAttribute('alt', '')
+    expect(helix.querySelector(`img[src="${helixLogo}"]`)).toHaveAttribute('alt', '')
     expect(screen.getByRole('button', { name: /claude subscription/i })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: /chatgpt subscription/i })).toBeInTheDocument()
     const balance = screen.getByRole('group', { name: 'Helix credit balance' })

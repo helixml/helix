@@ -1,6 +1,7 @@
 import React, { ReactElement } from 'react'
 import Box from '@mui/material/Box'
 import { DARK_APP_BACKGROUND } from './styles/themeTokens'
+import helixLogo from './assets/helix-logo.webp'
 
 const DEFAULT_THEME_NAME = 'helix'
 
@@ -174,7 +175,7 @@ export const THEMES: Record<string, ITheme> = {
       }}>
         <Box
           component="img"
-          src="/img/logo.png"
+          src={helixLogo}
           alt="Helix" 
           sx={{
             height: 30,
