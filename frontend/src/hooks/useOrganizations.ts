@@ -143,9 +143,17 @@ export default function useOrganizations(userId: string = ''): IOrganizationTool
   // Extract org_id parameter from router
   const orgID = router.params.org_id || ''
 
-  // Orgs the API has refused us this session. Remembered so recovery can't
-  // ping-pong between two orgs that both answer 403.
+  // Orgs the API has refused the current user. Recovery never picks one as
+  // its target, so it can't ping-pong between two orgs that both answer 403.
   const inaccessibleOrgsRef = useRef<Set<string>>(new Set())
+  // The detail refusal already acted on (org id + error time): each refused
+  // request is handled once, and a new refusal after re-entering the org is
+  // handled again.
+  const handledRefusalRef = useRef('')
+  useEffect(() => {
+    inaccessibleOrgsRef.current = new Set()
+    handledRefusalRef.current = ''
+  }, [userId])
 
   const listQuery = useQuery({
     queryKey: organizationsQueryKey(userId),
@@ -676,7 +684,9 @@ export default function useOrganizations(userId: string = ''): IOrganizationTool
     if (isOrgAccessDeniedError(error)) {
       // Leave once per refusal. Refresh only the list: re-requesting the
       // refused detail would fail again and recover again in a loop.
-      if (inaccessibleOrgsRef.current.has(canonicalOrgId)) return
+      const refusal = `${canonicalOrgId}:${detailQuery.errorUpdatedAt}`
+      if (handledRefusalRef.current === refusal) return
+      handledRefusalRef.current = refusal
       clearSelectedOrg()
       recoverFromInaccessibleOrg(canonicalOrgId)
       queryClient.invalidateQueries({ queryKey: organizationsQueryKey(userId), exact: true })

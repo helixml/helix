@@ -39,6 +39,7 @@ import type {
   TypesRepositoryInfo,
 } from "../api/api";
 import PageLoader from "../components/widgets/PageLoader";
+import LoadErrorAlert from "../components/orgs/LoadErrorAlert";
 
 const AgentSelectionModal = lazy(
   () => import("../components/project/AgentSelectionModal"),
@@ -615,6 +616,21 @@ const Projects: FC = () => {
       }
     }
   };
+
+  // The org list failed, so the URL org can't be resolved: say so instead of
+  // waiting on a list request that isn't coming.
+  if (isOrgRoute && !isOrgResolved && account.organizationTools.listFailed) {
+    return (
+      <Page breadcrumbTitle="Projects" orgBreadcrumbs={true}>
+        <Container maxWidth="lg" sx={{ mt: 4 }}>
+          <LoadErrorAlert
+            message="Couldn't load your organizations."
+            onRetry={() => account.organizationTools.loadOrganizations()}
+          />
+        </Container>
+      </Page>
+    );
+  }
 
   if (isProjectsLoading) {
     return (

@@ -16,6 +16,7 @@ import useSnackbar from '../hooks/useSnackbar'
 
 import { TypesTeam } from '../api/api'
 import { useOrganizationTeams } from '../services/orgService'
+import LoadErrorAlert from '../components/orgs/LoadErrorAlert'
 
 // Organization Teams page that lists and manages teams
 const OrgTeams: FC = () => {
@@ -31,7 +32,7 @@ const OrgTeams: FC = () => {
   const [deleteDialogOpen, setDeleteDialogOpen] = useState(false)
 
   const organization = account.organizationTools.organization
-  const { data: teams, isLoading: teamsLoading } = useOrganizationTeams(organization?.id || '')
+  const { data: teams, isLoading: teamsLoading, isError: teamsFailed, refetch: refetchTeams } = useOrganizationTeams(organization?.id || '')
 
   // Handler for creating a new team
   const handleCreate = () => {
@@ -105,6 +106,9 @@ const OrgTeams: FC = () => {
     >
       <Container maxWidth="xl">
         <Box sx={{ mt: 3 }}>
+          {teamsFailed && !teams && (
+            <LoadErrorAlert message="Couldn't load the teams of this organization." onRetry={() => refetchTeams()} />
+          )}
           {(teams || teamsLoading) && (
             <TeamsTable
               data={teams || []}

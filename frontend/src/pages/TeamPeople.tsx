@@ -16,6 +16,7 @@ import useSnackbar from '../hooks/useSnackbar'
 
 import { TypesOrganizationMembership, TypesTeamMembership, TypesUser } from '../api/api'
 import { useOrganizationTeams } from '../services/orgService'
+import LoadErrorAlert from '../components/orgs/LoadErrorAlert'
 
 // Team People page that lists and manages team members
 const TeamPeople: FC = () => {
@@ -36,7 +37,7 @@ const TeamPeople: FC = () => {
   const teamId = router.params.team_id
 
   const organization = account.organizationTools.organization
-  const { data: teams, isLoading: teamsLoading } = useOrganizationTeams(organization?.id || '')
+  const { data: teams, isLoading: teamsLoading, isError: teamsFailed, refetch: refetchTeams } = useOrganizationTeams(organization?.id || '')
   const currentTeam = teamId ? teams?.find(t => t.id === teamId) : undefined
 
   // Handler for opening the search modal
@@ -101,6 +102,17 @@ const TeamPeople: FC = () => {
 
   if(!account.user) return null
   if(!organization) return null
+  if(teamsFailed && !teams) {
+    return (
+      <Page orgBreadcrumbs={true}>
+        <Container maxWidth="xl">
+          <Box sx={{ mt: 3 }}>
+            <LoadErrorAlert message="Couldn't load this team." onRetry={() => refetchTeams()} />
+          </Box>
+        </Container>
+      </Page>
+    )
+  }
   if(!currentTeam) return null
 
   return (

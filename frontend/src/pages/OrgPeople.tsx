@@ -15,6 +15,7 @@ import useAccount from '../hooks/useAccount'
 import useRouter from '../hooks/useRouter'
 import useSnackbar from '../hooks/useSnackbar'
 import { useOrganizationMembers } from '../services/orgService'
+import LoadErrorAlert from '../components/orgs/LoadErrorAlert'
 
 import { TypesOrganizationMembership, TypesOrganizationRole, TypesUser } from '../api/api'
 
@@ -27,7 +28,7 @@ const OrgPeople: FC = () => {
   
   // Polled so presence (`online`) stays current; refreshed after member
   // changes by the organization tools.
-  const { data: members, isLoading: membersLoading } = useOrganizationMembers(
+  const { data: members, isLoading: membersLoading, isError: membersFailed, refetch: refetchMembers } = useOrganizationMembers(
     account.organizationTools.organization?.id || '',
     { refetchInterval: 30000 },
   )
@@ -156,6 +157,9 @@ const OrgPeople: FC = () => {
       
       <Container maxWidth="xl">
         <Box sx={{ mt: 3 }}>
+          {membersFailed && !members && (
+            <LoadErrorAlert message="Couldn't load the members of this organization." onRetry={() => refetchMembers()} />
+          )}
           {(members || membersLoading) && (
             <MembersTable
               data={members || []}

@@ -2,10 +2,10 @@ import React, { FC, useState, useCallback } from 'react'
 import Button from '@mui/material/Button'
 import AddIcon from '@mui/icons-material/Add'
 import Container from '@mui/material/Container'
-import Alert from '@mui/material/Alert'
 
 import Page from '../components/system/Page'
 import OrgsTable from '../components/orgs/OrgsTable'
+import LoadErrorAlert from '../components/orgs/LoadErrorAlert'
 import EditOrgWindow from '../components/orgs/EditOrgWindow'
 import DeleteConfirmWindow from '../components/widgets/DeleteConfirmWindow'
 
@@ -71,16 +71,10 @@ const Orgs: FC = () => {
     >
       <Container maxWidth="lg" sx={{ mt: 4 }}>
         {account.organizationTools.listFailed ? (
-          <Alert
-            severity="error"
-            action={
-              <Button color="inherit" size="small" onClick={() => account.organizationTools.loadOrganizations()}>
-                Retry
-              </Button>
-            }
-          >
-            Couldn't load your organizations.
-          </Alert>
+          <LoadErrorAlert
+            message="Couldn't load your organizations."
+            onRetry={() => account.organizationTools.loadOrganizations()}
+          />
         ) : (
           <OrgsTable
             data={account.organizationTools.organizations}

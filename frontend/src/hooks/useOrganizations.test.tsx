@@ -385,6 +385,26 @@ describe('useOrganizations selected org detail errors', () => {
     }
   )
 
+  // The list refresh after a refusal can fail, leaving the org listed. Picking
+  // it again must not strand the user on a page with no org and no feedback.
+  it('leaves again when a re-entered org refuses again', async () => {
+    mockV1OrganizationsDetail.mockImplementation(async (id: string) => {
+      if (id === 'org_mine') throw httpError(403)
+      return { data: { id, name: 'other-org' } }
+    })
+    const { rerender } = await renderInitialized()
+    await waitFor(() => expect(mockNavigate).toHaveBeenCalledTimes(1))
+
+    mockV1OrganizationsList.mockRejectedValue(httpError(500))
+    mockRouterState.params = { org_id: 'other-org' }
+    rerender({ user: USER })
+    mockRouterState.params = { org_id: 'mr-tester-org1' }
+    rerender({ user: USER })
+
+    await waitFor(() => expect(mockNavigate).toHaveBeenCalledTimes(2))
+    expect(mockNavigate).toHaveBeenLastCalledWith('org_bot_session', { org_id: 'other-org', bot_id: 'chief-of-staff' })
+  })
+
   // A transient failure must NOT eject the user — they should be able to retry
   // or wait for auth to recover.
   it.each([401, 500])('keeps the user in place on a transient %i', async (status) => {

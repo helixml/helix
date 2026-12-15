@@ -194,6 +194,23 @@ describe('Projects startup sequencing', () => {
     expect(callsTo('v1ProjectsList').map((call) => call.args[0])).toEqual([{ organization_id: 'org-1' }])
   })
 
+  it('offers a retry instead of a spinner when the org list fails on an org route', async () => {
+    mocks.handlers.v1OrganizationsList = async () => {
+      throw Object.assign(new Error('Request failed with status code 500'), { response: { status: 500 } })
+    }
+
+    renderProjects()
+
+    const retry = await screen.findByRole('button', { name: 'Retry' })
+    expect(callsTo('v1ProjectsList')).toEqual([])
+
+    mocks.handlers.v1OrganizationsList = async () => ({ data: ORGS })
+    fireEvent.click(retry)
+
+    await waitFor(() => expect(screen.getByTestId('projects')).toHaveTextContent('Org project'))
+    expect(callsTo('v1ProjectsList').map((call) => call.args[0])).toEqual([{ organization_id: 'org-1' }])
+  })
+
   it('shows first-open loading on the repositories tab until repositories arrive', async () => {
     const repos = deferred<{ data: any[] }>()
     mocks.handlers.v1GitRepositoriesList = () => repos.promise
