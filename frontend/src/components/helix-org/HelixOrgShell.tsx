@@ -5,7 +5,7 @@
 // Sandbox detail): org → section → leaf. Build them with
 // useHelixOrgBreadcrumbs and pass via breadcrumbs + breadcrumbTitle.
 
-import { FC, ReactNode } from 'react'
+import { FC, lazy, ReactNode, Suspense } from 'react'
 import Box from '@mui/material/Box'
 import {
   Panel,
@@ -14,7 +14,7 @@ import {
 } from 'react-resizable-panels'
 
 import Page from '../system/Page'
-import HelixOrgChatPanel from './HelixOrgChatPanel'
+import LoadingSpinner from '../widgets/LoadingSpinner'
 import HelixOrgTopNav from './HelixOrgTopNav'
 import useAccount from '../../hooks/useAccount'
 import useIsBigScreen from '../../hooks/useIsBigScreen'
@@ -22,6 +22,8 @@ import useLightTheme from '../../hooks/useLightTheme'
 import useRouter from '../../hooks/useRouter'
 import { loadPanelLayout, savePanelLayout } from '../../lib/panelLayoutStorage'
 import { IPageBreadcrumb } from '../../types'
+
+const HelixOrgChatPanel = lazy(() => import('./HelixOrgChatPanel'))
 
 export type HelixOrgShellProps = {
   /** Leading crumbs (org + optional section). Leaf goes in breadcrumbTitle. */
@@ -129,7 +131,19 @@ const HelixOrgShell: FC<HelixOrgShellProps> = ({
               style={{ overflow: 'hidden', minWidth: 0, minHeight: 0 }}
             >
               <Box sx={{ height: '100%', width: '100%', minHeight: 0, minWidth: 0, overflow: 'hidden' }}>
-                <HelixOrgChatPanel />
+                <Suspense
+                  fallback={(
+                    <Box
+                      role="status"
+                      aria-label="Loading organization chat"
+                      sx={{ height: '100%', display: 'grid', placeItems: 'center' }}
+                    >
+                      <LoadingSpinner />
+                    </Box>
+                  )}
+                >
+                  <HelixOrgChatPanel />
+                </Suspense>
               </Box>
             </Panel>
 

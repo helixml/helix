@@ -9,6 +9,11 @@ charts and syntax grammars at the route or interaction that needs them.
 Shared library chunks must not pull those dependencies back into the login
 entry; inspect the production dependency graph when changing chunk boundaries.
 
+Optional shell panels follow the same visibility and viewport boundary: do not
+load a panel module until that panel is visible in the current layout. Keep a
+visible panel's Suspense fallback local to that panel so sibling page content
+stays mounted and usable while the panel loads.
+
 Visibility-gated queries follow the same boundary: offscreen usage cards and
 execution charts do not start work, and cached values remain visible during a
 failed refresh. Data that can cross users or organizations is keyed by the
