@@ -83,6 +83,7 @@ import TaskCard, {
 import { useQueryClient } from "@tanstack/react-query";
 import {
   SpecTask,
+  useArchiveSpecTask,
   useSpecTasks,
   useBatchTaskProgress,
   useBatchTaskUsage,
@@ -274,7 +275,7 @@ const DroppableColumn: React.FC<{
   onReviewDocs?: (task: SpecTaskWithExtras) => void;
   projectId?: string;
   focusTaskId?: string;
-  archivingTaskId?: string | null;
+  archivingTaskIds?: ReadonlyMap<string, boolean>;
   hasExternalRepo?: boolean;
   showMetrics?: boolean;
   theme: any;
@@ -302,7 +303,7 @@ const DroppableColumn: React.FC<{
   onReviewDocs,
   projectId,
   focusTaskId,
-  archivingTaskId,
+  archivingTaskIds,
   hasExternalRepo,
   showMetrics,
   theme,
@@ -347,7 +348,7 @@ const DroppableColumn: React.FC<{
         onReviewDocs={onReviewDocs}
         projectId={projectId}
         focusStartPlanning={task.id === focusTaskId}
-        isArchiving={task.id === archivingTaskId}
+        isArchiving={!!task.id && archivingTaskIds?.has(task.id)}
         hasExternalRepo={hasExternalRepo}
         showMetrics={showMetrics}
         progressData={batchProgressData?.[task.id]}
@@ -767,7 +768,9 @@ const SpecTaskKanbanBoard: React.FC<SpecTaskKanbanBoardProps> = ({
   );
   const [highlightedDependencyTaskIds, setHighlightedDependencyTaskIds] =
     useState<string[] | null>(null);
-  const [archivingTaskId, setArchivingTaskId] = useState<string | null>(null);
+  const [pendingArchives, setPendingArchives] = useState<Map<string, boolean>>(
+    new Map(),
+  );
   const [archiveAllConfirmOpen, setArchiveAllConfirmOpen] = useState(false);
   const [archivingAllMerged, setArchivingAllMerged] = useState(false);
   const [showTaDa, setShowTaDa] = useState(false);
@@ -946,7 +949,7 @@ const SpecTaskKanbanBoard: React.FC<SpecTaskKanbanBoardProps> = ({
   const orgMembers = account.organizationTools.organization?.memberships || [];
 
   // Apply bot + search + label + assignee filters to tasks
-  const filteredTasks = useMemo(() => {
+  const matchingTasks = useMemo(() => {
     let result = filterTasks(tasks, searchFilter);
     if (!showBotTasks) {
       result = result.filter(
@@ -965,6 +968,10 @@ const SpecTaskKanbanBoard: React.FC<SpecTaskKanbanBoardProps> = ({
     }
     return result;
   }, [tasks, searchFilter, labelFilter, assigneeFilter, showBotTasks]);
+  const filteredTasks = matchingTasks.filter((task) => {
+    const targetArchived = pendingArchives.get(task.id || "");
+    return targetArchived === undefined || targetArchived === showArchived;
+  });
 
   // Kanban columns configuration - Linear color scheme
   // Pull Request column only shown for external repos (ADO)
@@ -1086,6 +1093,7 @@ const SpecTaskKanbanBoard: React.FC<SpecTaskKanbanBoardProps> = ({
   // Fetch tasks using react-query with automatic polling
   const {
     data: specTasksData,
+    dataUpdatedAt: specTasksDataUpdatedAt,
     isLoading: loading,
     error: queryError,
   } = useSpecTasks({
@@ -1095,6 +1103,7 @@ const SpecTaskKanbanBoard: React.FC<SpecTaskKanbanBoardProps> = ({
     enabled: !!account.user?.id,
     refetchInterval: 3100, // 3.1s - prime to avoid sync with other polling
   });
+  const archiveSpecTask = useArchiveSpecTask();
 
   // Restore saved scroll positions once the board has rendered with data.
   // Re-runs on every render until all saved targets have been satisfied; this
@@ -1202,8 +1211,17 @@ const SpecTaskKanbanBoard: React.FC<SpecTaskKanbanBoardProps> = ({
     });
 
     setTasks(enhancedTasks);
+    setPendingArchives((current) => {
+      if (current.size === 0) return current;
+      const returnedTaskIds = new Set(specTasks.map((task) => task.id));
+      const next = new Map(current);
+      for (const taskId of current.keys()) {
+        if (!returnedTaskIds.has(taskId)) next.delete(taskId);
+      }
+      return next.size === current.size ? current : next;
+    });
     hasLoadedOnceRef.current = true;
-  }, [specTasksData]);
+  }, [showArchived, specTasksDataUpdatedAt]);
 
   // Set error from query
   useEffect(() => {
@@ -1304,46 +1322,23 @@ const SpecTaskKanbanBoard: React.FC<SpecTaskKanbanBoardProps> = ({
     task: BoardTask,
     archived: boolean,
   ) => {
-    setArchivingTaskId(task.id!);
+    if (!task.id || pendingArchives.has(task.id)) return;
+    const taskId = task.id;
+    setPendingArchives((current) => new Map(current).set(taskId, archived));
+    setArchiveConfirmOpen(false);
+    setTaskToArchive(null);
+    snackbar.info(`${archived ? "Archiving" : "Restoring"} task...`);
     try {
-      await api
-        .getApiClient()
-        .v1SpecTasksArchivePartialUpdate(task.id!, { archived });
-
-      // Refresh tasks
-      const response = await api.get("/api/v1/spec-tasks", {
-        params: {
-          project_id: projectId || "default",
-          archived_only: showArchived,
-          with_depends_on: true,
-        },
-      });
-
-      const tasksData = response.data || response;
-      const specTasks: SpecTask[] = Array.isArray(tasksData) ? tasksData : [];
-
-      // Use consistent phase mapping helper
-      const enhancedTasks: BoardTask[] = specTasks.map((t) => {
-        const { phase, planningStatus, hasSpecs } = mapStatusToPhase(
-          t.status || "backlog",
-        );
-
-        return {
-          ...t,
-          hasSpecs,
-          planningStatus,
-          phase,
-          activeSessionsCount: 0,
-          completedSessionsCount: 0,
-        } as unknown as BoardTask;
-      });
-
-      setTasks(enhancedTasks);
+      await archiveSpecTask.mutateAsync({ taskId, archived });
+      snackbar.success(`${archived ? "Archived" : "Restored"} task`);
     } catch (error) {
       console.error("Failed to archive task:", error);
-      setError("Failed to archive task");
-    } finally {
-      setArchivingTaskId(null);
+      setPendingArchives((current) => {
+        const next = new Map(current);
+        next.delete(taskId);
+        return next;
+      });
+      snackbar.error(`Failed to ${archived ? "archive" : "restore"} task`);
     }
   };
 
@@ -1979,7 +1974,7 @@ const SpecTaskKanbanBoard: React.FC<SpecTaskKanbanBoardProps> = ({
                 onReviewDocs={handleReviewDocs}
                 projectId={projectId}
                 focusTaskId={focusTaskId}
-                archivingTaskId={archivingTaskId}
+                archivingTaskIds={pendingArchives}
                 hasExternalRepo={hasExternalRepo}
                 showMetrics={showMetrics}
                 highlightedTaskIds={highlightedDependencyTaskIds}
@@ -2024,7 +2019,7 @@ const SpecTaskKanbanBoard: React.FC<SpecTaskKanbanBoardProps> = ({
               onReviewDocs={handleReviewDocs}
               projectId={projectId}
               focusTaskId={focusTaskId}
-              archivingTaskId={archivingTaskId}
+              archivingTaskIds={pendingArchives}
               hasExternalRepo={hasExternalRepo}
               showMetrics={showMetrics}
               highlightedTaskIds={highlightedDependencyTaskIds}
@@ -2132,16 +2127,12 @@ const SpecTaskKanbanBoard: React.FC<SpecTaskKanbanBoardProps> = ({
           setArchiveConfirmOpen(false);
           setTaskToArchive(null);
         }}
-        onConfirm={async () => {
+        onConfirm={() => {
           if (taskToArchive) {
-            const task = taskToArchive;
-            await performArchive(task, true);
-            setArchiveConfirmOpen(false);
-            setTaskToArchive(null);
+            void performArchive(taskToArchive, true);
           }
         }}
         taskName={taskToArchive?.name}
-        isArchiving={!!archivingTaskId}
       />
 
       {/* Archive All Merged Confirmation Dialog */}

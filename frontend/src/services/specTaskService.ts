@@ -493,8 +493,7 @@ export function useArchiveSpecTask() {
         });
       return response.data;
     },
-    onSuccess: (_, { taskId }) => {
-      queryClient.invalidateQueries({ queryKey: QUERY_KEYS.specTask(taskId) });
+    onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: QUERY_KEYS.specTasksBase });
       queryClient.invalidateQueries({ queryKey: ["projects"] });
     },

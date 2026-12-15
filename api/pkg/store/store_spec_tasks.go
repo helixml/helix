@@ -210,6 +210,39 @@ func (s *PostgresStore) UpdateSpecTaskFields(ctx context.Context, taskID string,
 	return nil
 }
 
+// RecordSpecTaskApprovalRetry deliberately skips task notifications: publishing
+// the metadata write would make the approval subscription retry in a tight loop.
+func (s *PostgresStore) RecordSpecTaskApprovalRetry(ctx context.Context, taskID, message string) error {
+	if taskID == "" || message == "" {
+		return fmt.Errorf("task ID and retry message are required")
+	}
+	return s.gdb.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		var task types.SpecTask
+		err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
+			Select("id", "status", "metadata").
+			Where("id = ? AND status IN ?", taskID, []types.SpecTaskStatus{
+				types.TaskStatusSpecApproved,
+				types.TaskStatusImplementationQueued,
+			}).Take(&task).Error
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		metadata := make(map[string]interface{}, len(task.Metadata)+2)
+		for key, value := range task.Metadata {
+			metadata[key] = value
+		}
+		metadata["error"] = message
+		metadata["error_timestamp"] = time.Now().Format(time.RFC3339)
+		return tx.Model(&types.SpecTask{}).
+			Where("id = ? AND status = ?", task.ID, task.Status).
+			Select("metadata").
+			Updates(&types.SpecTask{Metadata: metadata}).Error
+	})
+}
+
 // TransitionSpecTaskStatus atomically updates a spec task's status, but only if its
 // current status is in fromStatuses. Returns true if the row was updated (this caller
 // won the race), false if no row matched (another caller already transitioned).
@@ -320,11 +353,14 @@ func (s *PostgresStore) transitionSpecTaskStatus(
 		var previous struct {
 			Status types.SpecTaskStatus
 		}
-		err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
+		lockQuery := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
 			Model(&types.SpecTask{}).
 			Select("status").
-			Where("id = ? AND status IN ?", taskID, fromStrs).
-			Take(&previous).Error
+			Where("id = ? AND status IN ?", taskID, fromStrs)
+		if newStatus == types.TaskStatusImplementationQueued {
+			lockQuery = lockQuery.Where("archived = ?", false)
+		}
+		err := lockQuery.Take(&previous).Error
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return nil
 		}
@@ -332,9 +368,11 @@ func (s *PostgresStore) transitionSpecTaskStatus(
 			return err
 		}
 
-		result := tx.Model(&types.SpecTask{}).
-			Where("id = ? AND status = ?", taskID, previous.Status).
-			Updates(updates)
+		updateQuery := tx.Model(&types.SpecTask{}).Where("id = ? AND status = ?", taskID, previous.Status)
+		if newStatus == types.TaskStatusImplementationQueued {
+			updateQuery = updateQuery.Where("archived = ?", false)
+		}
+		result := updateQuery.Updates(updates)
 		if result.Error != nil {
 			return result.Error
 		}

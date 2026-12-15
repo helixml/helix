@@ -538,6 +538,8 @@ const ProjectChatSidebar: FC<{
     const archived = !showArchived
     const label = item.kind === 'spec-task' ? 'task' : 'chat'
     setArchivingItemId(item.id)
+    setArchiveConfirmation(null)
+    snackbar.info(`${archived ? 'Archiving' : 'Restoring'} ${label}...`)
     try {
       if (item.kind === 'spec-task') {
         await archiveSpecTask.mutateAsync({
@@ -549,7 +551,7 @@ const ProjectChatSidebar: FC<{
       } else {
         await archiveSession.mutateAsync({ sessionId: item.id, archived })
       }
-      setArchiveConfirmation(null)
+      snackbar.success(`${archived ? 'Archived' : 'Restored'} ${label}`)
       if (archived && item.id === activeItemId) leaveActiveItem(item)
     } catch (error: any) {
       const message = typeof error?.response?.data === 'string'
@@ -578,6 +580,7 @@ const ProjectChatSidebar: FC<{
   }
 
   const requestArchive = (item: SidebarItem) => {
+    if (archivingItemId) return
     if (item.botInstanceOf) {
       setDeleteInstanceConfirmation(item)
       return

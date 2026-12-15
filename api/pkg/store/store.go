@@ -709,6 +709,8 @@ type Store interface {
 	GetSpecTask(ctx context.Context, id string) (*types.SpecTask, error)
 	UpdateSpecTask(ctx context.Context, task *types.SpecTask) error
 	UpdateSpecTaskFields(ctx context.Context, taskID string, updates map[string]any) error
+	ApproveSpecTask(ctx context.Context, approval SpecTaskApproval) (*types.SpecTask, bool, error)
+	RecordSpecTaskApprovalRetry(ctx context.Context, taskID, message string) error
 	TransitionSpecTaskStatus(ctx context.Context, taskID string, fromStatuses []types.SpecTaskStatus, newStatus types.SpecTaskStatus, extraFields map[string]any) (bool, error)
 	TransitionSpecTaskStatusWithinCapacity(ctx context.Context, taskID string, fromStatuses []types.SpecTaskStatus, newStatus types.SpecTaskStatus, settleSince time.Time, budget int) (claimed bool, capacityFull bool, err error)
 	// SetPlanningSessionIDIfEmpty atomically claims a spec task's planning_session_id
@@ -1136,6 +1138,15 @@ type Store interface {
 	// Web search page cache, shared across organizations (public content).
 	GetWebPage(ctx context.Context, url string) (*types.WebPage, error)
 	UpsertWebPage(ctx context.Context, page *types.WebPage) error
+}
+
+type SpecTaskApproval struct {
+	TaskID         string
+	ReviewID       string
+	ApprovedBy     string
+	OverallComment string
+	ApprovedAt     time.Time
+	QueuedBy       types.TurnProvenance
 }
 
 // SecretIntakeStore owns the atomic persistence operations used by secret intake.

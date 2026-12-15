@@ -29,13 +29,18 @@ afterEach(() => {
 
 const NOW = Date.parse('2026-09-07T12:00:00Z')
 
-const renderRow = (item: SidebarItem, active = false, linkedProjectName?: string) => render(
+const renderRow = (
+  item: SidebarItem,
+  active = false,
+  linkedProjectName?: string,
+  archivingItemId: string | null = null,
+) => render(
   <ProjectChatItemRow
     item={item}
     active={active}
     linkedProjectName={linkedProjectName}
     relativeTimeNow={NOW}
-    archivingItemId={null}
+    archivingItemId={archivingItemId}
     organizationMembers={[]}
     projectName={item.projectName}
     onOpenItem={vi.fn()}
@@ -125,5 +130,11 @@ describe('ProjectChatItemRow', () => {
     // Both are static row content on a phone — no hover exists to reveal them.
     expect(screen.getByText('2d')).toBeInTheDocument()
     expect(screen.getByText('Done')).toBeInTheDocument()
+  })
+
+  it('disables archive while another sidebar item is being archived', () => {
+    renderRow(quietTask, false, undefined, 'task-2')
+
+    expect(screen.getByRole('button', { name: 'Archive task Fix the installer' })).toBeDisabled()
   })
 })

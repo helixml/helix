@@ -2,12 +2,14 @@ package services
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/helixml/helix/api/pkg/pubsub"
 	"github.com/helixml/helix/api/pkg/store"
 	"github.com/helixml/helix/api/pkg/types"
 	"github.com/stretchr/testify/assert"
@@ -60,6 +62,19 @@ func (s *SpecTaskOrchestratorTestSuite) TestHandleDone_StopsDesktop() {
 
 	err := s.orchestrator.handleDone(ctx, task)
 	s.Require().NoError(err)
+}
+
+func (s *SpecTaskOrchestratorTestSuite) TestOrchestrationSubscriptionIncludesApprovalHandoffStatuses() {
+	s.store.EXPECT().SubscribeForTasks(gomock.Any(), gomock.Any(), gomock.Any()).DoAndReturn(
+		func(_ context.Context, filter *store.SpecTaskSubscriptionFilter, _ func(*types.SpecTask) error) (pubsub.Subscription, error) {
+			s.Contains(filter.Statuses, types.TaskStatusSpecApproved)
+			s.Contains(filter.Statuses, types.TaskStatusImplementationQueued)
+			return nil, fmt.Errorf("stop test loop")
+		},
+	)
+	s.orchestrator.orchestrationInterval = time.Second
+	s.orchestrator.wg.Add(1)
+	s.orchestrator.orchestrationLoop(context.Background())
 }
 
 // Anything that would start a done task's agent again would reopen the task,
@@ -1511,6 +1526,12 @@ func (s *SpecTaskOrchestratorTestSuite) TestProcessTask_TransientApprovalErrorSt
 	// A non-not-found store error is transient: the handoff must keep
 	// retrying (error surfaces) and the task must NOT be failed.
 	s.store.EXPECT().GetProject(ctx, "project-1").Return(nil, fmt.Errorf("connection refused"))
+	s.store.EXPECT().RecordSpecTaskApprovalRetry(
+		ctx, task.ID, gomock.Any(),
+	).DoAndReturn(func(_ context.Context, _ string, message string) error {
+		assert.Contains(s.T(), message, "connection refused")
+		return nil
+	})
 
 	err := s.orchestrator.processTask(ctx, task)
 	s.Require().Error(err)
@@ -1614,6 +1635,7 @@ func (s *SpecTaskOrchestratorTestSuite) TestProcessTasks_NotFoundOnLiveProjectIs
 
 	s.store.EXPECT().ListSpecTasks(ctx, &types.SpecTaskFilters{WithDependsOn: true}).
 		Return([]*types.SpecTask{task}, nil)
+	s.store.EXPECT().RecordSpecTaskApprovalRetry(ctx, task.ID, gomock.Any()).Return(nil)
 	// Once for the error verification — the project exists, so this is a real
 	// failure on a live project, not an orphan.
 	s.store.EXPECT().GetProject(ctx, "project-1").Return(&types.Project{ID: "project-1"}, nil).Times(1)
@@ -1638,6 +1660,7 @@ func (s *SpecTaskOrchestratorTestSuite) TestProcessTasks_TrueOrphanStaysSilent()
 
 	s.store.EXPECT().ListSpecTasks(ctx, &types.SpecTaskFilters{WithDependsOn: true}).
 		Return([]*types.SpecTask{task}, nil)
+	s.store.EXPECT().RecordSpecTaskApprovalRetry(ctx, task.ID, gomock.Any()).Return(nil)
 	s.store.EXPECT().GetProject(ctx, "project-gone").Return(nil, store.ErrNotFound).Times(1)
 
 	s.orchestrator.processTasks(ctx)
@@ -1671,6 +1694,34 @@ func (s *SpecTaskOrchestratorTestSuite) TestHandleImplementationQueued_Execution
 	})
 
 	s.Require().NoError(s.orchestrator.handleImplementationQueued(ctx, task))
+}
+
+func (s *SpecTaskOrchestratorTestSuite) TestHandleImplementationQueued_RecordsTransientRetry() {
+	ctx := context.Background()
+	task := &types.SpecTask{ID: "task-iq-transient", Status: types.TaskStatusImplementationQueued}
+	s.orchestrator.specTaskService = &stubApprovalWorkflowService{err: fmt.Errorf("database unavailable")}
+	s.store.EXPECT().RecordSpecTaskApprovalRetry(ctx, task.ID, gomock.Any()).DoAndReturn(
+		func(_ context.Context, _ string, message string) error {
+			assert.Contains(s.T(), message, "database unavailable")
+			return nil
+		},
+	)
+
+	err := s.orchestrator.handleImplementationQueued(ctx, task)
+	s.Require().EqualError(err, "database unavailable")
+}
+
+func (s *SpecTaskOrchestratorTestSuite) TestHandleImplementationQueued_ReturnsApprovalAndRetryWriteErrors() {
+	ctx := context.Background()
+	approvalErr := errors.New("database unavailable")
+	recordErr := errors.New("metadata write unavailable")
+	task := &types.SpecTask{ID: "task-iq-record-failed", Status: types.TaskStatusImplementationQueued}
+	s.orchestrator.specTaskService = &stubApprovalWorkflowService{err: approvalErr}
+	s.store.EXPECT().RecordSpecTaskApprovalRetry(ctx, task.ID, gomock.Any()).Return(recordErr)
+
+	err := s.orchestrator.handleImplementationQueued(ctx, task)
+	s.Require().ErrorIs(err, approvalErr)
+	s.Require().ErrorIs(err, recordErr)
 }
 
 func (s *SpecTaskOrchestratorTestSuite) TestMissingPlanningSessionFailsApprovalHandoffFromEveryRetryState() {

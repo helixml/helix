@@ -122,11 +122,17 @@ const ProjectChatItemRow: FC<ProjectChatItemRowProps> = ({
       >
         {compactRelativeTime(item.updatedAt, relativeTimeNow)}
       </Typography>
-      <Tooltip title={isBotInstance ? 'Delete instance' : `${archiveVerb} ${item.kind === 'spec-task' ? 'task' : 'chat'}`}>
+      <Tooltip
+        title={archivingItemId
+          ? ''
+          : isBotInstance
+            ? 'Delete instance'
+            : `${archiveVerb} ${item.kind === 'spec-task' ? 'task' : 'chat'}`}
+      >
         <IconButton
           className="sidebar-item-archive"
           size="small"
-          disabled={isArchiving}
+          disabled={!!archivingItemId}
           aria-label={isBotInstance
             ? `Delete instance ${item.title}`
             : `${archiveVerb} ${item.kind === 'spec-task' ? 'task' : 'chat'} ${item.title}`}

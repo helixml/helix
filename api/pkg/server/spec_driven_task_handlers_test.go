@@ -176,6 +176,52 @@ func TestSpecTaskProviderPreflightHandlers(t *testing.T) {
 	}
 }
 
+func TestApproveSpecsReturnsAfterDurableApproval(t *testing.T) {
+	ctrl := gomock.NewController(t)
+	mockStore := store.NewMockStore(ctrl)
+	server := &HelixAPIServer{Store: mockStore}
+	user := types.User{ID: "user1", TokenType: types.TokenTypeOIDC}
+	task := &types.SpecTask{ID: "task1", ProjectID: "project1", Status: types.TaskStatusSpecReview, CreatedBy: user.ID}
+	project := &types.Project{ID: task.ProjectID, UserID: user.ID}
+	review := types.SpecTaskDesignReview{ID: "review1", SpecTaskID: task.ID, Status: types.SpecTaskDesignReviewStatusPending}
+	approved := *task
+	approved.Status = types.TaskStatusSpecApproved
+
+	mockStore.EXPECT().GetSpecTask(gomock.Any(), task.ID).Return(task, nil)
+	mockStore.EXPECT().GetProject(gomock.Any(), project.ID).Return(project, nil).Times(3)
+	mockStore.EXPECT().ListSpecTaskDesignReviews(gomock.Any(), task.ID).Return([]types.SpecTaskDesignReview{review}, nil)
+	mockStore.EXPECT().ApproveSpecTask(gomock.Any(), gomock.Any()).Return(&approved, true, nil)
+
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/spec-tasks/task1/approve-specs", bytes.NewBufferString(`{"approved":true}`))
+	req = mux.SetURLVars(req, map[string]string{"taskId": task.ID})
+	req = req.WithContext(setRequestUser(req.Context(), user))
+	response := httptest.NewRecorder()
+
+	server.approveSpecs(response, req)
+
+	require.Equal(t, http.StatusOK, response.Code, response.Body.String())
+}
+
+func TestApproveSpecsRefusesAnotherTasksConfinedKeyWithoutWrite(t *testing.T) {
+	ctrl := gomock.NewController(t)
+	mockStore := store.NewMockStore(ctrl)
+	task := &types.SpecTask{ID: "task-b", ProjectID: "project1", Status: types.TaskStatusSpecReview, CreatedBy: "owner"}
+	mockStore.EXPECT().GetSpecTask(gomock.Any(), task.ID).Return(task, nil)
+	server := &HelixAPIServer{Store: mockStore}
+	user := types.User{
+		ID: "owner", TokenType: types.TokenTypeAPIKey, APIKeyType: types.APIkeytypeAPI,
+		ProjectID: task.ProjectID, SpecTaskID: "task-a", TaskConfined: true,
+	}
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/spec-tasks/task-b/approve-specs", bytes.NewBufferString(`{"approved":true}`))
+	req = mux.SetURLVars(req, map[string]string{"taskId": task.ID})
+	req = req.WithContext(setRequestUser(req.Context(), user))
+	response := httptest.NewRecorder()
+
+	server.approveSpecs(response, req)
+
+	require.Equal(t, http.StatusNotFound, response.Code, response.Body.String())
+}
+
 func TestDeriveAgentWorkState(t *testing.T) {
 	cases := []struct {
 		name   string

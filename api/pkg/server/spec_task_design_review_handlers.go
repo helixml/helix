@@ -529,6 +529,8 @@ func (s *HelixAPIServer) submitDesignReview(w http.ResponseWriter, r *http.Reque
 	if !ok {
 		return
 	}
+	reviewPersisted := false
+	approvalTransitioned := false
 
 	switch req.Decision {
 	case "approve":
@@ -538,8 +540,16 @@ func (s *HelixAPIServer) submitDesignReview(w http.ResponseWriter, r *http.Reque
 			return
 		}
 
-		review.Status = types.SpecTaskDesignReviewStatusApproved
 		now := time.Now()
+		if review.Status == types.SpecTaskDesignReviewStatusApproved && review.ApprovedAt != nil {
+			now = *review.ApprovedAt
+		} else if (specTask.Status == types.TaskStatusSpecApproved ||
+			specTask.Status == types.TaskStatusImplementationQueued ||
+			specTask.Status == types.TaskStatusQueuedImplementation ||
+			specTask.Status == types.TaskStatusImplementation) && specTask.SpecApprovedAt != nil {
+			now = *specTask.SpecApprovedAt
+		}
+		review.Status = types.SpecTaskDesignReviewStatusApproved
 		review.ApprovedAt = &now
 		review.OverallComment = req.OverallComment
 
@@ -580,47 +590,47 @@ func (s *HelixAPIServer) submitDesignReview(w http.ResponseWriter, r *http.Reque
 				}
 			}
 
-			specTask.Status = types.TaskStatusSpecApproved
-			specTask.SpecApprovedBy = user.ID
-			specTask.QueuedBy = reviewer
-			specTask.SpecApprovedAt = &now
-			specTask.StatusUpdatedAt = &now
-			specTask.SpecApproval = &types.SpecApprovalResponse{
-				TaskID:     specTask.ID,
-				Approved:   true,
-				ApprovedBy: user.ID,
-				ApprovedAt: now,
-				Comments:   req.OverallComment,
-			}
-
-			if err := s.Store.UpdateSpecTask(ctx, specTask); err != nil {
+			specTask, approvalTransitioned, err = s.Store.ApproveSpecTask(ctx, store.SpecTaskApproval{
+				TaskID: specTask.ID, ReviewID: review.ID, ApprovedBy: user.ID,
+				OverallComment: req.OverallComment, ApprovedAt: now, QueuedBy: reviewer,
+			})
+			if err != nil {
+				if errors.Is(err, store.ErrSpecTaskNotAwaitingApproval) {
+					http.Error(w, err.Error(), http.StatusConflict)
+					return
+				}
 				http.Error(w, err.Error(), http.StatusInternalServerError)
 				return
 			}
+			review, err = s.Store.GetSpecTaskDesignReview(ctx, review.ID)
+			if err != nil {
+				http.Error(w, err.Error(), http.StatusInternalServerError)
+				return
+			}
+			reviewPersisted = true
 
-			if s.auditLogService != nil {
+			if approvalTransitioned && s.auditLogService != nil {
 				s.auditLogService.LogTaskApproved(ctx, specTask, user.ID, user.Email)
 			}
-
-			if err := s.specDrivenTaskService.ApproveSpecs(ctx, specTask); err != nil {
-				if errors.Is(err, services.ErrImplementationHandoffAlreadyClaimed) {
-					http.Error(w, err.Error(), http.StatusConflict)
-					return
-				}
-				s.persistSpecApprovalError(ctx, specTask.ID, err)
-				http.Error(w, fmt.Sprintf("failed to start implementation: %v", err), http.StatusInternalServerError)
-				return
-			}
 		case types.TaskStatusSpecApproved, types.TaskStatusImplementationQueued:
-			if err := s.specDrivenTaskService.ApproveSpecs(ctx, specTask); err != nil {
-				if errors.Is(err, services.ErrImplementationHandoffAlreadyClaimed) {
+			specTask, approvalTransitioned, err = s.Store.ApproveSpecTask(ctx, store.SpecTaskApproval{
+				TaskID: specTask.ID, ReviewID: review.ID, ApprovedBy: user.ID,
+				OverallComment: req.OverallComment, ApprovedAt: now, QueuedBy: reviewer,
+			})
+			if err != nil {
+				if errors.Is(err, store.ErrSpecTaskNotAwaitingApproval) {
 					http.Error(w, err.Error(), http.StatusConflict)
 					return
 				}
-				s.persistSpecApprovalError(ctx, specTask.ID, err)
-				http.Error(w, fmt.Sprintf("failed to start implementation: %v", err), http.StatusInternalServerError)
+				http.Error(w, err.Error(), http.StatusInternalServerError)
 				return
 			}
+			review, err = s.Store.GetSpecTaskDesignReview(ctx, review.ID)
+			if err != nil {
+				http.Error(w, err.Error(), http.StatusInternalServerError)
+				return
+			}
+			reviewPersisted = true
 		default:
 			log.Info().
 				Str("spec_task_id", specTask.ID).
@@ -669,9 +679,11 @@ func (s *HelixAPIServer) submitDesignReview(w http.ResponseWriter, r *http.Reque
 		return
 	}
 
-	if err := s.Store.UpdateSpecTaskDesignReview(ctx, review); err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
-		return
+	if !reviewPersisted {
+		if err := s.Store.UpdateSpecTaskDesignReview(ctx, review); err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
 	}
 
 	w.Header().Set("Content-Type", "application/json")

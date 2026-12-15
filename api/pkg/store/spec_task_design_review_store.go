@@ -8,9 +8,11 @@ import (
 
 	"github.com/helixml/helix/api/pkg/types"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 var ErrSpecTaskDesignReviewNotEditable = errors.New("design review is no longer editable")
+var ErrSpecTaskNotAwaitingApproval = errors.New("spec task is no longer awaiting approval")
 
 // Design Review methods
 
@@ -32,6 +34,102 @@ func (s *PostgresStore) GetSpecTaskDesignReview(ctx context.Context, id string) 
 
 func (s *PostgresStore) UpdateSpecTaskDesignReview(ctx context.Context, review *types.SpecTaskDesignReview) error {
 	return s.gdb.WithContext(ctx).Save(review).Error
+}
+
+func (s *PostgresStore) ApproveSpecTask(ctx context.Context, approval SpecTaskApproval) (*types.SpecTask, bool, error) {
+	if approval.TaskID == "" || approval.ApprovedBy == "" || approval.ApprovedAt.IsZero() {
+		return nil, false, fmt.Errorf("task ID, approver, and approval time are required")
+	}
+
+	var updated types.SpecTask
+	transitioned := false
+	err := s.gdb.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		var task types.SpecTask
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("id = ?", approval.TaskID).Take(&task).Error; err != nil {
+			return err
+		}
+		if task.Archived {
+			return ErrSpecTaskNotAwaitingApproval
+		}
+
+		switch task.Status {
+		case types.TaskStatusSpecGeneration, types.TaskStatusSpecReview, types.TaskStatusSpecRevision,
+			types.TaskStatusSpecApproved, types.TaskStatusImplementationQueued,
+			types.TaskStatusQueuedImplementation, types.TaskStatusImplementation:
+		default:
+			return ErrSpecTaskNotAwaitingApproval
+		}
+
+		freshApproval := task.Status == types.TaskStatusSpecGeneration || task.Status == types.TaskStatusSpecReview || task.Status == types.TaskStatusSpecRevision
+		approvedAt := approval.ApprovedAt
+		if !freshApproval && (task.Status == types.TaskStatusSpecApproved ||
+			task.Status == types.TaskStatusImplementationQueued ||
+			task.Status == types.TaskStatusQueuedImplementation ||
+			task.Status == types.TaskStatusImplementation) && task.SpecApprovedAt != nil {
+			approvedAt = *task.SpecApprovedAt
+		}
+
+		if approval.ReviewID != "" {
+			var review types.SpecTaskDesignReview
+			if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
+				Where("id = ? AND spec_task_id = ?", approval.ReviewID, approval.TaskID).
+				Take(&review).Error; err != nil {
+				return err
+			}
+			if freshApproval && review.Status == types.SpecTaskDesignReviewStatusApproved && review.ApprovedAt != nil {
+				approvedAt = *review.ApprovedAt
+			}
+			if review.Status != types.SpecTaskDesignReviewStatusApproved {
+				review.Status = types.SpecTaskDesignReviewStatusApproved
+				review.ApprovedAt = &approvedAt
+				review.OverallComment = approval.OverallComment
+				review.UpdatedAt = time.Now()
+				if err := tx.Omit("Comments", "SpecTask").Save(&review).Error; err != nil {
+					return err
+				}
+			}
+		}
+
+		if freshApproval {
+			transitioned = true
+			now := time.Now()
+			previousStatus := task.Status
+			task.Status = types.TaskStatusSpecApproved
+			task.SpecApprovedBy = approval.ApprovedBy
+			task.SpecApprovedAt = &approvedAt
+			task.StatusUpdatedAt = &now
+			task.UpdatedAt = now
+			task.QueuedBy = approval.QueuedBy
+			task.SpecApproval = &types.SpecApprovalResponse{
+				TaskID:     task.ID,
+				Approved:   true,
+				ApprovedBy: approval.ApprovedBy,
+				ApprovedAt: approvedAt,
+				Comments:   approval.OverallComment,
+			}
+			if err := tx.Omit("DependsOn", "ConfineAgentKey").Save(&task).Error; err != nil {
+				return err
+			}
+			if err := enqueueWebhookEventTx(tx, types.WebhookEventSpecTaskStatusChanged, task.OrganizationID, task.ProjectID, types.SpecTaskWebhookData{
+				SpecTaskID:      task.ID,
+				ProjectID:       task.ProjectID,
+				OrganizationID:  task.OrganizationID,
+				Status:          task.Status,
+				PreviousStatus:  previousStatus,
+				StatusUpdatedAt: task.StatusUpdatedAt,
+			}); err != nil {
+				return err
+			}
+		}
+
+		return tx.Preload("DependsOn").Where("id = ?", approval.TaskID).Take(&updated).Error
+	})
+	if err != nil {
+		return nil, false, fmt.Errorf("failed to approve spec task: %w", err)
+	}
+
+	_ = s.notifyTaskUpdates(ctx, StoreEventOperationUpdated, &updated)
+	return &updated, transitioned, nil
 }
 
 // UpdateSpecTaskDesignReviewDocument atomically refreshes document snapshots

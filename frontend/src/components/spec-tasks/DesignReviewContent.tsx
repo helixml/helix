@@ -82,7 +82,6 @@ interface DesignReviewContentProps {
   specTaskId: string;
   reviewId: string;
   onClose: () => void;
-  onImplementationStarted?: () => void;
   initialTab?: DocumentType;
   /** Hide the title in header - use when embedded in a page with its own breadcrumbs */
   hideTitle?: boolean;
@@ -204,7 +203,6 @@ export default function DesignReviewContent({
   specTaskId,
   reviewId,
   onClose,
-  onImplementationStarted,
   initialTab = "requirements",
   hideTitle = false,
   onBack,
@@ -1397,13 +1395,8 @@ export default function DesignReviewContent({
         overall_comment: overallComment || undefined,
       });
 
-      snackbar.success("Design approved! Agent starting implementation...");
+      snackbar.success("Plan approved. Implementation queued.");
       setShowSubmitDialog(false);
-
-      if (onImplementationStarted) {
-        onImplementationStarted();
-      }
-
       onClose();
     } catch (error: any) {
       // Open the matching provider connection flow on OAuth enforcement.
@@ -1455,10 +1448,7 @@ export default function DesignReviewContent({
         window.open(data.pr_template_url, "_blank");
       }
 
-      if (onImplementationStarted) {
-        onImplementationStarted();
-      }
-
+      void queryClient.invalidateQueries({ queryKey: ["spec-tasks", specTaskId] });
       onClose();
     } catch (error: any) {
       snackbar.error(`Failed to start implementation: ${error.message}`);

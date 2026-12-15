@@ -179,6 +179,8 @@ func (o *SpecTaskOrchestrator) orchestrationLoop(ctx context.Context) {
 			types.TaskStatusBacklog,
 			types.TaskStatusQueuedSpecGeneration,
 			types.TaskStatusQueuedImplementation,
+			types.TaskStatusSpecApproved,
+			types.TaskStatusImplementationQueued,
 			types.TaskStatusDone, // For shutdown and immediate auto-archive
 		},
 	}, func(task *types.SpecTask) error {
@@ -1091,6 +1093,9 @@ func (o *SpecTaskOrchestrator) handleImplementationQueued(ctx context.Context, t
 		if IsPermanentApprovalError(err) {
 			return o.failApprovalHandoff(ctx, task, err)
 		}
+		if recordErr := o.store.RecordSpecTaskApprovalRetry(ctx, task.ID, fmt.Sprintf("implementation handoff retrying: %s", err)); recordErr != nil {
+			return errors.Join(err, fmt.Errorf("failed to record implementation handoff retry: %w", recordErr))
+		}
 		return err
 	}
 	return nil
@@ -1201,7 +1206,11 @@ func (o *SpecTaskOrchestrator) handleSpecApproved(ctx context.Context, task *typ
 		if IsPermanentApprovalError(err) {
 			return o.failApprovalHandoff(ctx, task, err)
 		}
-		return fmt.Errorf("failed to approve specs: %w", err)
+		approvalErr := fmt.Errorf("failed to approve specs: %w", err)
+		if recordErr := o.store.RecordSpecTaskApprovalRetry(ctx, task.ID, fmt.Sprintf("implementation handoff retrying: %s", err)); recordErr != nil {
+			return errors.Join(approvalErr, fmt.Errorf("failed to record implementation handoff retry: %w", recordErr))
+		}
+		return approvalErr
 	}
 	return nil
 }
