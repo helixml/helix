@@ -210,18 +210,7 @@ const Page: React.FC<{
                 flexShrink: isLast ? 0 : 1,
               }}
             >
-              {
-                breadcrumb.tooltip ? (
-                  <Tooltip
-                    title={<span style={{ whiteSpace: 'pre-wrap' }}>{breadcrumb.tooltip}</span>}
-                    placement="bottom-start"
-                    enterDelay={500}
-                    arrow
-                  >
-                    { inner }
-                  </Tooltip>
-                ) : inner
-              }
+              { inner }
               { index < useBreadcrumbTitles.length - 1 ? (
                 <Box
                   component="span"
