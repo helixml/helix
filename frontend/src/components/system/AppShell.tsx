@@ -1,27 +1,29 @@
 import { Suspense } from 'react'
-import Box from '@mui/material/Box'
-import CircularProgress from '@mui/material/CircularProgress'
 
 import type { IApplicationRoute } from '../../router'
 import AllContextProvider from '../../contexts/all'
+import useAccount from '../../hooks/useAccount'
 import Layout from '../../pages/Layout'
+import PageLoader from '../widgets/PageLoader'
 
 export default function AppShell({ appRoute }: { appRoute: IApplicationRoute }) {
   return (
     <AllContextProvider appRoute={appRoute}>
       <Layout>
-        <Suspense fallback={<PageLoading />}>
-          {appRoute.render()}
-        </Suspense>
+        <RouteContent appRoute={appRoute} />
       </Layout>
     </AllContextProvider>
   )
 }
 
-function PageLoading() {
+// Hold the route until the account check finishes so pages don't render a
+// signed-out or empty state first, and only one loader is shown.
+function RouteContent({ appRoute }: { appRoute: IApplicationRoute }) {
+  const account = useAccount()
+  if (!account.initialized) return <PageLoader fill />
   return (
-    <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'center', height: '100%' }}>
-      <CircularProgress size={28} />
-    </Box>
+    <Suspense fallback={<PageLoader fill />}>
+      {appRoute.render()}
+    </Suspense>
   )
 }

@@ -30,6 +30,7 @@ import CreatedOrgApiKeyDialog from '../components/orgs/CreatedOrgApiKeyDialog'
 import useAccount from '../hooks/useAccount'
 import useSnackbar from '../hooks/useSnackbar'
 import { useListOrgApiKeys, useCreateOrgApiKey, useDeleteOrgApiKey } from '../services/orgApiKeyService'
+import PageLoader from '../components/widgets/PageLoader'
 
 // The list never carries key secrets, so code examples opened from a row
 // use a placeholder the reader replaces with the key they saved at creation.
@@ -133,9 +134,7 @@ const OrgApiKeys: FC = () => {
           </Box>
 
           {isLoading ? (
-            <Box sx={{ display: 'flex', justifyContent: 'center', p: 4 }}>
-              <CircularProgress />
-            </Box>
+            <PageLoader minHeight={240} />
           ) : (
             <TableContainer>
               <Table>

@@ -1,75 +1,28 @@
 import React from 'react'
 import Box from '@mui/material/Box'
-import CircularProgress from '@mui/material/CircularProgress'
-import Typography from '@mui/material/Typography'
+import { alpha } from '@mui/material/styles'
 
 import { LoadingContext } from '../../contexts/loading'
+import PageLoader from '../widgets/PageLoader'
 
-const GlobalLoading: React.FC<React.PropsWithChildren<{
-  title?: string,
-}>> = ({
-  title = 'loading...',
-  children,
-}) => {
+// Blocking overlay for explicit user actions that set LoadingContext.
+const GlobalLoading: React.FC<{ title?: string }> = ({ title = 'Loading…' }) => {
   const loadingContext = React.useContext(LoadingContext)
 
-  if(!loadingContext.loading) return null
+  if (!loadingContext.loading) return null
 
   return (
     <Box
-      component="div"
+      aria-busy="true"
       sx={{
         position: 'fixed',
-        left: '0px',
-        top: '0px',
+        inset: 0,
         zIndex: 10000,
-        width: '100%',
-        height: '100%',
         display: 'flex',
-        justifyContent: 'center',
-        alignItems: 'center',
-        backgroundColor: 'rgba(255, 255, 255, 0.7)'
+        backgroundColor: (theme) => alpha(theme.palette.background.default, 0.85),
       }}
     >
-      <Box
-        component="div"
-        sx={{
-          padding: 6,
-          // backgroundColor: '#ffffff',
-          // border: '1px solid #e5e5e5',
-        }}
-      >
-        <Box
-          component="div"
-          sx={{
-            display: 'flex',
-            justifyContent: 'center',
-            alignItems: 'center',
-            height: '100%',
-          }}
-        >
-          <Box
-            component="div"
-            sx={{
-              maxWidth: '100%'
-            }}
-          >
-            <Box
-              component="div"
-              sx={{
-                textAlign: 'center',
-                display: 'inline-block',
-              }}
-            >
-              <CircularProgress />
-              <Typography variant='subtitle1'>
-                { title }
-              </Typography>
-            </Box>
-          </Box>
-          { children }
-        </Box>
-      </Box>
+      <PageLoader fill message={title} />
     </Box>
   )
 }

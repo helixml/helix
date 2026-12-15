@@ -22,6 +22,7 @@ import useSnackbar from "../hooks/useSnackbar";
 import CopyButton from "../components/common/CopyButton";
 import DefaultAgentConfigPanel, { DefaultSandboxPanel } from "../components/helix-org/WorkerRuntimePanel";
 import HelixOrgSettings from "./HelixOrgSettings";
+import PageLoader from "../components/widgets/PageLoader";
 
 const OrgSettings: FC = () => {
   // Get account context and router
@@ -399,9 +400,7 @@ const OrgSettings: FC = () => {
               )}
             </Box>
           ) : (
-            <Box sx={{ display: "flex", justifyContent: "center", p: 3 }}>
-              <CircularProgress />
-            </Box>
+            <PageLoader minHeight={240} />
           )}
         </Box>
       </Container>

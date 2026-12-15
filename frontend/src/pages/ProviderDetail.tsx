@@ -2,7 +2,6 @@ import React, { FC, useEffect, useMemo, useState } from 'react'
 import Alert from '@mui/material/Alert'
 import Box from '@mui/material/Box'
 import Button from '@mui/material/Button'
-import CircularProgress from '@mui/material/CircularProgress'
 import Container from '@mui/material/Container'
 import Stack from '@mui/material/Stack'
 import TextField from '@mui/material/TextField'
@@ -33,6 +32,7 @@ import {
   getTotalInputTokens,
   getUncachedInputTokens,
 } from '../utils/usageMetrics'
+import PageLoader from '../components/widgets/PageLoader'
 
 type RangeKey = '7d' | '30d' | '90d'
 
@@ -340,7 +340,7 @@ export default function ProviderDetail({
   )
 
   if (providers.isLoading) {
-    return page(<Box sx={{ display: 'flex', justifyContent: 'center', py: 8 }}><CircularProgress size={24} /></Box>)
+    return page(<PageLoader />)
   }
 
   if (!provider) {
@@ -428,7 +428,7 @@ export default function ProviderDetail({
       </Box>
 
       {usage.isLoading || throughputUsage.isLoading ? (
-        <Box sx={{ display: 'flex', justifyContent: 'center', py: 8 }}><CircularProgress size={24} /></Box>
+        <PageLoader minHeight={240} />
       ) : (
         <>
           <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', lg: '2fr 1fr' }, gap: 2 }}>
