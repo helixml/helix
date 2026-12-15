@@ -68,6 +68,7 @@ import useAccount from "../../hooks/useAccount";
 import useLightTheme from "../../hooks/useLightTheme";
 import { useAttentionEvents, AttentionEvent } from "../../hooks/useAttentionEvents";
 import OrganizationUserAvatar, { resolveOrganizationUser } from "../widgets/OrganizationUserAvatar";
+import { NO_MEMBERS, useOrganizationMembers } from "../../services/orgService";
 
 // Pulse animation for the active task spinner
 const pulseRing = keyframes`
@@ -611,7 +612,7 @@ function TaskCardInner({
 
   // Get account context for organization members
   const account = useAccount();
-  const orgMembers = account.organizationTools.organization?.memberships || [];
+  const { data: orgMembers = NO_MEMBERS } = useOrganizationMembers(account.organizationTools.organization?.id || '');
 
   const assignedUser = resolveOrganizationUser(task.assignee_id, orgMembers, account.user)
 

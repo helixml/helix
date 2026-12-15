@@ -188,6 +188,7 @@ import {
   shouldLoadSpecTaskDesignReviews,
 } from "./specTaskPlanningWorkspace";
 import { SESSION_TYPE_TEXT } from "../../types";
+import { NO_MEMBERS, useOrganizationMembers } from "../../services/orgService";
 
 const SpecTaskTerminalDrawer = lazy(() => import("./SpecTaskTerminalDrawer"));
 
@@ -427,7 +428,7 @@ const SpecTaskDetailContent: FC<SpecTaskDetailContentProps> = ({
   ]);
 
   const [assigneeAnchorEl, setAssigneeAnchorEl] = useState<HTMLElement | null>(null);
-  const orgMembers = account.organizationTools.organization?.memberships || [];
+  const { data: orgMembers = NO_MEMBERS } = useOrganizationMembers(account.organizationTools.organization?.id || '');
   const assignedUser = resolveOrganizationUser(task?.assignee_id, orgMembers, account.user);
   const autoApprover = resolveOrganizationUser(
     task?.auto_approve_pull_requests_by,

@@ -4,7 +4,6 @@ import ProjectMembersBar from './ProjectMembersBar'
 import { TypesAction, TypesEffect, TypesResource } from '../../api/api'
 
 const mockV1OrganizationsInvitationsDetail = vi.fn()
-const mockLoadOrganization = vi.fn()
 
 const stableApiClient = {
   v1OrganizationsInvitationsDetail: mockV1OrganizationsInvitationsDetail,
@@ -21,14 +20,23 @@ vi.mock('../../hooks/useAccount', () => ({
   default: () => ({
     organizationTools: {
       orgID: 'org_1',
-      loadOrganization: mockLoadOrganization,
       organization: {
         id: 'org_1',
-        roles: [],
-        teams: [],
       },
     },
   }),
+}))
+
+// Roles and teams come from React Query roster hooks; none exist here.
+vi.mock('../../services/orgService', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../services/orgService')>()),
+  useOrganizationRoles: () => ({ data: [] }),
+  useOrganizationTeams: () => ({ data: [] }),
+}))
+
+vi.mock('@tanstack/react-query', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@tanstack/react-query')>()),
+  useQueryClient: () => ({ invalidateQueries: vi.fn() }),
 }))
 
 vi.mock('../../hooks/useRouter', () => ({

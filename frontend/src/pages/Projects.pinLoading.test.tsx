@@ -13,7 +13,7 @@ vi.mock('../hooks/useAccount', () => ({
     initialized: true,
     user: { id: 'user-1' },
     organizationTools: {
-      loading: false,
+      listLoaded: true,
       orgID: 'helix',
       organization: { id: 'org-1', name: 'helix' },
     },

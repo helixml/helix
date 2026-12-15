@@ -32193,23 +32193,23 @@ const docTemplate = `{
         "transport.Kind": {
             "type": "string",
             "enum": [
-                "gitlab",
-                "webhook",
+                "github",
                 "helix_events",
+                "gitlab",
+                "local",
                 "cron",
                 "email",
-                "github",
-                "local",
+                "webhook",
                 "slack"
             ],
             "x-enum-varnames": [
-                "KindGitLab",
-                "KindWebhook",
+                "KindGitHub",
                 "KindHelixEvents",
+                "KindGitLab",
+                "KindLocal",
                 "KindCron",
                 "KindEmail",
-                "KindGitHub",
-                "KindLocal",
+                "KindWebhook",
                 "KindSlack"
             ]
         },
@@ -39226,6 +39226,14 @@ const docTemplate = `{
                 },
                 "updated_at": {
                     "type": "string"
+                },
+                "viewer_role": {
+                    "description": "ViewerRole is the requesting user's role in this organization, filled in\nper request by GET /api/v1/organizations from the caller's own\nmemberships. Empty when the caller is not a member (an admin viewing an\norg they don't belong to). Never persisted.",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/types.OrganizationRole"
+                        }
+                    ]
                 }
             }
         },

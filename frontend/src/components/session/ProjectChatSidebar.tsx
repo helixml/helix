@@ -31,7 +31,7 @@ import useSnackbar from '../../hooks/useSnackbar'
 import { useSettingsDialog } from '../../contexts/settingsDialog'
 import { useCreateGitRepository, useGitRepositories } from '../../services/gitRepositoryService'
 import { useDeleteBotInstance, useListHelixOrgBots } from '../../services/helixOrgService'
-import { useOrganizationMembers } from '../../services/orgService'
+import { NO_MEMBERS, useOrganizationMembers } from '../../services/orgService'
 import { useSidebarProjectSummaries } from '../../services/projectService'
 import { useArchiveSession } from '../../services/sessionService'
 import { useArchiveSpecTask } from '../../services/specTaskService'
@@ -277,13 +277,11 @@ const ProjectChatSidebar: FC<{
   const archiveSpecTask = useArchiveSpecTask()
   const { data: pinnedChats = [] } = usePinnedChats(sidebarReadsAllowed && !!account.user?.id)
   const activeItemId = router.params.taskId || router.params.bot_id || router.params.session_id || ''
-  // The account context loads memberships once; presence needs the polled
-  // list, which also carries the `online` flag.
-  const { data: liveMembers, isLoading: liveMembersLoading } = useOrganizationMembers(orgId, {
+  // Polled so presence (`online`) stays current.
+  const { data: organizationMembers = NO_MEMBERS, isLoading: liveMembersLoading } = useOrganizationMembers(orgId, {
     enabled: sidebarReadsAllowed && !!account.user?.id && !!orgId,
     refetchInterval: 30000,
   })
-  const organizationMembers = liveMembers ?? account.organizationTools.organization?.memberships ?? []
   const memberUserIds = new Set(organizationMembers.flatMap((member) => (
     member.user_id && member.user ? [member.user_id] : []
   )))

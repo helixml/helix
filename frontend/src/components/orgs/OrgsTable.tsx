@@ -18,14 +18,11 @@ import ListItemText from '@mui/material/ListItemText'
 import Skeleton from '@mui/material/Skeleton'
 import Tooltip from '@mui/material/Tooltip'
 
-import {
-  getUserMembership,
-  isUserOwnerOfOrganization,
-} from '../../utils/organizations'
+import { isViewerOwner } from '../../utils/organizations'
+import { useOrganizationMembers } from '../../services/orgService'
 
 import {
   TypesOrganization,
-  TypesOrganizationRole,
 } from '../../api/api'
 
 import useRouter from '../../hooks/useRouter'
@@ -73,29 +70,18 @@ const StatItem: FC<{
 
 // Membership state for a card: drives both the chip label and the
 // non-member dimming. We treat admins-viewing-someone-else's-org as
-// distinct so the UI makes that obvious.
-//
-// Source of truth is `org.member` (set by the backend list handler in
-// organization_handlers.go:134), because the `memberships` array isn't
-// preloaded on the admin list path. We still consult the array when it
-// IS populated to distinguish Owner from plain Member.
+// distinct so the UI makes that obvious. `member` and `viewer_role` are the
+// caller's own, set per request by the list handler.
 type MembershipState =
   | { kind: 'owner' }
   | { kind: 'member' }
   | { kind: 'admin-view' }
 
-const computeMembershipState = (
-  org: TypesOrganization,
-  userID: string,
-): MembershipState => {
+const computeMembershipState = (org: TypesOrganization): MembershipState => {
   if (!org.member) {
     return { kind: 'admin-view' }
   }
-  const membership = getUserMembership(org, userID)
-  if (membership?.role === TypesOrganizationRole.OrganizationRoleOwner) {
-    return { kind: 'owner' }
-  }
-  return { kind: 'member' }
+  return isViewerOwner(org) ? { kind: 'owner' } : { kind: 'member' }
 }
 
 const MembershipChip: FC<{ state: MembershipState }> = ({ state }) => {
@@ -141,14 +127,16 @@ const MembershipChip: FC<{ state: MembershipState }> = ({ state }) => {
 
 const OrgCard: FC<{
   org: TypesOrganization
-  userID: string
   onMenuOpen: (event: React.MouseEvent<HTMLElement>, org: TypesOrganization) => void
-}> = ({ org, userID, onMenuOpen }) => {
+}> = ({ org, onMenuOpen }) => {
   const router = useRouter()
-  const membership = computeMembershipState(org, userID)
+  const membership = computeMembershipState(org)
   const isOwner = membership.kind === 'owner'
   const isNonMember = membership.kind === 'admin-view'
-  const memberCount = org.memberships?.length ?? 0
+  // The org list carries no rosters; this page is the only place that counts
+  // members of every org, so it asks per card.
+  const { data: members } = useOrganizationMembers(org.id || '')
+  const memberCount = members?.length
 
   return (
     <Card
@@ -241,7 +229,7 @@ const OrgCard: FC<{
           <StatItem
             icon={<PeopleIcon sx={{ fontSize: 14 }} />}
             label="Members"
-            value={memberCount}
+            value={memberCount ?? '–'}
           />
           <StatItem
             icon={<FolderIcon sx={{ fontSize: 14 }} />}
@@ -261,13 +249,11 @@ const OrgCard: FC<{
 
 const OrgsTable: FC<{
   data: TypesOrganization[],
-  userID: string,
   onEdit: (org: TypesOrganization) => void,
   onDelete: (org: TypesOrganization) => void,
   loading?: boolean,
 }> = ({
   data,
-  userID,
   onDelete,
   loading,
 }) => {
@@ -337,7 +323,6 @@ const OrgsTable: FC<{
               <Grid item xs={12} sm={6} lg={4} key={org.id}>
                 <OrgCard
                   org={org}
-                  userID={userID}
                   onMenuOpen={handleMenuOpen}
                 />
               </Grid>

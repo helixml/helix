@@ -43,6 +43,11 @@ type Organization struct {
 
 	Member       bool `json:"member" gorm:"-"`        // Whether the current user is a member of the organization
 	ProjectCount int  `json:"project_count" gorm:"-"` // Number of projects in the organization
+	// ViewerRole is the requesting user's role in this organization, filled in
+	// per request by GET /api/v1/organizations from the caller's own
+	// memberships. Empty when the caller is not a member (an admin viewing an
+	// org they don't belong to). Never persisted.
+	ViewerRole OrganizationRole `json:"viewer_role,omitempty" gorm:"-"`
 
 	// AutoJoinDomain - if set, users logging in via OIDC with this email domain are automatically added as members
 	// Note: Uniqueness is enforced in application code (updateOrganization handler) rather than DB constraint
