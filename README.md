@@ -174,6 +174,7 @@ See [`local-development.md`](./local-development.md) for comprehensive setup ins
 - **[Runner placement design](./helix-design-docs/design/2026-12-14-runner-placement.md)** - Runner readiness and session-affinity boundaries
 - **[Control Plane Deployment](https://helix.ml/docs)** - Production deployment guide
 - **[Runner Deployment](https://helix.ml/docs)** - GPU runner setup
+- **[Persistent Web Services](./api/pkg/webservice/README.md)** - Redeploy readiness and runner recovery
 - **[API Reference](https://helix.ml/docs)** - REST API documentation
 - **[Design and investigation notes](./helix-design-docs/design/)** - Engineering rationale and incident records
 - **[Contributing Guide](./CONTRIBUTING.md)** - How to contribute

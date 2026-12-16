@@ -298,6 +298,20 @@ func (c *Controller) runDeploy(
 		return
 	}
 
+	previousGeneration, err := c.captureServiceGeneration(ctx, sb, state.ContainerPort)
+	if err != nil {
+		c.markFailedIfCurrent(ctx, req.ProjectID, deployID, sb.ID, fmt.Sprintf("capture current service generation: %s", err))
+		return
+	}
+	current, err = c.isCurrentDeploy(ctx, req.ProjectID, deployID)
+	if err != nil {
+		c.markFailedIfCurrent(ctx, req.ProjectID, deployID, sb.ID, fmt.Sprintf("check current deploy: %s", err))
+		return
+	}
+	if !current {
+		return
+	}
+
 	// Deploy the requested code in place (stops the old app first).
 	deployedSHA, err := c.deployInPlace(ctx, sb, repo, req.ProjectID, req.CommitSHA, state.ContainerPort, gitToken)
 	if err != nil {
@@ -315,14 +329,17 @@ func (c *Controller) runDeploy(
 	// Poll the container port until the app responds. We treat any HTTP
 	// response (even 4xx/5xx) as "the app is bound" — what matters here
 	// is that the listener exists, not that the app likes the request.
-	if err := c.waitForReady(ctx, req.ProjectID, deployID, sb.ID, state.ContainerPort); err != nil {
+	if err := c.waitForReady(ctx, req.ProjectID, deployID, sb.ID, state.ContainerPort, previousGeneration); err != nil {
 		if errors.Is(err, errDeploySuperseded) {
 			return
 		}
 		// Roll back to the last-known-good commit so the site comes back up
 		// against the same intact /data. The data is never touched either way.
+		healthyIncumbent := errors.Is(err, errPreviousGenerationActive) &&
+			deployedSHA != "" && deployedSHA == previousSHA &&
+			c.generationHealthy(ctx, sb, state.ContainerPort, previousGeneration)
 		current, currentErr := c.isCurrentDeploy(ctx, req.ProjectID, deployID)
-		if currentErr == nil && current && !errors.Is(err, hydra.ErrDevContainerNotFound) {
+		if currentErr == nil && current && !errors.Is(err, hydra.ErrDevContainerNotFound) && !healthyIncumbent {
 			c.rollback(ctx, sb, repo, req.ProjectID, previousSHA, state.ContainerPort, gitToken)
 		}
 		c.markFailedIfCurrent(ctx, req.ProjectID, deployID, sb.ID, fmt.Sprintf("readiness: %s", err))
@@ -1089,75 +1106,6 @@ func deployScript(cloneURL, sha, defaultBranch, codeDir string, containerPort in
 		fmt.Sprintf(`setsid "${STARTUP_USER[@]}" env HELIX_WEB_SERVICE_PORT=%d HELIX_WEB_SERVICE_DATA_DIR=/data bash "$SPECS/.helix/startup.sh" >"$LOGFILE" 2>&1 &`, containerPort),
 		`echo $! > "$PIDFILE"`,
 	}, "\n")
-}
-
-// waitForReady polls the container's configured port via the existing
-// hydra proxy path until any HTTP response comes back, or until the
-// deadline. "Listener present" is the readiness contract — we don't
-// care whether the app returns 200 or 503, only that something is
-// bound to the port and able to answer.
-func (c *Controller) waitForReady(ctx context.Context, projectID, deployID, sandboxID string, port int) error {
-	sb, err := c.sandboxes.Get(ctx, sandboxID)
-	if err != nil {
-		return fmt.Errorf("get sandbox: %w", err)
-	}
-	hydraClient, err := c.sandboxes.HydraClient(sb)
-	if err != nil {
-		return err
-	}
-
-	return c.waitForReadyProbe(ctx, sandboxID, port, func(probeCtx context.Context, sandboxID string, port int) error {
-		current, err := c.isCurrentDeploy(probeCtx, projectID, deployID)
-		if err != nil {
-			return fmt.Errorf("check current deploy: %w", err)
-		}
-		if !current {
-			return errDeploySuperseded
-		}
-		return hydraClient.ProbeDevContainerPort(probeCtx, sandboxID, port)
-	})
-}
-
-func (c *Controller) waitForReadyProbe(ctx context.Context, sandboxID string, port int, probe func(context.Context, string, int) error) error {
-	deadline := time.Now().Add(c.readinessWait)
-	var lastErr error
-	for time.Now().Before(deadline) {
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		default:
-		}
-
-		probeCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
-		err := probe(probeCtx, sandboxID, port)
-		cancel()
-		if err == nil {
-			return nil
-		}
-		if errors.Is(err, errDeploySuperseded) {
-			return err
-		}
-		if errors.Is(err, hydra.ErrDevContainerNotFound) {
-			return fmt.Errorf("sandbox disappeared during readiness: %w", err)
-		}
-		lastErr = err
-
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		case <-time.After(c.readinessPoll):
-		}
-	}
-	// User-facing message: don't leak the raw hydra/proxy error (it carries
-	// internal container IPs). Log the detail; tell the user what happened and
-	// where to look. The deploy log is surfaced in the Web Service tab.
-	if lastErr != nil {
-		log.Warn().Err(lastErr).Str("sandbox_id", sandboxID).Int("port", port).
-			Msg("web service: app never bound to its port within the readiness window")
-	}
-	return fmt.Errorf("the app never started listening on port %d (waited %s). "+
-		"This usually means the stack failed to build or crashed on startup, or it binds a "+
-		"different port. Check the deploy logs in the Web Service tab for the cause", port, c.readinessWait)
 }
 
 // resolvePrimaryRepo finds the project's primary git repository.

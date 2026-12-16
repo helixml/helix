@@ -5,6 +5,18 @@ runner that owns that data. The pin is immutable after it is established. Deploy
 and recovery refuse to use a missing or different runner, and a pin conflict is
 reported as HTTP 409.
 
+## Redeploy readiness
+
+The web service may keep serving the previous process while a new image is
+building. A deploy is marked live only after the serving generation has been
+replaced and answers through the sandbox port. This check covers native
+listeners and published Docker containers, including rootless Docker.
+
+A configuration-only deploy must also replace the serving generation so the new
+environment reaches the app. If the requested revision is already healthy and
+the startup script leaves the incumbent generation in place, the deploy attempt
+times out and fails while the healthy service is preserved.
+
 ## Pre-release inventory
 
 Run this read-only query against the control-plane PostgreSQL database before a
