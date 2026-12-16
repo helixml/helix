@@ -122,8 +122,8 @@ func (d *SettingsDaemon) fetchAndWriteAntigravityCredentials() {
 	credentials, err := d.fetchAntigravityCredentials()
 	if errors.Is(err, errAntigravityReconnectRequired) {
 		// The agent cannot start with this account; say so on the session
-		// once rather than leave the turn waiting for an agent that never
-		// registers.
+		// once per revocation rather than leave the turn waiting for an agent
+		// that never registers.
 		if !d.antigravityReconnectReported {
 			if reportErr := d.reportAgentStartupError(err); reportErr != nil {
 				log.Printf("Failed to report Antigravity sign-in error: %v", reportErr)
@@ -141,6 +141,9 @@ func (d *SettingsDaemon) fetchAndWriteAntigravityCredentials() {
 		log.Printf("Refusing Antigravity token that is not for Google's Antigravity client")
 		return
 	}
+	// The API is serving a usable sign-in again (the user reconnected), so a
+	// later revocation is a new one to report.
+	d.antigravityReconnectReported = false
 	// With no baseline (the daemon restarted in a running desktop), a token
 	// on disk for the same sign-in that differs from the API's copy is one
 	// antigravity-acp updated and we have not pushed yet: keep it and push

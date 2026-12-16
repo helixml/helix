@@ -198,6 +198,54 @@ func TestAntigravityRevokedSignInIsReportedOnce(t *testing.T) {
 	assert.Nil(t, daemon.generateAgentServerConfig())
 }
 
+// Revoked, reconnected, then revoked again: the second revocation is a new
+// problem for the user and must be reported too.
+func TestAntigravityRevocationAfterReconnectIsReportedAgain(t *testing.T) {
+	useTempAntigravityHome(t)
+	var mu sync.Mutex
+	revoked := true
+	var reports []string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		defer mu.Unlock()
+		switch r.URL.Path {
+		case "/api/v1/sessions/ses_1/antigravity-credentials":
+			if revoked {
+				http.Error(w, "reconnect", http.StatusConflict)
+				return
+			}
+			require.NoError(t, json.NewEncoder(w).Encode(antigravityCredentials{
+				Token:      testAntigravityToken("1//reconnected"),
+				CapturedAt: time.Date(2026, 12, 9, 12, 0, 0, 0, time.UTC),
+			}))
+		case "/api/v1/sessions/ses_1/agent-startup-error":
+			reports = append(reports, "reported")
+		}
+	}))
+	t.Cleanup(server.Close)
+	daemon := &SettingsDaemon{
+		httpClient:                       server.Client(),
+		apiURL:                           server.URL,
+		sessionID:                        "ses_1",
+		antigravitySubscriptionAvailable: true,
+		codeAgentConfig:                  &CodeAgentConfig{Runtime: "antigravity_cli"},
+	}
+	setRevoked := func(v bool) {
+		mu.Lock()
+		revoked = v
+		mu.Unlock()
+	}
+
+	daemon.syncAntigravityCredentials()
+	setRevoked(false)
+	daemon.syncAntigravityCredentials()
+	setRevoked(true)
+	daemon.syncAntigravityCredentials()
+	daemon.syncAntigravityCredentials()
+
+	assert.Len(t, reports, 2, "one report per revocation")
+}
+
 // A daemon restarted inside a running desktop has no baseline. A token on
 // disk for the same sign-in that antigravity-acp updated is kept and pushed,
 // not reverted to the API's older copy.

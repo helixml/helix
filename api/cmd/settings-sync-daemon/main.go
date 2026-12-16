@@ -82,7 +82,7 @@ type SettingsDaemon struct {
 	// disk is an update antigravity-acp made since.
 	lastAntigravityToken     *antigravityToken
 	lastAntigravityCredWrite time.Time
-	// antigravityReconnectReported keeps a revoked Google sign-in from being
+	// antigravityReconnectReported keeps each revoked Google sign-in from being
 	// reported on every 30s poll.
 	antigravityReconnectReported bool
 
