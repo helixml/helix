@@ -102,6 +102,7 @@ const ProjectChatPersonGroup: FC<ProjectChatPersonGroupProps> = ({
       sort: threadSortOrder === 'created_at' ? 'created' : 'last_message',
       archived,
       ownerId: member.userId,
+      keepPreviousData: true,
     },
   )
   const tasksQuery = useSpecTasks({
@@ -115,6 +116,7 @@ const ProjectChatPersonGroup: FC<ProjectChatPersonGroupProps> = ({
     participantIds: [member.userId],
     enabled: queriesEnabled,
     refetchInterval: archived ? false : 10000,
+    keepPreviousData: true,
   })
 
   const sessionsPage = sessionsQuery.data?.data
@@ -130,7 +132,7 @@ const ProjectChatPersonGroup: FC<ProjectChatPersonGroupProps> = ({
     || (sessionsPage?.totalCount || 0) > sessions.length
     || tasks.length >= pagination.requestCount
   const isLoading = queriesEnabled && (sessionsQuery.isLoading || tasksQuery.isLoading)
-  const isFetchingMore = sessionsQuery.isFetching || tasksQuery.isFetching
+  const isFetchingMore = sessionsQuery.isPlaceholderData || tasksQuery.isPlaceholderData
   const hasError = sessionsQuery.isError || tasksQuery.isError
 
   if (searching && !isLoading && !hasError && filteredItems.length === 0 && !sidebarMemberMatchesQuery(member, query)) {

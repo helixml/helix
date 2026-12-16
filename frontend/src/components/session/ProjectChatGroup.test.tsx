@@ -12,6 +12,8 @@ const mocks = vi.hoisted(() => ({
   tasks: [] as SpecTask[],
   sessionOptions: [] as any[],
   taskOptions: [] as any[],
+  isFetching: false,
+  isPlaceholderData: false,
 }))
 
 vi.mock('@tanstack/react-query', async (importOriginal) => ({
@@ -46,7 +48,8 @@ vi.mock('../../services/sessionService', () => ({
     return {
       data: { data: { sessions, totalCount: mocks.emptySessions ? 0 : 40 } },
       isLoading: false,
-      isFetching: false,
+      isFetching: mocks.isFetching,
+      isPlaceholderData: mocks.isPlaceholderData,
       isError: false,
     }
   },
@@ -75,6 +78,8 @@ afterEach(() => {
   mocks.tasks = []
   mocks.sessionOptions = []
   mocks.taskOptions = []
+  mocks.isFetching = false
+  mocks.isPlaceholderData = false
 })
 
 const renderEmptyProject = (collapsed = false) => render(
@@ -540,6 +545,43 @@ describe('ProjectChatGroup archived mode', () => {
 })
 
 describe('ProjectChatGroup pagination', () => {
+  const renderPaginatedProject = () => render(
+    <ProjectChatGroup
+      orgId="org-test"
+      project={{ id: 'project-test', name: 'Project Test' }}
+      collapsed={false}
+      query=""
+      activeItemId=""
+      relativeTimeNow={Date.UTC(2026, 7, 6, 12, 0)}
+      enabled
+      participantIds={[]}
+      organizationMembers={[]}
+      archivingItemId={null}
+      onToggle={vi.fn()}
+      onOpenItem={vi.fn()}
+      onOpenItemContextMenu={vi.fn()}
+      onArchiveItem={vi.fn()}
+    />,
+  )
+
+  it('keeps "Show more" steady during background refetches', () => {
+    mocks.isFetching = true
+    renderPaginatedProject()
+
+    expect(screen.getByRole('button', { name: 'Show more' })).toBeEnabled()
+    expect(screen.queryByText('Loading…')).not.toBeInTheDocument()
+    expect(mocks.sessionOptions.every((options) => options.keepPreviousData === true)).toBe(true)
+    expect(mocks.taskOptions.every((options) => options.keepPreviousData === true)).toBe(true)
+  })
+
+  it('shows loading only while a larger page replaces the previous one', () => {
+    mocks.isFetching = true
+    mocks.isPlaceholderData = true
+    renderPaginatedProject()
+
+    expect(screen.getByRole('button', { name: 'Loading…' })).toBeDisabled()
+  })
+
   it('shows less after expansion and restores the initial item count', () => {
     render(
       <ProjectChatGroup

@@ -1,4 +1,4 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import useApi from '../hooks/useApi';
 import {
   ServerForkSessionRequest,
@@ -126,7 +126,7 @@ export function useGetSession(sessionId: string, options?: { enabled?: boolean; 
   })
 }
 
-export function useListSessions(orgId?: string, search?: string, projectId?: string, page?: number, pageSize?: number, options?: ListSessionsFilters & { enabled?: boolean }, appId?: string) {
+export function useListSessions(orgId?: string, search?: string, projectId?: string, page?: number, pageSize?: number, options?: ListSessionsFilters & { enabled?: boolean; keepPreviousData?: boolean }, appId?: string) {
   const api = useApi()
   const apiClient = api.getApiClient()
 
@@ -146,7 +146,8 @@ export function useListSessions(orgId?: string, search?: string, projectId?: str
       owner_id: options?.ownerId,
       all_members: options?.allMembers,
     }),
-    enabled: options?.enabled ?? true
+    enabled: options?.enabled ?? true,
+    placeholderData: options?.keepPreviousData ? keepPreviousData : undefined,
   })
 }
 

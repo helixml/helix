@@ -130,6 +130,7 @@ const ProjectChatGroup: FC<ProjectChatGroupProps> = ({
       // server ignores owner_id when all_members wins.
       allMembers: !ownerId && allMembers && !!projectId,
       ownerId,
+      keepPreviousData: true,
     },
   )
   const tasksQuery = useSpecTasks({
@@ -141,6 +142,7 @@ const ProjectChatGroup: FC<ProjectChatGroupProps> = ({
     participantIds: ownerId ? [ownerId] : participantIds,
     enabled: queriesEnabled && !!projectId,
     refetchInterval: archived ? false : 10000,
+    keepPreviousData: true,
   })
   const repositoriesQuery = useGetProjectRepositories(projectId || '', queriesEnabled && !!projectId)
 
@@ -199,7 +201,7 @@ const ProjectChatGroup: FC<ProjectChatGroupProps> = ({
     || (!!projectId && tasksQuery.isLoading)
     || pinnedQueries.some((pinnedQuery) => pinnedQuery.isLoading)
   )
-  const isFetchingMore = sessionsQuery.isFetching || tasksQuery.isFetching
+  const isFetchingMore = sessionsQuery.isPlaceholderData || tasksQuery.isPlaceholderData
   const hasError = sessionsQuery.isError || tasksQuery.isError
   // Archived groups have no "new task", so there the name keeps its old job.
   const activateGroup = onNewTask || onToggle
