@@ -533,6 +533,184 @@ func TestWaitForReadyProbeStopsWhenDeployIsSuperseded(t *testing.T) {
 	}
 }
 
+func TestServiceGenerationRejectsOldListenerDuringReplacementBuild(t *testing.T) {
+	before := serviceGeneration{
+		dockerIDs:      map[string]struct{}{"old-container": {}},
+		listenerInodes: map[string]struct{}{"101": {}},
+	}
+
+	duringBuild := serviceGeneration{
+		dockerIDs:      map[string]struct{}{"old-container": {}},
+		listenerInodes: map[string]struct{}{"202": {}},
+	}
+	if before.replacedBy(duringBuild) {
+		t.Fatal("old container must not become ready merely because its proxy listener restarted")
+	}
+
+	afterReplacement := serviceGeneration{
+		dockerIDs:      map[string]struct{}{"new-container": {}},
+		listenerInodes: map[string]struct{}{"303": {}},
+	}
+	if !before.replacedBy(afterReplacement) {
+		t.Fatal("replacement container must be accepted as a new service generation")
+	}
+}
+
+func TestServiceGenerationTracksNativeListenerReplacement(t *testing.T) {
+	before := serviceGeneration{listenerInodes: map[string]struct{}{"101": {}}}
+	if before.replacedBy(serviceGeneration{listenerInodes: map[string]struct{}{"101": {}}}) {
+		t.Fatal("same native listener must not satisfy redeploy readiness")
+	}
+	if !before.replacedBy(serviceGeneration{listenerInodes: map[string]struct{}{"202": {}}}) {
+		t.Fatal("new native listener must satisfy generation readiness")
+	}
+}
+
+func TestServiceGenerationSupportsRuntimeTransitions(t *testing.T) {
+	docker := serviceGeneration{
+		dockerIDs:      map[string]struct{}{"old-container": {}},
+		listenerInodes: map[string]struct{}{"101": {}},
+	}
+	native := serviceGeneration{
+		listenerInodes: map[string]struct{}{"202": {}},
+	}
+	if !docker.replacedBy(native) {
+		t.Fatal("new native listener must replace a removed Docker container")
+	}
+	if !native.replacedBy(serviceGeneration{
+		dockerIDs: map[string]struct{}{"new-container": {}},
+	}) {
+		t.Fatal("new published Docker container must replace a removed native listener")
+	}
+	if native.replacedBy(serviceGeneration{
+		dockerIDs:      map[string]struct{}{"new-container": {}},
+		listenerInodes: map[string]struct{}{"202": {}},
+	}) {
+		t.Fatal("new Docker evidence must not hide a native listener that is still active")
+	}
+}
+
+func TestServiceGenerationRequiresPositiveReplacementEvidence(t *testing.T) {
+	if (serviceGeneration{}).replacedBy(serviceGeneration{}) {
+		t.Fatal("an empty generation must not satisfy first-deploy readiness")
+	}
+	before := serviceGeneration{listenerInodes: map[string]struct{}{"101": {}}}
+	if before.replacedBy(serviceGeneration{}) {
+		t.Fatal("an empty generation must not satisfy replacement readiness")
+	}
+}
+
+func TestServiceGenerationScriptMatchesTCPHostPort(t *testing.T) {
+	binDir := t.TempDir()
+	fakeDocker := `#!/bin/sh
+case "$1" in
+  ps) echo 0123456789abcdef ;;
+  inspect) echo "0123456789abcdef $FAKE_BINDING" ;;
+  *) exit 2 ;;
+esac`
+	if err := os.WriteFile(filepath.Join(binDir, "docker"), []byte(fakeDocker), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	run := func(binding string) string {
+		cmd := exec.Command("/bin/bash", "-c", serviceGenerationScript, "generation", "8080")
+		cmd.Env = append(os.Environ(), "PATH="+binDir+":/usr/bin:/bin", "FAKE_BINDING="+binding)
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("generation script failed: %v\n%s", err, out)
+		}
+		return string(out)
+	}
+
+	if out := run("8080/3000/tcp"); !strings.Contains(out, "docker_id=0123456789abcdef") {
+		t.Fatalf("TCP host port was not identified:\n%s", out)
+	}
+	if out := run("8080/53/udp"); strings.Contains(out, "docker_id=") {
+		t.Fatalf("UDP host port was identified as the HTTP service:\n%s", out)
+	}
+}
+
+func TestProbeServiceReplacementRejectsOldListenerBeforeHTTP(t *testing.T) {
+	old := serviceGeneration{listenerInodes: map[string]struct{}{"101": {}}}
+	httpCalls := 0
+	err := probeServiceReplacement(context.Background(), old, func() (serviceGeneration, error) {
+		return old, nil
+	}, func() error {
+		httpCalls++
+		return nil
+	})
+	if err == nil || !strings.Contains(err.Error(), "previous service generation") {
+		t.Fatalf("expected old generation error, got %v", err)
+	}
+	if httpCalls != 0 {
+		t.Fatalf("old listener reached HTTP probe %d times", httpCalls)
+	}
+}
+
+func TestProbeServiceReplacementSandwichesHTTPWithGenerationChecks(t *testing.T) {
+	old := serviceGeneration{listenerInodes: map[string]struct{}{"101": {}}}
+	newGeneration := serviceGeneration{listenerInodes: map[string]struct{}{"202": {}}}
+	inspections := 0
+	err := probeServiceReplacement(context.Background(), old, func() (serviceGeneration, error) {
+		inspections++
+		if inspections == 1 {
+			return newGeneration, nil
+		}
+		return old, nil
+	}, func() error { return nil })
+	if err == nil || !strings.Contains(err.Error(), "answered during replacement") {
+		t.Fatalf("expected generation race error, got %v", err)
+	}
+
+	inspections = 0
+	err = probeServiceReplacement(context.Background(), old, func() (serviceGeneration, error) {
+		inspections++
+		return newGeneration, nil
+	}, func() error { return nil })
+	if err != nil {
+		t.Fatalf("expected stable replacement to pass, got %v", err)
+	}
+	if inspections != 2 {
+		t.Fatalf("expected two generation inspections, got %d", inspections)
+	}
+}
+
+func TestProbeServiceReplacementPreservesMissingSandboxSignal(t *testing.T) {
+	err := probeServiceReplacement(context.Background(), serviceGeneration{}, func() (serviceGeneration, error) {
+		return serviceGeneration{}, errors.New("exec failed")
+	}, func() error { return hydra.ErrDevContainerNotFound })
+	if !errors.Is(err, hydra.ErrDevContainerNotFound) {
+		t.Fatalf("expected missing sandbox error, got %v", err)
+	}
+}
+
+func TestProbeExpectedGenerationRequiresIncumbentToRemainServing(t *testing.T) {
+	incumbent := serviceGeneration{dockerIDs: map[string]struct{}{"original": {}}}
+	replacement := serviceGeneration{dockerIDs: map[string]struct{}{"replacement": {}}}
+	for _, tc := range []struct {
+		name    string
+		after   serviceGeneration
+		wantErr bool
+	}{
+		{name: "incumbent remains", after: incumbent},
+		{name: "replacement took over", after: replacement, wantErr: true},
+		{name: "listener disappeared", wantErr: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			current := incumbent
+			err := probeExpectedGeneration(context.Background(), incumbent, func() (serviceGeneration, error) {
+				return current, nil
+			}, func() error {
+				current = tc.after
+				return nil
+			})
+			if (err != nil) != tc.wantErr {
+				t.Fatalf("incumbent probe error = %v, want error: %v", err, tc.wantErr)
+			}
+		})
+	}
+}
+
 func TestMarkFailedIfCurrentDoesNotOverwriteSupersededDeploy(t *testing.T) {
 	ctrl := gomock.NewController(t)
 	st := store.NewMockStore(ctrl)
