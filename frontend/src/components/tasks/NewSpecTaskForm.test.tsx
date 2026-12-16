@@ -83,7 +83,7 @@ describe("NewSpecTaskForm", () => {
     renderForm();
     fireEvent.change(description(), { target: { value: "Fix the button" } });
     paste([pngFile()]);
-    expect(screen.getByText(/^pasted-image-.*-1\.png/)).toBeInTheDocument();
+    expect(screen.getByText(/^pasted-image-.*\.png/)).toBeInTheDocument();
     expect(description()).toHaveValue("Fix the button");
   });
 
@@ -93,11 +93,16 @@ describe("NewSpecTaskForm", () => {
     expect(screen.queryByText(/pasted-image-/)).not.toBeInTheDocument();
   });
 
-  it("gives each pasted image a unique name", () => {
+  const pastedNames = () =>
+    screen.queryAllByText(/^pasted-image-/).map((el) => el.textContent);
+
+  it("gives each pasted image a unique name, within and across pastes", () => {
     renderForm();
     paste([pngFile(), pngFile()]);
-    expect(screen.getByText(/^pasted-image-.*-1\.png/)).toBeInTheDocument();
-    expect(screen.getByText(/^pasted-image-.*-2\.png/)).toBeInTheDocument();
+    paste([pngFile()]);
+    const names = pastedNames();
+    expect(names).toHaveLength(3);
+    expect(new Set(names).size).toBe(3);
   });
 
   it("applies the attachment limit to pasted images", () => {

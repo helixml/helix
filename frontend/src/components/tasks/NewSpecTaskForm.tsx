@@ -77,13 +77,15 @@ function humanAttachmentSize(n: number): string {
 }
 
 // Browsers name every clipboard image "image.png", and the attachment upload
-// rejects duplicate filenames, so give each pasted image a unique name.
+// rejects duplicate filenames, so give each pasted image a unique name. The
+// counter persists across pastes: two pastes within the same second must not
+// collide.
+let pastedImageCount = 0;
 function renamePastedImages(files: File[]): File[] {
   const timestamp = new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19);
-  let n = 0;
   return files.map((f) => {
     if (!f.type.startsWith("image/")) return f;
-    n += 1;
+    const n = ++pastedImageCount;
     const ext = f.type.split("/")[1]?.split("+")[0] || "png";
     return new File([f], `pasted-image-${timestamp}-${n}.${ext}`, { type: f.type });
   });
