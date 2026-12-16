@@ -34,7 +34,9 @@ func testAntigravityToken(refresh string) antigravityToken {
 }
 
 // fakeAntigravityAPI serves stored credentials and, like the real API, keeps
-// the newest pushed capture and refuses one from a replaced sign-in.
+// the newest pushed capture and refuses one from a replaced sign-in. The
+// daemon stamps pushes with the real clock, so fixtures store captures
+// relative to now.
 type fakeAntigravityAPI struct {
 	mu     sync.Mutex
 	stored antigravityCredentials
@@ -88,7 +90,7 @@ func TestAntigravityAgentServerWaitsForCredentials(t *testing.T) {
 	home := useTempAntigravityHome(t)
 	api := &fakeAntigravityAPI{stored: antigravityCredentials{
 		Token:      testAntigravityToken("1//v1"),
-		CapturedAt: time.Date(2026, 12, 9, 12, 0, 0, 0, time.UTC),
+		CapturedAt: time.Now().Add(-time.Hour),
 	}}
 	daemon := newAntigravityDaemon(t, api)
 
@@ -124,7 +126,7 @@ func TestAntigravityTokenUpdateIsPushedAndNotOverwritten(t *testing.T) {
 	home := useTempAntigravityHome(t)
 	api := &fakeAntigravityAPI{stored: antigravityCredentials{
 		Token:      testAntigravityToken("1//v1"),
-		CapturedAt: time.Date(2026, 12, 9, 12, 0, 0, 0, time.UTC),
+		CapturedAt: time.Now().Add(-time.Hour),
 	}}
 	daemon := newAntigravityDaemon(t, api)
 	daemon.syncAntigravityCredentials()
@@ -140,6 +142,9 @@ func TestAntigravityTokenUpdateIsPushedAndNotOverwritten(t *testing.T) {
 
 	require.Len(t, api.pushes, 1)
 	assert.Equal(t, "resolved-project", api.pushes[0].Token.ProjectID)
+	api.mu.Lock()
+	assert.Equal(t, "resolved-project", api.stored.Token.ProjectID, "the API keeps the newer capture")
+	api.mu.Unlock()
 
 	daemon.syncAntigravityCredentials()
 	var token antigravityToken
@@ -216,7 +221,7 @@ func TestAntigravityRevocationAfterReconnectIsReportedAgain(t *testing.T) {
 			}
 			require.NoError(t, json.NewEncoder(w).Encode(antigravityCredentials{
 				Token:      testAntigravityToken("1//reconnected"),
-				CapturedAt: time.Date(2026, 12, 9, 12, 0, 0, 0, time.UTC),
+				CapturedAt: time.Now().Add(-time.Hour),
 			}))
 		case "/api/v1/sessions/ses_1/agent-startup-error":
 			reports = append(reports, "reported")
@@ -253,7 +258,7 @@ func TestAntigravityRestartKeepsUnpushedLocalUpdate(t *testing.T) {
 	home := useTempAntigravityHome(t)
 	api := &fakeAntigravityAPI{stored: antigravityCredentials{
 		Token:      testAntigravityToken("1//v1"),
-		CapturedAt: time.Date(2026, 12, 9, 12, 0, 0, 0, time.UTC),
+		CapturedAt: time.Now().Add(-time.Hour),
 	}}
 	local := testAntigravityToken("1//v1")
 	local.ProjectID = "resolved-project"
@@ -267,6 +272,9 @@ func TestAntigravityRestartKeepsUnpushedLocalUpdate(t *testing.T) {
 	assert.Equal(t, "resolved-project", token.ProjectID)
 	require.Len(t, api.pushes, 1)
 	assert.Equal(t, "resolved-project", api.pushes[0].Token.ProjectID)
+	api.mu.Lock()
+	assert.Equal(t, "resolved-project", api.stored.Token.ProjectID, "the API keeps the newer capture")
+	api.mu.Unlock()
 }
 
 // After the user signs in again the API holds a different refresh token,
@@ -275,7 +283,7 @@ func TestAntigravityRestartTakesNewSignIn(t *testing.T) {
 	home := useTempAntigravityHome(t)
 	api := &fakeAntigravityAPI{stored: antigravityCredentials{
 		Token:      testAntigravityToken("1//new"),
-		CapturedAt: time.Date(2026, 12, 9, 12, 0, 0, 0, time.UTC),
+		CapturedAt: time.Now().Add(-time.Hour),
 	}}
 	old := testAntigravityToken("1//old")
 	old.ProjectID = "resolved-project"
@@ -295,7 +303,7 @@ func TestAntigravitySyncAndPushDoNotRace(t *testing.T) {
 	home := useTempAntigravityHome(t)
 	api := &fakeAntigravityAPI{stored: antigravityCredentials{
 		Token:      testAntigravityToken("1//v1"),
-		CapturedAt: time.Date(2026, 12, 9, 12, 0, 0, 0, time.UTC),
+		CapturedAt: time.Now().Add(-time.Hour),
 	}}
 	daemon := newAntigravityDaemon(t, api)
 	daemon.syncAntigravityCredentials()
@@ -322,14 +330,14 @@ func TestAntigravityReconnectIsNotClobberedByOldDesktop(t *testing.T) {
 			home := useTempAntigravityHome(t)
 			api := &fakeAntigravityAPI{stored: antigravityCredentials{
 				Token:      testAntigravityToken("1//old"),
-				CapturedAt: time.Date(2026, 12, 9, 12, 0, 0, 0, time.UTC),
+				CapturedAt: time.Now().Add(-time.Hour),
 			}}
 			daemon := newAntigravityDaemon(t, api)
 			daemon.syncAntigravityCredentials()
 
 			reconnect := antigravityCredentials{
 				Token:      testAntigravityToken("1//new"),
-				CapturedAt: time.Date(2026, 12, 9, 13, 0, 0, 0, time.UTC),
+				CapturedAt: time.Now().Add(-time.Minute),
 			}
 			api.mu.Lock()
 			api.stored = reconnect
