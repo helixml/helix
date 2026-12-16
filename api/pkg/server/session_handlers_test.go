@@ -1,6 +1,7 @@
 package server
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -14,9 +15,11 @@ import (
 	"github.com/gorilla/mux"
 	"github.com/helixml/helix/api/pkg/config"
 	"github.com/helixml/helix/api/pkg/connman"
+	"github.com/helixml/helix/api/pkg/controller"
 	external_agent "github.com/helixml/helix/api/pkg/external-agent"
 	"github.com/helixml/helix/api/pkg/org/domain/orgchart"
 	"github.com/helixml/helix/api/pkg/org/infrastructure/persistence/memory"
+	"github.com/helixml/helix/api/pkg/pubsub"
 	"github.com/helixml/helix/api/pkg/sessionresources"
 	"github.com/helixml/helix/api/pkg/store"
 	"github.com/helixml/helix/api/pkg/system"
@@ -38,6 +41,104 @@ func TestLimitInteractionsIncludesNewestPendingTurn(t *testing.T) {
 	require.Len(t, limited, 2)
 	require.Equal(t, "int_3", limited[0].ID)
 	require.Equal(t, "int_pending", limited[1].ID)
+}
+
+func TestStartChatSessionWritesOnlyChangedInteractions(t *testing.T) {
+	tests := []struct {
+		name           string
+		messages       []*types.Message
+		interactionID  string
+		regenerate     bool
+		expectedCount  int
+		expectedPrompt string
+		expectedGen    int
+	}{
+		{
+			name: "single message appends only the new interaction",
+			messages: []*types.Message{{
+				Role: "user", Content: types.MessageContent{Parts: []any{"new prompt"}},
+			}},
+			expectedCount: 1, expectedPrompt: "new prompt",
+		},
+		{
+			name:       "single message regeneration replaces history with one new interaction",
+			regenerate: true,
+			messages: []*types.Message{{
+				Role: "user", Content: types.MessageContent{Parts: []any{"replacement prompt"}},
+			}},
+			expectedCount: 1, expectedPrompt: "replacement prompt", expectedGen: 1,
+		},
+		{
+			name: "regeneration writes retained history and the new interaction",
+			messages: []*types.Message{
+				{ID: "int-old-1", Role: "user", Content: types.MessageContent{Parts: []any{"old prompt 1"}}},
+				{ID: "int-old-1", Role: "assistant", Content: types.MessageContent{Parts: []any{"old response 1"}}},
+				{Role: "user", Content: types.MessageContent{Parts: []any{"regenerated prompt"}}},
+			},
+			interactionID: "int-old-2", expectedCount: 2, expectedPrompt: "regenerated prompt", expectedGen: 1,
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			ctrl := gomock.NewController(t)
+			mockStore := store.NewMockStore(ctrl)
+			user := types.User{ID: "user-chat", Type: types.OwnerTypeUser, TokenType: types.TokenTypeSession}
+			session := &types.Session{
+				ID: "ses-chat", Owner: user.ID, OwnerType: user.Type,
+				OrganizationID: "org-chat", Provider: "test", ModelName: "model",
+			}
+			history := []*types.Interaction{
+				{ID: "int-old-1", SessionID: session.ID, UserID: user.ID, GenerationID: 0, PromptMessage: "old prompt 1", ResponseMessage: "old response 1"},
+				{ID: "int-old-2", SessionID: session.ID, UserID: user.ID, GenerationID: 0, PromptMessage: "old prompt 2", ResponseMessage: "concurrent desktop response"},
+				{ID: "int-old-3", SessionID: session.ID, UserID: user.ID, GenerationID: 0, PromptMessage: "old prompt 3", ResponseMessage: "old response 3"},
+			}
+			mockStore.EXPECT().GetSession(gomock.Any(), session.ID).Return(session, nil).Times(2)
+			mockStore.EXPECT().GetOrganizationMembership(gomock.Any(), &store.GetOrganizationMembershipQuery{
+				OrganizationID: session.OrganizationID, UserID: user.ID,
+			}).Return(&types.OrganizationMembership{
+				OrganizationID: session.OrganizationID, UserID: user.ID, Role: types.OrganizationRoleMember,
+			}, nil)
+			mockStore.EXPECT().ListInteractions(gomock.Any(), gomock.Any()).Return(history, int64(len(history)), nil)
+			mockStore.EXPECT().UpdateSession(gomock.Any(), gomock.Any()).Return(session, nil)
+			writeErr := errors.New("stop after interaction write")
+			mockStore.EXPECT().CreateInteractions(gomock.Any(), gomock.Any()).DoAndReturn(
+				func(_ context.Context, interactions ...*types.Interaction) error {
+					require.Len(t, interactions, test.expectedCount)
+					require.Equal(t, test.expectedPrompt, interactions[len(interactions)-1].PromptMessage)
+					require.Equal(t, test.expectedGen, interactions[len(interactions)-1].GenerationID)
+					if test.expectedCount > 1 {
+						require.Equal(t, history[0].ID, interactions[0].ID)
+						require.Equal(t, 1, interactions[0].GenerationID)
+					} else {
+						require.NotEqual(t, history[0].ID, interactions[0].ID)
+						require.NotEqual(t, history[1].ID, interactions[0].ID)
+						require.NotEqual(t, history[2].ID, interactions[0].ID)
+						require.Equal(t, "concurrent desktop response", history[1].ResponseMessage)
+						require.Equal(t, 0, history[1].GenerationID)
+					}
+					return writeErr
+				},
+			)
+			server := &HelixAPIServer{
+				Cfg: &config.ServerConfig{}, Store: mockStore,
+				Controller: &controller.Controller{Options: controller.Options{Store: mockStore, PubSub: pubsub.NewNoop()}},
+			}
+			body, err := json.Marshal(types.SessionChatRequest{
+				SessionID: session.ID, Type: types.SessionTypeText, SystemPrompt: "test system prompt", Messages: test.messages,
+				InteractionID: test.interactionID, Regenerate: test.regenerate,
+			})
+			require.NoError(t, err)
+			req := httptest.NewRequest(http.MethodPost, "/api/v1/sessions/chat", bytes.NewReader(body))
+			req = req.WithContext(setRequestUser(req.Context(), user))
+			response := httptest.NewRecorder()
+
+			server.startChatSessionHandler(response, req)
+
+			require.Equal(t, http.StatusInternalServerError, response.Code)
+			require.Contains(t, response.Body.String(), writeErr.Error())
+		})
+	}
 }
 
 func TestApplyCurrentAgentInfoToSummaryPreservesSessionCodeAgentConfig(t *testing.T) {

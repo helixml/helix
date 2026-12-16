@@ -2,11 +2,13 @@ package store
 
 import (
 	"context"
+	"fmt"
 	"strings"
 	"time"
 
 	"github.com/helixml/helix/api/pkg/system"
 	"github.com/helixml/helix/api/pkg/types"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/sashabaranov/go-openai"
 	"gorm.io/datatypes"
 )
@@ -40,6 +42,89 @@ func (suite *PostgresStoreTestSuite) TestListInteractionsOrdersByCreationTime() 
 	suite.Require().NoError(err)
 	suite.Require().Len(descending, 1)
 	suite.Equal(newer.ID, descending[0].ID)
+}
+
+func (suite *PostgresStoreTestSuite) TestCreateInteractionsPersistsLongHistory() {
+	ctx := context.Background()
+	session, err := suite.db.CreateSession(ctx, types.Session{
+		ID: system.GenerateSessionID(), Owner: "user-long-history", Created: time.Now(), Updated: time.Now(),
+	})
+	suite.Require().NoError(err)
+	suite.T().Cleanup(func() { _, _ = suite.db.DeleteSession(ctx, session.ID) })
+
+	const interactionCount = 2274
+	interactions := make([]*types.Interaction, 0, interactionCount)
+	for i := range interactionCount {
+		interactions = append(interactions, &types.Interaction{
+			ID: system.GenerateInteractionID(), SessionID: session.ID, UserID: session.Owner,
+			Created: time.Now(), State: types.InteractionStateComplete,
+			PromptMessage: fmt.Sprintf("prompt-%d", i), ResponseMessage: fmt.Sprintf("response-%d", i),
+		})
+	}
+
+	suite.Require().NoError(suite.db.CreateInteractions(ctx, interactions...))
+	count, _, err := suite.db.GetInteractionsSummary(ctx, session.ID, 0)
+	suite.Require().NoError(err)
+	suite.Equal(int64(interactionCount), count)
+	for _, idx := range []int{0, 999, 1000, interactionCount - 1} {
+		stored, err := suite.db.GetInteraction(ctx, interactions[idx].ID)
+		suite.Require().NoError(err)
+		suite.Equal(fmt.Sprintf("prompt-%d", idx), stored.PromptMessage)
+		suite.Equal(fmt.Sprintf("response-%d", idx), stored.ResponseMessage)
+		interactions[idx].ResponseMessage = fmt.Sprintf("updated-%d", idx)
+	}
+
+	suite.Require().NoError(suite.db.CreateInteractions(ctx, interactions...))
+	for _, idx := range []int{0, 999, 1000, interactionCount - 1} {
+		stored, err := suite.db.GetInteraction(ctx, interactions[idx].ID)
+		suite.Require().NoError(err)
+		suite.Equal(fmt.Sprintf("prompt-%d", idx), stored.PromptMessage)
+		suite.Equal(fmt.Sprintf("updated-%d", idx), stored.ResponseMessage)
+	}
+}
+
+func (suite *PostgresStoreTestSuite) TestCreateInteractionsRollsBackFailedLaterBatch() {
+	ctx := context.Background()
+	session, err := suite.db.CreateSession(ctx, types.Session{
+		ID: system.GenerateSessionID(), Owner: "user-batch-rollback", Created: time.Now(), Updated: time.Now(),
+	})
+	suite.Require().NoError(err)
+	suite.T().Cleanup(func() { _, _ = suite.db.DeleteSession(ctx, session.ID) })
+
+	threadID := "thread-" + system.GenerateUUID()
+	entryID := "entry-" + system.GenerateUUID()
+	const prompt = "duplicate external agent entry"
+	seed, err := suite.db.CreateInteraction(ctx, &types.Interaction{
+		ID: system.GenerateInteractionID(), SessionID: session.ID, UserID: session.Owner,
+		ExternalAgentUserThreadID: threadID, ExternalAgentUserEntryID: entryID,
+		PromptMessage: prompt, ResponseMessage: "original response",
+	})
+	suite.Require().NoError(err)
+
+	interactions := make([]*types.Interaction, 0, 1001)
+	for range 1000 {
+		interactions = append(interactions, &types.Interaction{
+			ID: system.GenerateInteractionID(), SessionID: session.ID, UserID: session.Owner,
+		})
+	}
+	interactions = append(interactions, &types.Interaction{
+		ID: system.GenerateInteractionID(), SessionID: session.ID, UserID: session.Owner,
+		ExternalAgentUserThreadID: threadID, ExternalAgentUserEntryID: entryID,
+		PromptMessage: prompt,
+	})
+
+	err = suite.db.CreateInteractions(ctx, interactions...)
+	suite.Require().Error(err)
+	var pgErr *pgconn.PgError
+	suite.Require().ErrorAs(err, &pgErr)
+	suite.Equal("23505", pgErr.Code)
+	suite.Equal(externalAgentUserEntryIndex, pgErr.ConstraintName)
+	count, _, err := suite.db.GetInteractionsSummary(ctx, session.ID, 0)
+	suite.Require().NoError(err)
+	suite.Equal(int64(1), count)
+	stored, err := suite.db.GetInteraction(ctx, seed.ID)
+	suite.Require().NoError(err)
+	suite.Equal("original response", stored.ResponseMessage)
 }
 
 func (suite *PostgresStoreTestSuite) TestRestoreInteractionCreatedFromScheduledMigration() {
