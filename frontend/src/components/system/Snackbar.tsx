@@ -50,9 +50,12 @@ const NotificationCard: React.FC<NotificationCardProps> = ({
   const Icon = severityIcons[notification.severity]
   const accentColor = theme.palette[notification.severity].main
   const isUrgent = notification.severity === 'error' || notification.severity === 'warning'
+  // Errors stay until dismissed so they can't be missed; everything else is
+  // transient confirmation and hides itself.
+  const persists = notification.severity === 'error'
 
   useEffect(() => {
-    if (expanded) return
+    if (persists || expanded) return
 
     timerStartedAt.current = Date.now()
     const timer = window.setTimeout(() => {
@@ -66,7 +69,7 @@ const NotificationCard: React.FC<NotificationCardProps> = ({
         remainingTime.current - (Date.now() - timerStartedAt.current),
       )
     }
-  }, [expanded, notification.id, onDismiss])
+  }, [persists, expanded, notification.id, onDismiss])
 
   return (
     <Paper
@@ -162,8 +165,16 @@ const Snackbar: React.FC = () => {
   const { snackbars, dismissSnackbar } = React.useContext(SnackbarContext)
   const [expanded, setExpanded] = useState(false)
   const stackRef = useRef<HTMLDivElement>(null)
+  const isEmpty = snackbars.length === 0
 
-  if (snackbars.length === 0) return null
+  // When the stack unmounts under the pointer or focus (e.g. dismissing the
+  // last card), mouseleave/blur never fire. Without this reset, the stack would
+  // stay "expanded" and later notifications would never auto-hide.
+  useEffect(() => {
+    if (isEmpty) setExpanded(false)
+  }, [isEmpty])
+
+  if (isEmpty) return null
 
   // Portalled to <body> like MUI dialogs: #root is position: fixed, so its own
   // stacking context would keep any z-index here beneath an open dialog.
