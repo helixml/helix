@@ -1,4 +1,4 @@
-import { useQuery, useQueries, useMutation, useQueryClient, type QueryClient } from "@tanstack/react-query";
+import { keepPreviousData, useQuery, useQueries, useMutation, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import {
   Api,
   TypesCreateTaskRequest,
@@ -110,6 +110,8 @@ export function useSpecTasks(options?: {
   createdByOrgBot?: string;
   enabled?: boolean;
   refetchInterval?: number | false;
+  /** Keep showing the previous result while a new key (e.g. a larger limit) loads. */
+  keepPreviousData?: boolean;
 }) {
   const api = useApi();
 
@@ -147,6 +149,7 @@ export function useSpecTasks(options?: {
     enabled: options?.enabled !== false,
     refetchInterval:
       options?.refetchInterval !== undefined ? options.refetchInterval : 10000,
+    placeholderData: options?.keepPreviousData ? keepPreviousData : undefined,
   });
 }
 

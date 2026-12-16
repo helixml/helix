@@ -314,6 +314,7 @@ export const ProjectChatBotEntry: FC<ProjectChatBotEntryProps> = ({
     archivedOnly: archived,
     enabled: enabled && open && !!orgId,
     refetchInterval: archived ? false : 10000,
+    keepPreviousData: true,
   })
   const tasks = tasksQuery.data || []
   // Instances are live sandboxes, not archivable work, so the Archived view
@@ -538,7 +539,7 @@ export const ProjectChatBotEntry: FC<ProjectChatBotEntryProps> = ({
               onArchiveItem={onArchiveItem}
             />
           ))}
-          <ProjectChatShowMore pagination={pagination} hasMore={hasMore} fetching={tasksQuery.isFetching} />
+          <ProjectChatShowMore pagination={pagination} hasMore={hasMore} fetching={tasksQuery.isPlaceholderData} />
         </SidebarTreeChildren>
       )}
     </Box>
