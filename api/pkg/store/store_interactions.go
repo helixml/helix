@@ -131,10 +131,11 @@ func (s *PostgresStore) CreateInteractions(ctx context.Context, interactions ...
 
 	db := s.gdb.WithContext(ctx)
 
-	// Allows overwriting the interaction with the same primary key (ID and generation ID)
+	// Allows overwriting the interaction with the same primary key (ID and generation ID).
+	// Bound each INSERT below PostgreSQL's 65535-parameter limit.
 	err := db.Omit("PendingQuestion", "QuestionHistory", "QuestionSubmission", "ThreadReseeds").Clauses(clause.OnConflict{
 		UpdateAll: true,
-	}).Create(&interactions).Error
+	}).CreateInBatches(&interactions, 1000).Error
 	if err != nil {
 		return err
 	}

@@ -1077,8 +1077,13 @@ If the user asks for information about Helix or installing Helix, refer them to 
 		newInteractionsStartIndex = len(session.Interactions) - 1
 	}
 
-	// Write the initial interactions
-	err = s.Controller.WriteInteractions(req.Context(), session.Interactions...)
+	interactionsToWrite := session.Interactions
+	if len(startReq.Messages) == 1 {
+		interactionsToWrite = session.Interactions[newInteractionsStartIndex:]
+	}
+
+	// Write the interactions changed by this request.
+	err = s.Controller.WriteInteractions(req.Context(), interactionsToWrite...)
 	if err != nil {
 		http.Error(rw, "failed to write interactions: "+err.Error(), http.StatusInternalServerError)
 		return
@@ -3476,7 +3481,11 @@ func (s *HelixAPIServer) StartExternalAgentSession(ctx context.Context, req *typ
 	}
 
 	if existingDelivery == nil {
-		if err := s.Controller.WriteInteractions(ctx, session.Interactions...); err != nil {
+		interactionsToWrite := session.Interactions
+		if len(req.Messages) == 1 {
+			interactionsToWrite = session.Interactions[len(session.Interactions)-1:]
+		}
+		if err := s.Controller.WriteInteractions(ctx, interactionsToWrite...); err != nil {
 			return nil, fmt.Errorf("failed to write interactions: %w", err)
 		}
 	}

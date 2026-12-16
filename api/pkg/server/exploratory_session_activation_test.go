@@ -175,6 +175,10 @@ func (s *ExploratorySessionActivationSuite) TestActivationReusesExistingExplorat
 			ProjectID:   projectID,
 			SessionRole: "exploratory",
 		},
+		Interactions: []*types.Interaction{
+			{ID: "int_existing_1", SessionID: existingSID, UserID: userID, PromptMessage: "old prompt 1"},
+			{ID: "int_existing_2", SessionID: existingSID, UserID: userID, PromptMessage: "old prompt 2"},
+		},
 	}
 
 	// Expectations: the lookup runs first and returns the existing row.
@@ -191,7 +195,14 @@ func (s *ExploratorySessionActivationSuite) TestActivationReusesExistingExplorat
 	// CreateInteractions appends the new prompt as an interaction.
 	s.store.EXPECT().GetSession(gomock.Any(), existingSID).Return(existing, nil).AnyTimes()
 	s.store.EXPECT().UpdateSession(gomock.Any(), gomock.Any()).Return(existing, nil).AnyTimes()
-	s.store.EXPECT().CreateInteractions(gomock.Any(), gomock.Any()).Return(nil).AnyTimes()
+	s.store.EXPECT().CreateInteractions(gomock.Any(), gomock.Any()).DoAndReturn(
+		func(_ context.Context, interactions ...*types.Interaction) error {
+			s.Require().Len(interactions, 1)
+			s.NotEqual("int_existing_1", interactions[0].ID)
+			s.NotEqual("int_existing_2", interactions[0].ID)
+			return nil
+		},
+	).Times(1)
 
 	// attachProjectContext lookups (no repos in this test).
 	s.store.EXPECT().ListGitRepositories(gomock.Any(), gomock.Any()).Return(nil, nil)
@@ -230,6 +241,7 @@ func (s *ExploratorySessionActivationSuite) TestActivationReusesExistingExplorat
 		"activation must reuse the project's existing exploratory session id, not mint a parallel one")
 	s.Equal("b-alex", got.Metadata.OrgWorkerID)
 	s.Equal("worker instructions", got.Metadata.RuntimeInstructions)
+	s.Require().Len(got.Interactions, 3)
 
 	// StartDesktop must have been called with the reused id so the hydra
 	// session map key matches what GetProjectExploratorySession returns.
