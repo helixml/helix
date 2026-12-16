@@ -168,7 +168,8 @@ func GenerateZedMCPConfig(
 		// flight ValidateAssistantModelConfig already applies the same bypass
 		// so spec-task start handlers don't 422.
 		//
-		// We deliberately scope this branch to Claude Code and Codex CLI. Other
+		// We deliberately scope this branch to Claude Code, Codex CLI and
+		// Antigravity, which sign in with their vendor's OAuth. Other
 		// runtimes (zed_agent, qwen_code, gemini_cli, goose_code) cannot use a
 		// "subscription" credential — there's no OAuth path for it. Treating
 		// such an assistant as subscription-credentialed leaves agent.default_model
@@ -697,8 +698,9 @@ func providerRefPrecedence(ref ProviderRef) int {
 
 // CodeAgentRuntimeAllowsProvider keeps native vendor CLIs on the API shape
 // they actually implement. Claude Code speaks Anthropic Messages; Codex speaks
-// OpenAI Responses. The general-purpose harnesses continue to accept any
-// provider exposed through Helix's OpenAI-compatible proxy.
+// OpenAI Responses; Antigravity only authenticates with a Google account, so
+// no Helix provider applies. The general-purpose harnesses continue to accept
+// any provider exposed through Helix's OpenAI-compatible proxy.
 func CodeAgentRuntimeAllowsProvider(runtime types.CodeAgentRuntime, providerName string) bool {
 	providerName = types.CanonicalProviderName(providerName)
 	switch runtime {
@@ -706,6 +708,8 @@ func CodeAgentRuntimeAllowsProvider(runtime types.CodeAgentRuntime, providerName
 		return strings.EqualFold(providerName, string(types.ProviderAnthropic))
 	case types.CodeAgentRuntimeCodexCLI:
 		return strings.EqualFold(providerName, string(types.ProviderOpenAI))
+	case types.CodeAgentRuntimeAntigravityCLI:
+		return false
 	default:
 		return true
 	}
@@ -842,7 +846,8 @@ func usesUpstreamSubscription(assistant *types.AssistantConfig) bool {
 		return false
 	}
 	return assistant.CodeAgentRuntime == types.CodeAgentRuntimeClaudeCode ||
-		assistant.CodeAgentRuntime == types.CodeAgentRuntimeCodexCLI
+		assistant.CodeAgentRuntime == types.CodeAgentRuntimeCodexCLI ||
+		assistant.CodeAgentRuntime == types.CodeAgentRuntimeAntigravityCLI
 }
 
 // buildLanguageModels returns the language_models block for Zed's settings.json,

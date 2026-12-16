@@ -222,6 +222,12 @@ const (
 	// OpenAI-compatible proxy.
 	// Zed agent name: "dsh"
 	CodeAgentRuntimeDeepSeekHarness CodeAgentRuntime = "deepseek_harness"
+
+	// CodeAgentRuntimeAntigravityCLI uses Google's antigravity-acp agent, which
+	// Zed installs on demand from the ACP registry, authenticated with the
+	// user's Google account subscription. It has no API-key mode.
+	// Zed agent name: "antigravity-acp"
+	CodeAgentRuntimeAntigravityCLI CodeAgentRuntime = "antigravity_cli"
 )
 
 // CodeAgentCredentialType specifies how the code agent authenticates with the LLM provider.
@@ -261,6 +267,8 @@ func (r CodeAgentRuntime) ZedAgentName() string {
 		return "dsh"
 	case CodeAgentRuntimeGooseCode:
 		return "goose"
+	case CodeAgentRuntimeAntigravityCLI:
+		return "antigravity-acp"
 	default: // CodeAgentRuntimeZedAgent or empty
 		return "zed-agent"
 	}

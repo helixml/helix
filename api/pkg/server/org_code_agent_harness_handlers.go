@@ -118,6 +118,10 @@ func (apiServer *HelixAPIServer) buildOrgCodeAgentHarnessStatuses(ctx context.Co
 	if err != nil {
 		return nil, fmt.Errorf("failed to resolve Codex subscription: %w", err)
 	}
+	hasAntigravity, err := apiServer.viewerHasAntigravitySubscription(ctx, orgID, userID)
+	if err != nil {
+		return nil, fmt.Errorf("failed to resolve Antigravity subscription: %w", err)
+	}
 
 	statuses := make([]*types.OrgCodeAgentHarnessStatus, 0, len(types.SelectableCodeAgentRuntimes))
 	for _, runtime := range types.SelectableCodeAgentRuntimes {
@@ -147,6 +151,8 @@ func (apiServer *HelixAPIServer) buildOrgCodeAgentHarnessStatuses(ctx context.Co
 			}
 		case types.CodeAgentRuntimeCodexCLI:
 			status.ViewerHasSubscription = hasCodex
+		case types.CodeAgentRuntimeAntigravityCLI:
+			status.ViewerHasSubscription = hasAntigravity
 		}
 		statuses = append(statuses, status)
 	}
@@ -219,6 +225,17 @@ func (apiServer *HelixAPIServer) viewerHasCodexSubscription(ctx context.Context,
 		return false, nil
 	}
 	return err == nil, err
+}
+
+func (apiServer *HelixAPIServer) viewerHasAntigravitySubscription(ctx context.Context, orgID, userID string) (bool, error) {
+	sub, err := apiServer.Store.GetEffectiveAntigravitySubscription(ctx, userID, orgID)
+	if errors.Is(err, store.ErrNotFound) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return sub.Status == "active", nil
 }
 
 func (apiServer *HelixAPIServer) enableSubscriptionCodeAgentHarness(

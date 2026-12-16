@@ -56,6 +56,11 @@ var sensitiveBodyPaths = []string{
 	"/connect/intake/redeem",
 	"/connect/intake/submit",
 
+	// Antigravity's refresh token and the sign-in code that exchanges for it
+	// (pasted as "code" or inside a callback URL) stay out of the log entirely.
+	"/sessions/*/antigravity-credentials",
+	"/antigravity-subscriptions/oauth/complete",
+
 	// Identity attestation tokens are bearer credentials until redeemed.
 	"/identity/attestations",
 	"/identity/attestations/verify",

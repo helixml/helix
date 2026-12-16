@@ -67,8 +67,9 @@ func (h *OrgCodeAgentHarness) AllowsSubscription() bool {
 }
 
 var SubscriptionCodeAgentRuntimes = map[CodeAgentRuntime]bool{
-	CodeAgentRuntimeClaudeCode: true,
-	CodeAgentRuntimeCodexCLI:   true,
+	CodeAgentRuntimeClaudeCode:     true,
+	CodeAgentRuntimeCodexCLI:       true,
+	CodeAgentRuntimeAntigravityCLI: true,
 }
 
 func (r CodeAgentRuntime) SupportsSubscriptionCredentials() bool {
@@ -80,6 +81,7 @@ func (r CodeAgentRuntime) SupportsSubscriptionCredentials() bool {
 var SelectableCodeAgentRuntimes = []CodeAgentRuntime{
 	CodeAgentRuntimeClaudeCode,
 	CodeAgentRuntimeCodexCLI,
+	CodeAgentRuntimeAntigravityCLI,
 	CodeAgentRuntimeGooseCode,
 	CodeAgentRuntimeQwenCode,
 	CodeAgentRuntimeZedAgent,

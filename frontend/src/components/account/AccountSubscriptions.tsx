@@ -4,7 +4,9 @@ import Typography from '@mui/material/Typography'
 
 import CodeAgentHarnessRow, { HarnessHealth } from '../providers/CodeAgentHarnessRow'
 import ClaudeSubscriptionConnect, { useClaudeSubscriptions } from './ClaudeSubscriptionConnect'
+import AntigravitySubscriptionConnect from './AntigravitySubscriptionConnect'
 import CodexSubscriptionConnect from './CodexSubscriptionConnect'
+import { useAntigravitySubscriptions } from '../../services/antigravitySubscriptionsService'
 import { useCodexSubscriptions } from '../../services/codexSubscriptionsService'
 import { formatClaudeAccountDetail, formatClaudeOrganizationRef } from './claudeSubscriptionUtils'
 import { formatCodexAccountDetail, formatCodexAccountRef } from './codexSubscriptionUtils'
@@ -18,9 +20,11 @@ import SubscriptionIdentity from './SubscriptionIdentity'
 const AccountSubscriptions: FC = () => {
   const { data: claudeSubscriptions, isLoading: claudeLoading } = useClaudeSubscriptions()
   const { data: codexSubscriptions, isLoading: codexLoading } = useCodexSubscriptions()
+  const { data: antigravitySubscriptions, isLoading: antigravityLoading } = useAntigravitySubscriptions()
 
   const claudeSub = claudeSubscriptions?.find((sub) => sub.owner_type === 'user')
   const codexSub = codexSubscriptions?.find((sub) => sub.owner_type === 'user')
+  const antigravitySub = antigravitySubscriptions?.find((sub) => sub.owner_type === 'user')
 
   // Helix refreshes OAuth tokens in the background, so a timestamp in the past
   // is normal and self-healing. The server's status is the only signal that
@@ -71,11 +75,22 @@ const AccountSubscriptions: FC = () => {
       : codexIdentity || 'Connected'
   const codexHealth: HarnessHealth = codexSub ? 'ready' : 'unavailable'
 
+  // agy keeps no account identity Helix can read, so the row shows state only.
+  const antigravityIsBroken = !!antigravitySub && antigravitySub.status !== 'active'
+  const antigravityStatus = antigravityLoading
+    ? 'Loading…'
+    : !antigravitySub
+      ? 'Not connected'
+      : antigravityIsBroken
+        ? 'Needs re-authentication'
+        : 'Connected'
+  const antigravityHealth: HarnessHealth = !antigravitySub ? 'unavailable' : antigravityIsBroken ? 'attention' : 'ready'
+
   return (
     <SettingsPanel>
       <Typography variant="h6">Coding agent subscriptions</Typography>
       <Typography variant="body2" color="text.secondary" sx={{ mb: 1 }}>
-        Connect a Claude or ChatGPT subscription to authenticate coding agents in your desktop
+        Connect a Claude, ChatGPT or Google subscription to authenticate coding agents in your desktop
         sessions. These are subscriptions, not API keys — add API keys under AI Providers.
       </Typography>
 
@@ -99,6 +114,20 @@ const AccountSubscriptions: FC = () => {
             Use your ChatGPT account with Codex CLI inside desktop agents.
           </Typography>
           <CodexSubscriptionConnect />
+        </Stack>
+      </CodeAgentHarnessRow>
+
+      <CodeAgentHarnessRow
+        runtime="antigravity_cli"
+        health={antigravityHealth}
+        status={antigravityStatus}
+        enabled={!!antigravitySub}
+      >
+        <Stack spacing={1.5} alignItems="flex-start">
+          <Typography variant="body2" color="text.secondary">
+            Use your Google account with Antigravity inside desktop agents.
+          </Typography>
+          <AntigravitySubscriptionConnect />
         </Stack>
       </CodeAgentHarnessRow>
     </SettingsPanel>
