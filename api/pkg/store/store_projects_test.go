@@ -929,3 +929,75 @@ func (suite *PostgresStoreTestSuite) TestListProjects_WithStats_ActiveAgentSessi
 
 	suite.Equal(0, projects[0].Stats.ActiveAgentSessions)
 }
+
+// The batched count must agree with GetProjectsCount for every org, report
+// nothing for empty or unknown orgs, and not count projects of orgs it was not
+// asked about.
+func (suite *PostgresStoreTestSuite) TestGetProjectCountsByOrganization_MatchesPerOrgCount() {
+	suffix := system.GenerateID()
+	orgs := map[string]int{
+		"org_pc_a_" + suffix:     3,
+		"org_pc_b_" + suffix:     1,
+		"org_pc_empty_" + suffix: 0,
+	}
+	other := "org_pc_other_" + suffix
+	var ids []string
+	for orgID, n := range orgs {
+		ids = append(ids, orgID)
+		for i := 0; i < n; i++ {
+			_, err := suite.db.CreateProject(suite.ctx, &types.Project{ID: "prj_pc_" + system.GenerateID(), Name: "p", OrganizationID: orgID})
+			suite.Require().NoError(err)
+		}
+	}
+	_, err := suite.db.CreateProject(suite.ctx, &types.Project{ID: "prj_pc_" + system.GenerateID(), Name: "p", OrganizationID: other})
+	suite.Require().NoError(err)
+	// A soft-deleted project is excluded, exactly as GetProjectsCount excludes it.
+	deleted, err := suite.db.CreateProject(suite.ctx, &types.Project{ID: "prj_pc_" + system.GenerateID(), Name: "p", OrganizationID: "org_pc_a_" + suffix})
+	suite.Require().NoError(err)
+	suite.Require().NoError(suite.db.gdb.Delete(deleted).Error)
+	suite.T().Cleanup(func() {
+		suite.db.gdb.Unscoped().Where("organization_id IN ?", append(ids, other)).Delete(&types.Project{})
+	})
+
+	counts, err := suite.db.GetProjectCountsByOrganization(suite.ctx, append(ids, "org_pc_unknown_"+suffix))
+	suite.Require().NoError(err)
+	for _, orgID := range ids {
+		want, err := suite.db.GetProjectsCount(suite.ctx, &GetProjectsCountQuery{OrganizationID: orgID})
+		suite.Require().NoError(err)
+		suite.Equal(want, counts[orgID], orgID)
+	}
+	suite.Equal(int64(3), counts["org_pc_a_"+suffix], "soft-deleted project not counted")
+	suite.Len(counts, 2, "only orgs with projects are returned: %v", counts)
+	suite.NotContains(counts, other)
+
+	empty, err := suite.db.GetProjectCountsByOrganization(suite.ctx, nil)
+	suite.Require().NoError(err)
+	suite.Empty(empty)
+}
+
+func (suite *PostgresStoreTestSuite) TestListOrganizations_FiltersByIDs() {
+	suffix := system.GenerateID()
+	var ids []string
+	for _, name := range []string{"a", "b", "deleted"} {
+		id := "org_lid_" + name + "_" + suffix
+		ids = append(ids, id)
+		_, err := suite.db.CreateOrganization(suite.ctx, &types.Organization{ID: id, Name: id, Owner: "usr_lid_" + suffix})
+		suite.Require().NoError(err)
+	}
+	suite.T().Cleanup(func() {
+		suite.db.gdb.Unscoped().Where("id IN ?", ids).Delete(&types.Organization{})
+	})
+	suite.Require().NoError(suite.db.gdb.Where("id = ?", ids[2]).Delete(&types.Organization{}).Error)
+
+	got, err := suite.db.ListOrganizations(suite.ctx, &ListOrganizationsQuery{IDs: append(ids, "org_lid_unknown_"+suffix)})
+	suite.Require().NoError(err)
+	var gotIDs []string
+	for _, org := range got {
+		gotIDs = append(gotIDs, org.ID)
+	}
+	suite.ElementsMatch(ids[:2], gotIDs, "soft-deleted and unknown orgs are excluded")
+
+	none, err := suite.db.ListOrganizations(suite.ctx, &ListOrganizationsQuery{IDs: []string{}})
+	suite.Require().NoError(err)
+	suite.Empty(none, "an empty ID list matches nothing, not every org")
+}

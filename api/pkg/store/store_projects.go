@@ -69,6 +69,31 @@ func (s *PostgresStore) GetProjectsCount(ctx context.Context, query *GetProjects
 	return count, nil
 }
 
+// GetProjectCountsByOrganization counts projects per organization in one query.
+// Organizations with no projects are absent from the result.
+func (s *PostgresStore) GetProjectCountsByOrganization(ctx context.Context, orgIDs []string) (map[string]int64, error) {
+	counts := make(map[string]int64, len(orgIDs))
+	if len(orgIDs) == 0 {
+		return counts, nil
+	}
+	var rows []struct {
+		OrganizationID string
+		Count          int64
+	}
+	err := s.gdb.WithContext(ctx).Model(&types.Project{}).
+		Select("organization_id, count(*) AS count").
+		Where("organization_id IN ?", orgIDs).
+		Group("organization_id").
+		Scan(&rows).Error
+	if err != nil {
+		return nil, fmt.Errorf("error getting project counts by organization: %w", err)
+	}
+	for _, row := range rows {
+		counts[row.OrganizationID] = row.Count
+	}
+	return counts, nil
+}
+
 // ListProjects lists all projects for a given user
 func (s *PostgresStore) ListProjects(ctx context.Context, req *ListProjectsQuery) ([]*types.Project, error) {
 	if req.AllScopes && (req.UserID != "" || req.OrganizationID != "") {

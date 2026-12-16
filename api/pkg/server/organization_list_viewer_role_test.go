@@ -24,6 +24,8 @@ import (
 type orgListFixture struct {
 	orgs        map[string]*types.Organization
 	memberships map[string][]*types.OrganizationMembership // by user id
+	// projectCounts are org-wide totals; org_b has none so it must report 0.
+	projectCounts map[string]int64
 }
 
 func newOrgListFixture() orgListFixture {
@@ -45,6 +47,7 @@ func newOrgListFixture() orgListFixture {
 			},
 			"usr_admin": {{OrganizationID: "org_b", UserID: "usr_admin", Role: types.OrganizationRoleMember}},
 		},
+		projectCounts: map[string]int64{"org_a": 3},
 	}
 }
 
@@ -63,15 +66,30 @@ func (f orgListFixture) expect(st *store.MockStore) {
 			return &copied, nil
 		}).AnyTimes()
 	st.EXPECT().ListOrganizations(gomock.Any(), gomock.Any()).
-		DoAndReturn(func(_ any, _ *store.ListOrganizationsQuery) ([]*types.Organization, error) {
+		DoAndReturn(func(_ any, q *store.ListOrganizationsQuery) ([]*types.Organization, error) {
+			ids := []string{"org_a", "org_b"}
+			if q.IDs != nil {
+				ids = q.IDs
+			}
 			out := []*types.Organization{}
-			for _, id := range []string{"org_a", "org_b"} {
-				copied := *f.orgs[id]
-				out = append(out, &copied)
+			for _, id := range ids {
+				if org, ok := f.orgs[id]; ok {
+					copied := *org
+					out = append(out, &copied)
+				}
 			}
 			return out, nil
 		}).AnyTimes()
-	st.EXPECT().GetProjectsCount(gomock.Any(), gomock.Any()).Return(int64(0), nil).AnyTimes()
+	st.EXPECT().GetProjectCountsByOrganization(gomock.Any(), gomock.Any()).
+		DoAndReturn(func(_ any, ids []string) (map[string]int64, error) {
+			out := map[string]int64{}
+			for _, id := range ids {
+				if n, ok := f.projectCounts[id]; ok {
+					out[id] = n
+				}
+			}
+			return out, nil
+		}).AnyTimes()
 }
 
 func callListOrganizations(t *testing.T, caller types.User) map[string]types.Organization {
@@ -101,6 +119,8 @@ type wantOrg struct {
 	member bool
 	role   types.OrganizationRole
 }
+
+var wantProjectCount = map[string]int{"org_a": 3, "org_b": 0}
 
 func TestListOrganizationsViewerRoleAcrossTenants(t *testing.T) {
 	cases := []struct {
@@ -145,6 +165,7 @@ func TestListOrganizationsViewerRoleAcrossTenants(t *testing.T) {
 				require.True(t, ok, "expected %s to be listed", id)
 				require.Equal(t, want.member, org.Member, "%s member", id)
 				require.Equal(t, want.role, org.ViewerRole, "%s viewer_role", id)
+				require.Equal(t, wantProjectCount[id], org.ProjectCount, "%s project_count", id)
 			}
 		})
 	}

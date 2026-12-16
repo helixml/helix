@@ -3771,6 +3771,21 @@ func (mr *MockStoreMockRecorder) GetProject(ctx, projectID any) *gomock.Call {
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetProject", reflect.TypeOf((*MockStore)(nil).GetProject), ctx, projectID)
 }
 
+// GetProjectCountsByOrganization mocks base method.
+func (m *MockStore) GetProjectCountsByOrganization(ctx context.Context, orgIDs []string) (map[string]int64, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "GetProjectCountsByOrganization", ctx, orgIDs)
+	ret0, _ := ret[0].(map[string]int64)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// GetProjectCountsByOrganization indicates an expected call of GetProjectCountsByOrganization.
+func (mr *MockStoreMockRecorder) GetProjectCountsByOrganization(ctx, orgIDs any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetProjectCountsByOrganization", reflect.TypeOf((*MockStore)(nil).GetProjectCountsByOrganization), ctx, orgIDs)
+}
+
 // GetProjectExploratorySession mocks base method.
 func (m *MockStore) GetProjectExploratorySession(ctx context.Context, projectID string) (*types.Session, error) {
 	m.ctrl.T.Helper()
