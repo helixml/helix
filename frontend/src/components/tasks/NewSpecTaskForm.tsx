@@ -67,11 +67,28 @@ import {
 } from "../../utils/specTaskSandboxRuntime";
 import { DEFAULT_SANDBOX_PRESET, defaultSandboxResourceOverrides } from "../../constants/sandboxPresets";
 import { NO_MEMBERS, useOrganizationMembers } from "../../services/orgService";
+import { filesFromClipboard, withoutPlaceholderImages } from "../common/chatAttachments";
+import { mightBePlaceholderClipboardImage } from "../../utils/clipboardPlaceholder";
 
 function humanAttachmentSize(n: number): string {
   if (n >= 1024 * 1024) return `${(n / 1024 / 1024).toFixed(1)} MB`;
   if (n >= 1024) return `${Math.round(n / 1024)} KB`;
   return `${n} B`;
+}
+
+// Browsers name every clipboard image "image.png", and the attachment upload
+// rejects duplicate filenames, so give each pasted image a unique name. The
+// counter persists across pastes: two pastes within the same second must not
+// collide.
+let pastedImageCount = 0;
+function renamePastedImages(files: File[]): File[] {
+  const timestamp = new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19);
+  return files.map((f) => {
+    if (!f.type.startsWith("image/")) return f;
+    const n = ++pastedImageCount;
+    const ext = f.type.split("/")[1]?.split("+")[0] || "png";
+    return new File([f], `pasted-image-${timestamp}-${n}.${ext}`, { type: f.type });
+  });
 }
 
 const LAST_LABELS_KEY = "helix_last_task_labels";
@@ -323,6 +340,37 @@ const NewSpecTaskForm: React.FC<NewSpecTaskFormProps> = ({
 
   // Ref for task prompt text field
   const taskPromptRef = useRef<HTMLTextAreaElement>(null);
+
+  // Ctrl/Cmd+V of an image (or any copied file) into the description attaches
+  // it. Text-only pastes fall through to the default behaviour.
+  const handlePromptPaste = useCallback(
+    (e: React.ClipboardEvent<HTMLDivElement>) => {
+      const files = filesFromClipboard(e.clipboardData);
+      if (!files.length) return;
+      const text = e.clipboardData.getData("text/plain");
+      e.preventDefault();
+      if (text && files.some(mightBePlaceholderClipboardImage)) {
+        // A desktop-stream copy on Safari carries a 1x1 placeholder PNG next to
+        // its text (see utils/clipboardPlaceholder.ts). Drop the placeholder and
+        // make sure the text still lands if nothing real was attached.
+        void withoutPlaceholderImages(files)
+          .catch(() => files.filter((f) => !mightBePlaceholderClipboardImage(f)))
+          .then((real) => {
+            if (real.length) {
+              handleAddFiles(renamePastedImages(real));
+              return;
+            }
+            taskPromptRef.current?.focus();
+            if (!document.execCommand("insertText", false, text)) {
+              setTaskPrompt((prev) => prev + text);
+            }
+          });
+        return;
+      }
+      handleAddFiles(renamePastedImages(files));
+    },
+    [handleAddFiles],
+  );
 
   // Determine whether the selected agent is a goose_code agent. We check
   // the zed_external assistant's code_agent_runtime — without this gate the
@@ -835,6 +883,7 @@ const NewSpecTaskForm: React.FC<NewSpecTaskFormProps> = ({
                 : "Planning agent extracts task name, description, and generates specifications"
             }
             inputRef={taskPromptRef}
+            onPaste={handlePromptPaste}
             size="small"
           />
 
@@ -924,7 +973,7 @@ const NewSpecTaskForm: React.FC<NewSpecTaskFormProps> = ({
               ))}
               {pendingAttachments.length === 0 && (
                 <Typography variant="caption" color="text.secondary">
-                  Optional — drag &amp; drop or click to add screenshots / PDFs /
+                  Optional — drag &amp; drop, paste, or click to add screenshots / PDFs /
                   text the agent should look at. Max{" "}
                   {SPEC_TASK_ATTACHMENT_MAX_PER_TASK} files,{" "}
                   {humanAttachmentSize(SPEC_TASK_ATTACHMENT_MAX_BYTES)} each.
