@@ -482,6 +482,15 @@ type CreateTaskRequest struct {
 	// to the task itself (see SpecTask.ConfineAgentKey). Fixed at creation.
 	ConfineAgentKey bool `json:"confine_agent_key,omitempty"`
 
+	// BrowserEgress requests a managed-browser egress route. Only "shed" is
+	// meaningful, and it is honoured only for a HelixOS dispatch that carries a
+	// valid X-Helix-Dispatch-Grant for an enrolled tenant; otherwise the request
+	// is rejected. Empty means direct.
+	BrowserEgress BrowserEgressRoute `json:"browser_egress,omitempty"`
+	// ValidatedBrowserEgress is the route the server authorized. It is the only
+	// value persisted on the task and is never accepted from the client.
+	ValidatedBrowserEgress BrowserEgressRoute `json:"-"`
+
 	// CredentialOwnerID optionally names the user whose Claude subscription should
 	// authenticate this task's agent, for orchestrators dispatching work on a
 	// human's behalf under one service API key. Credential resolution only — the
@@ -573,6 +582,12 @@ type SpecTask struct {
 	// project-scoped key. Set at creation and never changed, so a key cannot
 	// outlive the confinement it was minted under.
 	ConfineAgentKey bool `json:"confine_agent_key" gorm:"not null;default:false"`
+
+	// BrowserEgressRoute is where the task's managed browser sends public web
+	// traffic: "direct" (default, and every existing task) or "shed". Set once
+	// at creation from an authorized HelixOS dispatch and never copied to
+	// clones. The agent shell and all non-browser traffic always stay direct.
+	BrowserEgressRoute BrowserEgressRoute `json:"browser_egress_route" gorm:"size:16;not null;default:'direct'"`
 
 	// Git repository attachments: REMOVED - now inherited from parent Project
 	// Repos are managed at the project level. Access via project.DefaultRepoID and GetProjectRepositories(project_id)
@@ -1160,4 +1175,21 @@ type CloneGroupTaskProgress struct {
 	ProjectName string `json:"project_name"`
 	Name        string `json:"name"`
 	Status      string `json:"status"`
+}
+
+// BrowserEgressRoute selects the managed browser's egress path for a task.
+type BrowserEgressRoute string
+
+const (
+	BrowserEgressDirect BrowserEgressRoute = "direct"
+	BrowserEgressShed   BrowserEgressRoute = "shed"
+)
+
+// EffectiveBrowserEgressRoute maps the empty value (rows created before the
+// column existed) to direct, and anything unknown to direct as well.
+func EffectiveBrowserEgressRoute(route BrowserEgressRoute) BrowserEgressRoute {
+	if route == BrowserEgressShed {
+		return BrowserEgressShed
+	}
+	return BrowserEgressDirect
 }

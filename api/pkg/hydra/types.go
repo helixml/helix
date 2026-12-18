@@ -69,6 +69,11 @@ type MountConfig struct {
 // CreateDevContainerRequest creates a dev container (Zed+agent environment) for a session
 type CreateDevContainerRequest struct {
 	SessionID string `json:"session_id"`
+	// BrowserEgress is "shed" when the session's managed browser must exit via
+	// the shed proxy; anything else is direct. Hydra registers the container's
+	// IP with its browser-egress listener and tells the desktop through
+	// HELIX_BROWSER_EGRESS. The relay credential never enters the container.
+	BrowserEgress string `json:"browser_egress,omitempty"`
 	// MaxSandboxes is the control plane's fallback capacity for this runner.
 	// A valid local MAX_SANDBOXES on Hydra takes precedence. Golden builds
 	// are exempt from this cap.

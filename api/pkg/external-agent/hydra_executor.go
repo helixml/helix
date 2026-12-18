@@ -575,6 +575,7 @@ func (h *HydraExecutor) StartDesktop(ctx context.Context, agent *types.DesktopAg
 		DiskSizeGB:                agent.DiskSizeGB,
 		PidsLimit:                 agent.PidsLimit,
 		NoNewPrivileges:           agent.NoNewPrivileges,
+		BrowserEgress:             string(types.EffectiveBrowserEgressRoute(agent.BrowserEgress)),
 	}
 	if botHome != nil {
 		spec := botHome.spec
@@ -587,6 +588,7 @@ func (h *HydraExecutor) StartDesktop(ctx context.Context, agent *types.DesktopAg
 		Str("image", req.Image).
 		Str("container_name", req.ContainerName).
 		Str("container_type", string(req.ContainerType)).
+		Str("browser_egress", req.BrowserEgress).
 		Msg("Creating dev container via Hydra")
 
 	// Detach from the HTTP request context before any long-running work.
@@ -805,6 +807,9 @@ func (h *HydraExecutor) StartDesktop(ctx context.Context, agent *types.DesktopAg
 // resource preset from the owning task. It is deliberately centralized here so
 // every start path, including forks and reconciler resumes, behaves identically.
 func (h *HydraExecutor) resolveSpecTaskLaunchConfig(ctx context.Context, agent *types.DesktopAgent) error {
+	// Only a spec task can carry an authorized browser route; anything the
+	// caller put on the agent is discarded so it cannot be smuggled in.
+	agent.BrowserEgress = types.BrowserEgressDirect
 	if agent.SpecTaskID == "" {
 		return nil
 	}
@@ -823,6 +828,7 @@ func (h *HydraExecutor) resolveSpecTaskLaunchConfig(ctx context.Context, agent *
 	if types.EffectiveSpecTaskSandboxRuntime(task.SandboxRuntime) == types.SandboxRuntimeHeadlessUbuntu {
 		agent.DesktopType = "headless"
 	}
+	agent.BrowserEgress = types.EffectiveBrowserEgressRoute(task.BrowserEgressRoute)
 	return nil
 }
 

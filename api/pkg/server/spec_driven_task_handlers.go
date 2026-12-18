@@ -276,6 +276,20 @@ func (s *HelixAPIServer) createTaskFromPromptWithMaxRequestBytes(w http.Response
 		return
 	}
 
+	// Managed-browser egress route. Authorized only after normal task
+	// authorization above; persisted on the task before it can execute.
+	route, status, err := s.authorizeBrowserEgress(ctx, r, req.BrowserEgress, req.ProjectID)
+	if err != nil {
+		log.Warn().Err(err).
+			Str("project_id", req.ProjectID).
+			Str("user_id", user.ID).
+			Str("requested_browser_egress", string(req.BrowserEgress)).
+			Msg("Rejected browser egress route")
+		http.Error(w, err.Error(), status)
+		return
+	}
+	req.ValidatedBrowserEgress = route
+
 	// Create task via spec-driven service
 	var task *types.SpecTask
 	if len(inlineAttachments) == 0 {
