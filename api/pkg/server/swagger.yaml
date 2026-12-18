@@ -4041,24 +4041,24 @@ definitions:
     - FieldSlackChannel
   transport.Kind:
     enum:
-    - local
-    - helix_events
-    - webhook
-    - cron
-    - github
-    - email
-    - gitlab
     - slack
+    - github
+    - cron
+    - webhook
+    - gitlab
+    - helix_events
+    - email
+    - local
     type: string
     x-enum-varnames:
-    - KindLocal
-    - KindHelixEvents
-    - KindWebhook
-    - KindCron
-    - KindGitHub
-    - KindEmail
-    - KindGitLab
     - KindSlack
+    - KindGitHub
+    - KindCron
+    - KindWebhook
+    - KindGitLab
+    - KindHelixEvents
+    - KindEmail
+    - KindLocal
   transport.ResolvedActivation:
     properties:
       address:
@@ -5453,6 +5453,14 @@ definitions:
         description: Username for authentication (required for Bitbucket)
         type: string
     type: object
+  types.BrowserEgressRoute:
+    enum:
+    - direct
+    - shed
+    type: string
+    x-enum-varnames:
+    - BrowserEgressDirect
+    - BrowserEgressShed
   types.ChatCompletionMessage:
     properties:
       content:
@@ -6542,6 +6550,14 @@ definitions:
       branch_prefix:
         description: 'For new mode: user-specified prefix (task# appended)'
         type: string
+      browser_egress:
+        allOf:
+        - $ref: '#/definitions/types.BrowserEgressRoute'
+        description: |-
+          BrowserEgress requests a managed-browser egress route. Only "shed" is
+          meaningful, and it is honoured only for a HelixOS dispatch that carries a
+          valid X-Helix-Dispatch-Grant for an enrolled tenant; otherwise the request
+          is rejected. Empty means direct.
       code_agent_config:
         $ref: '#/definitions/types.CodeAgentExecutionConfig'
       confine_agent_key:
@@ -13099,6 +13115,14 @@ definitions:
       branch_prefix:
         description: User-specified prefix for new branches (task# appended)
         type: string
+      browser_egress_route:
+        allOf:
+        - $ref: '#/definitions/types.BrowserEgressRoute'
+        description: |-
+          BrowserEgressRoute is where the task's managed browser sends public web
+          traffic: "direct" (default, and every existing task) or "shed". Set once
+          at creation from an authorized HelixOS dispatch and never copied to
+          clones. The agent shell and all non-browser traffic always stay direct.
       clone_group_id:
         description: Groups tasks from same clone operation
         type: string
@@ -13952,6 +13976,14 @@ definitions:
       branch_prefix:
         description: User-specified prefix for new branches (task# appended)
         type: string
+      browser_egress_route:
+        allOf:
+        - $ref: '#/definitions/types.BrowserEgressRoute'
+        description: |-
+          BrowserEgressRoute is where the task's managed browser sends public web
+          traffic: "direct" (default, and every existing task) or "shed". Set once
+          at creation from an authorized HelixOS dispatch and never copied to
+          clones. The agent shell and all non-browser traffic always stay direct.
       clone_group_id:
         description: Groups tasks from same clone operation
         type: string

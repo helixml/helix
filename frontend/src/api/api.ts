@@ -2622,14 +2622,14 @@ export enum TransportFieldType {
 }
 
 export enum TransportKind {
-  KindLocal = "local",
-  KindHelixEvents = "helix_events",
-  KindWebhook = "webhook",
-  KindCron = "cron",
-  KindGitHub = "github",
-  KindEmail = "email",
-  KindGitLab = "gitlab",
   KindSlack = "slack",
+  KindGitHub = "github",
+  KindCron = "cron",
+  KindWebhook = "webhook",
+  KindGitLab = "gitlab",
+  KindHelixEvents = "helix_events",
+  KindEmail = "email",
+  KindLocal = "local",
 }
 
 export interface TransportResolvedActivation {
@@ -3493,6 +3493,11 @@ export interface TypesBrowseRemoteRepositoriesRequest {
   username?: string;
 }
 
+export enum TypesBrowserEgressRoute {
+  BrowserEgressDirect = "direct",
+  BrowserEgressShed = "shed",
+}
+
 export interface TypesChatCompletionMessage {
   content?: string;
   multiContent?: TypesChatMessagePart[];
@@ -4224,6 +4229,13 @@ export interface TypesCreateTaskRequest {
   branch_mode?: TypesBranchMode;
   /** For new mode: user-specified prefix (task# appended) */
   branch_prefix?: string;
+  /**
+   * BrowserEgress requests a managed-browser egress route. Only "shed" is
+   * meaningful, and it is honoured only for a HelixOS dispatch that carries a
+   * valid X-Helix-Dispatch-Grant for an enrolled tenant; otherwise the request
+   * is rejected. Empty means direct.
+   */
+  browser_egress?: TypesBrowserEgressRoute;
   code_agent_config?: TypesCodeAgentExecutionConfig;
   /**
    * ConfineAgentKey confines the API keys minted for this task's sessions
@@ -8396,6 +8408,13 @@ export interface TypesSpecTask {
   branch_name?: string;
   /** User-specified prefix for new branches (task# appended) */
   branch_prefix?: string;
+  /**
+   * BrowserEgressRoute is where the task's managed browser sends public web
+   * traffic: "direct" (default, and every existing task) or "shed". Set once
+   * at creation from an authorized HelixOS dispatch and never copied to
+   * clones. The agent shell and all non-browser traffic always stay direct.
+   */
+  browser_egress_route?: TypesBrowserEgressRoute;
   /** Groups tasks from same clone operation */
   clone_group_id?: string;
   /** Clone tracking */
@@ -8905,6 +8924,13 @@ export interface TypesSpecTaskWithProject {
   branch_name?: string;
   /** User-specified prefix for new branches (task# appended) */
   branch_prefix?: string;
+  /**
+   * BrowserEgressRoute is where the task's managed browser sends public web
+   * traffic: "direct" (default, and every existing task) or "shed". Set once
+   * at creation from an authorized HelixOS dispatch and never copied to
+   * clones. The agent shell and all non-browser traffic always stay direct.
+   */
+  browser_egress_route?: TypesBrowserEgressRoute;
   /** Groups tasks from same clone operation */
   clone_group_id?: string;
   /** Clone tracking */

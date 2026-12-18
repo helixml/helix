@@ -32448,24 +32448,24 @@ const docTemplate = `{
         "transport.Kind": {
             "type": "string",
             "enum": [
-                "local",
-                "helix_events",
-                "webhook",
-                "cron",
+                "slack",
                 "github",
-                "email",
+                "cron",
+                "webhook",
                 "gitlab",
-                "slack"
+                "helix_events",
+                "email",
+                "local"
             ],
             "x-enum-varnames": [
-                "KindLocal",
-                "KindHelixEvents",
-                "KindWebhook",
-                "KindCron",
+                "KindSlack",
                 "KindGitHub",
-                "KindEmail",
+                "KindCron",
+                "KindWebhook",
                 "KindGitLab",
-                "KindSlack"
+                "KindHelixEvents",
+                "KindEmail",
+                "KindLocal"
             ]
         },
         "transport.ResolvedActivation": {
@@ -34330,6 +34330,17 @@ const docTemplate = `{
                 }
             }
         },
+        "types.BrowserEgressRoute": {
+            "type": "string",
+            "enum": [
+                "direct",
+                "shed"
+            ],
+            "x-enum-varnames": [
+                "BrowserEgressDirect",
+                "BrowserEgressShed"
+            ]
+        },
         "types.ChatCompletionMessage": {
             "type": "object",
             "properties": {
@@ -35777,6 +35788,14 @@ const docTemplate = `{
                 "branch_prefix": {
                     "description": "For new mode: user-specified prefix (task# appended)",
                     "type": "string"
+                },
+                "browser_egress": {
+                    "description": "BrowserEgress requests a managed-browser egress route. Only \"shed\" is\nmeaningful, and it is honoured only for a HelixOS dispatch that carries a\nvalid X-Helix-Dispatch-Grant for an enrolled tenant; otherwise the request\nis rejected. Empty means direct.",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/types.BrowserEgressRoute"
+                        }
+                    ]
                 },
                 "code_agent_config": {
                     "$ref": "#/definitions/types.CodeAgentExecutionConfig"
@@ -44518,6 +44537,14 @@ const docTemplate = `{
                     "description": "User-specified prefix for new branches (task# appended)",
                     "type": "string"
                 },
+                "browser_egress_route": {
+                    "description": "BrowserEgressRoute is where the task's managed browser sends public web\ntraffic: \"direct\" (default, and every existing task) or \"shed\". Set once\nat creation from an authorized HelixOS dispatch and never copied to\nclones. The agent shell and all non-browser traffic always stay direct.",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/types.BrowserEgressRoute"
+                        }
+                    ]
+                },
                 "clone_group_id": {
                     "description": "Groups tasks from same clone operation",
                     "type": "string"
@@ -45609,6 +45636,14 @@ const docTemplate = `{
                 "branch_prefix": {
                     "description": "User-specified prefix for new branches (task# appended)",
                     "type": "string"
+                },
+                "browser_egress_route": {
+                    "description": "BrowserEgressRoute is where the task's managed browser sends public web\ntraffic: \"direct\" (default, and every existing task) or \"shed\". Set once\nat creation from an authorized HelixOS dispatch and never copied to\nclones. The agent shell and all non-browser traffic always stay direct.",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/types.BrowserEgressRoute"
+                        }
+                    ]
                 },
                 "clone_group_id": {
                     "description": "Groups tasks from same clone operation",
