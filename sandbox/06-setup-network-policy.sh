@@ -191,6 +191,11 @@ helix_apply_sandbox_network_policy() {
     # agents) on the gateway; the proxy itself authenticates every connection.
     helix_iptables -A "$HELIX_INPUT_CHAIN" -d "${HELIX_NETWORK_GATEWAY}/32" \
         -p tcp --dport 2224 -j RETURN
+    # Hydra's managed-browser shed egress listener. Reachable by every session
+    # container; Hydra authorizes each connection by its container's label and
+    # MAC, so a direct-route session gets a 403, not egress.
+    helix_iptables -A "$HELIX_INPUT_CHAIN" -d "${HELIX_NETWORK_GATEWAY}/32" \
+        -p tcp --dport 3130 -j RETURN
     helix_iptables -A "$HELIX_INPUT_CHAIN" -d "${dns_gateway}/32" \
         -p udp --dport 53 -j RETURN
     helix_iptables -A "$HELIX_INPUT_CHAIN" -d "${dns_gateway}/32" \

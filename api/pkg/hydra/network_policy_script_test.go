@@ -4,6 +4,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -61,3 +62,37 @@ helix_apply_sandbox_network_policy
 		require.True(t, os.IsNotExist(statErr), "network ready marker unexpectedly exists")
 	})
 }
+
+func TestSandboxNetworkPolicyOpensBrowserEgressListenerOnGatewayOnly(t *testing.T) {
+	scriptPath, err := filepath.Abs(filepath.Join("..", "..", "..", "sandbox", "06-setup-network-policy.sh"))
+	require.NoError(t, err)
+	const harness = `
+source "$1"
+HELIX_NETWORK_READY_FILE="$2"
+GPU_VENDOR=nvidia
+helix_ensure_sandbox_network() { :; }
+helix_reset_iptables_chain() { :; }
+helix_remove_all_iptables_rules() { :; }
+helix_configure_ipv6_policy() { :; }
+helix_iptables() { printf '%s\n' "$*"; }
+helix_apply_sandbox_network_policy
+`
+	readyFile := filepath.Join(t.TempDir(), "network-ready")
+	output, err := exec.Command("bash", "-c", harness, "network-policy-test", scriptPath, readyFile).CombinedOutput()
+	require.NoError(t, err, string(output))
+	rule := "-A HELIX_SANDBOX_INPUT -d 192.0.2.1/32 -p tcp --dport " + strconv.Itoa(BrowserEgressPort) + " -j RETURN"
+	lines := strings.Split(string(output), "\n")
+	ruleIndex, rejectIndex := -1, -1
+	for i, line := range lines {
+		if strings.Contains(line, "--dport "+strconv.Itoa(BrowserEgressPort)) {
+			require.Equal(t, rule, strings.TrimSpace(line))
+			ruleIndex = i
+		}
+		if strings.HasPrefix(line, "-A HELIX_SANDBOX_INPUT -j REJECT") {
+			rejectIndex = i
+		}
+	}
+	require.NotEqual(t, -1, ruleIndex, string(output))
+	require.Less(t, ruleIndex, rejectIndex)
+}
+
