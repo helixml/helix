@@ -149,6 +149,19 @@ func run(cmd *cobra.Command, args []string) {
 		log.Error().Msg("HELIX_API_URL is empty; sandbox API proxy not started, sessions cannot reach the Helix API")
 	}
 
+	// Managed-browser egress listener. It starts even with no routes
+	// configured, so a routed session sees a clear proxy error instead of a
+	// direct fallback.
+	if browserEgressCfg, err := hydra.BrowserEgressConfigFromEnv(); err != nil {
+		log.Error().Err(err).Msg("Browser egress routes misconfigured; routed browser sessions will fail")
+		server.StartBrowserEgressProxyWithRetry(ctx, hydra.BrowserEgressConfig{}, 2*time.Second)
+	} else {
+		server.StartBrowserEgressProxyWithRetry(ctx, browserEgressCfg, 2*time.Second)
+		if err := hydra.StartBrowserEgressProbe(ctx, browserEgressCfg); err != nil {
+			log.Error().Err(err).Msg("Browser egress probe not started; monitoring will report it missing")
+		}
+	}
+
 	// Start server
 	if err := server.Start(ctx); err != nil {
 		log.Fatal().Err(err).Msg("Failed to start Hydra server")

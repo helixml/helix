@@ -32452,20 +32452,20 @@ const docTemplate = `{
                 "helix_events",
                 "webhook",
                 "cron",
-                "github",
-                "email",
                 "gitlab",
-                "slack"
+                "email",
+                "slack",
+                "github"
             ],
             "x-enum-varnames": [
                 "KindLocal",
                 "KindHelixEvents",
                 "KindWebhook",
                 "KindCron",
-                "KindGitHub",
-                "KindEmail",
                 "KindGitLab",
-                "KindSlack"
+                "KindEmail",
+                "KindSlack",
+                "KindGitHub"
             ]
         },
         "transport.ResolvedActivation": {
@@ -35776,6 +35776,10 @@ const docTemplate = `{
                 },
                 "branch_prefix": {
                     "description": "For new mode: user-specified prefix (task# appended)",
+                    "type": "string"
+                },
+                "browser_egress": {
+                    "description": "BrowserEgress requests a named managed-browser egress route (for example\n\"uk-proxy\" or \"us-proxy\"; routes are defined by operator configuration). It is\nhonoured only for a HelixOS dispatch that carries a valid\nX-Helix-Dispatch-Grant for a tenant enrolled for that route; otherwise\nthe request is rejected. Empty or \"direct\" means direct.",
                     "type": "string"
                 },
                 "code_agent_config": {
@@ -44518,6 +44522,10 @@ const docTemplate = `{
                     "description": "User-specified prefix for new branches (task# appended)",
                     "type": "string"
                 },
+                "browser_egress_route": {
+                    "description": "BrowserEgressRoute is where the task's managed browser sends public web\ntraffic: \"direct\" (default, and every existing task) or a configured\nroute name such as \"uk-proxy\". Set once at creation from an authorized\nHelixOS dispatch and never copied to clones. The agent shell and all non-browser traffic always stay direct.",
+                    "type": "string"
+                },
                 "clone_group_id": {
                     "description": "Groups tasks from same clone operation",
                     "type": "string"
@@ -45608,6 +45616,10 @@ const docTemplate = `{
                 },
                 "branch_prefix": {
                     "description": "User-specified prefix for new branches (task# appended)",
+                    "type": "string"
+                },
+                "browser_egress_route": {
+                    "description": "BrowserEgressRoute is where the task's managed browser sends public web\ntraffic: \"direct\" (default, and every existing task) or a configured\nroute name such as \"uk-proxy\". Set once at creation from an authorized\nHelixOS dispatch and never copied to clones. The agent shell and all non-browser traffic always stay direct.",
                     "type": "string"
                 },
                 "clone_group_id": {

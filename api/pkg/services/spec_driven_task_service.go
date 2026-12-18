@@ -343,6 +343,8 @@ func (s *SpecDrivenTaskService) createTaskFromPrompt(
 		SandboxDisplay:           req.SandboxDisplay,
 		JustDoItMode:             req.JustDoItMode, // Set Just Do It mode from request
 		ConfineAgentKey:          req.ConfineAgentKey,
+		// Only the server-authorized value; the client field is never trusted.
+		BrowserEgressRoute: types.EffectiveBrowserEgressRoute(req.ValidatedBrowserEgress),
 		// Credential-only override: whose Claude subscription authenticates this
 		// task's agent. Enforced at resolution time against the named user's
 		// delegation grant; missing or revoked grants fail closed.

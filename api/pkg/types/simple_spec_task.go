@@ -482,6 +482,16 @@ type CreateTaskRequest struct {
 	// to the task itself (see SpecTask.ConfineAgentKey). Fixed at creation.
 	ConfineAgentKey bool `json:"confine_agent_key,omitempty"`
 
+	// BrowserEgress requests a named managed-browser egress route (for example
+	// "uk-proxy" or "us-proxy"; routes are defined by operator configuration). It is
+	// honoured only for a HelixOS dispatch that carries a valid
+	// X-Helix-Dispatch-Grant for a tenant enrolled for that route; otherwise
+	// the request is rejected. Empty or "direct" means direct.
+	BrowserEgress string `json:"browser_egress,omitempty"`
+	// ValidatedBrowserEgress is the route the server authorized. It is the only
+	// value persisted on the task and is never accepted from the client.
+	ValidatedBrowserEgress string `json:"-"`
+
 	// CredentialOwnerID optionally names the user whose Claude subscription should
 	// authenticate this task's agent, for orchestrators dispatching work on a
 	// human's behalf under one service API key. Credential resolution only — the
@@ -573,6 +583,12 @@ type SpecTask struct {
 	// project-scoped key. Set at creation and never changed, so a key cannot
 	// outlive the confinement it was minted under.
 	ConfineAgentKey bool `json:"confine_agent_key" gorm:"not null;default:false"`
+
+	// BrowserEgressRoute is where the task's managed browser sends public web
+	// traffic: "direct" (default, and every existing task) or a configured
+	// route name such as "uk-proxy". Set once at creation from an authorized
+	// HelixOS dispatch and never copied to clones. The agent shell and all non-browser traffic always stay direct.
+	BrowserEgressRoute string `json:"browser_egress_route" gorm:"size:16;not null;default:'direct'"`
 
 	// Git repository attachments: REMOVED - now inherited from parent Project
 	// Repos are managed at the project level. Access via project.DefaultRepoID and GetProjectRepositories(project_id)
@@ -1160,4 +1176,18 @@ type CloneGroupTaskProgress struct {
 	ProjectName string `json:"project_name"`
 	Name        string `json:"name"`
 	Status      string `json:"status"`
+}
+
+// BrowserEgressDirect is the default managed-browser route: the browser uses
+// the runner's own uplink like everything else in the session. Every other
+// route is a name defined by operator configuration (see browseregress).
+const BrowserEgressDirect = "direct"
+
+// EffectiveBrowserEgressRoute maps the empty value (rows created before the
+// column existed) to direct.
+func EffectiveBrowserEgressRoute(route string) string {
+	if route == "" {
+		return BrowserEgressDirect
+	}
+	return route
 }

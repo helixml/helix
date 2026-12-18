@@ -41,6 +41,7 @@ type ServerConfig struct {
 	GitProviders       GitProviders
 	ConnectPortal      ConnectPortalConfig
 	AuditLog           AuditLog
+	BrowserEgress      BrowserEgress
 
 	// DesktopIdleTimeout is how long a desktop can be inactive before it is automatically shut down.
 	// Inactivity is measured as the time since the last interaction was created or updated
@@ -1393,4 +1394,18 @@ type AuditLog struct {
 	// derived from those headers; otherwise they are recorded as sent and
 	// remain untrusted. Empty by default: no proxy header is ever trusted.
 	TrustedProxies []string `envconfig:"HELIX_AUDIT_LOG_TRUSTED_PROXIES"`
+}
+
+// BrowserEgress controls which spec tasks may send their managed browser
+// through a named egress route (an operator-run proxy reached via each
+// runner's relay, e.g. "uk-proxy" or "us-proxy"). Both settings must be non-empty for
+// any task to be granted a route; empty means every task stays direct.
+type BrowserEgress struct {
+	// DispatchGrantPublicKeys are base64 (std or URL) Ed25519 public keys that
+	// verify HelixOS dispatch grants. Only HelixOS holds the private key.
+	DispatchGrantPublicKeys []string `envconfig:"HELIX_DISPATCH_GRANT_PUBKEYS"`
+	// Enrollments lists which tenant may use which route, as "org_id=route"
+	// (every project in the org) or "org_id:project_id=route". A tenant may
+	// be enrolled for several routes; HelixOS picks one per dispatch.
+	Enrollments []string `envconfig:"HELIX_BROWSER_EGRESS_ENROLLMENTS"`
 }

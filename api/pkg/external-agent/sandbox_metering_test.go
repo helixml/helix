@@ -381,3 +381,46 @@ func TestBeginSandboxMeteringKeepsCreditRefusalIdentity(t *testing.T) {
 
 	require.ErrorIs(t, err, sandbox.ErrInsufficientCredits)
 }
+
+// The persisted task route drives every launch (start, resume, recreate all
+// rebuild the agent and pass through resolveSpecTaskLaunchConfig).
+func TestResolveSpecTaskLaunchConfigAppliesBrowserEgressRoute(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		route string
+		want  string
+	}{
+		{"uk-proxy task", "uk-proxy", "uk-proxy"},
+		{"us-proxy task", "us-proxy", "us-proxy"},
+		{"direct task", types.BrowserEgressDirect, types.BrowserEgressDirect},
+		{"pre-existing task without the column", "", types.BrowserEgressDirect},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctrl := gomock.NewController(t)
+			mockStore := store.NewMockStore(ctrl)
+			executor := newTestExecutor(mockStore)
+			mockStore.EXPECT().GetSpecTask(gomock.Any(), "spt_1").Return(&types.SpecTask{
+				ID: "spt_1", ProjectID: "prj_1", BrowserEgressRoute: tc.route,
+			}, nil)
+			agent := &types.DesktopAgent{SessionID: "ses_1", SpecTaskID: "spt_1"}
+			require.NoError(t, executor.resolveSpecTaskLaunchConfig(context.Background(), agent))
+			require.Equal(t, tc.want, agent.BrowserEgress)
+		})
+	}
+}
+
+// A caller-supplied route is discarded: only a spec task can grant a route.
+func TestResolveSpecTaskLaunchConfigDiscardsCallerBrowserEgress(t *testing.T) {
+	ctrl := gomock.NewController(t)
+	mockStore := store.NewMockStore(ctrl)
+	executor := newTestExecutor(mockStore)
+
+	agent := &types.DesktopAgent{SessionID: "ses_1", BrowserEgress: "uk-proxy"}
+	require.NoError(t, executor.resolveSpecTaskLaunchConfig(context.Background(), agent))
+	require.Equal(t, types.BrowserEgressDirect, agent.BrowserEgress)
+
+	mockStore.EXPECT().GetSpecTask(gomock.Any(), "spt_direct").Return(&types.SpecTask{ID: "spt_direct", ProjectID: "prj_1"}, nil)
+	agent = &types.DesktopAgent{SessionID: "ses_2", SpecTaskID: "spt_direct", BrowserEgress: "uk-proxy"}
+	require.NoError(t, executor.resolveSpecTaskLaunchConfig(context.Background(), agent))
+	require.Equal(t, types.BrowserEgressDirect, agent.BrowserEgress)
+}

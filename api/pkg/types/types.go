@@ -2229,6 +2229,10 @@ const GoldenBuildTimeout = 6 * time.Hour
 
 type DesktopAgent struct {
 	OrganizationID string `json:"organization_id"` // Organization ID
+	// BrowserEgress is the managed browser's egress route ("direct" or a
+	// configured route name). Always resolved from the owning spec task at launch, so start,
+	// resume and recreate all use the persisted value; never from the client.
+	BrowserEgress string `json:"browser_egress,omitempty"`
 	// Session ID - the Helix session this desktop agent serves
 	SessionID string `json:"session_id"`
 	// User ID for security validation and access control

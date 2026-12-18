@@ -663,6 +663,11 @@ func (dm *DevContainerManager) CreateDevContainer(ctx context.Context, req *Crea
 			containerCacheKindLabel: string(goldenCacheKindForRequest(req)),
 		},
 	}
+	// The browser egress listener authorizes by this label, which only Hydra
+	// can set (a container cannot relabel itself).
+	if route := browserEgressMode(req); route != browserEgressDirect {
+		containerConfig.Labels[containerBrowserEgressLabel] = route
+	}
 	// Stamp persistent (web-service) containers so the boot-time stopped-container
 	// reaper (sandbox/04-start-dockerd.sh) skips them — otherwise a reboot could
 	// delete the container in the window before dockerd's restart policy brings
@@ -1186,6 +1191,9 @@ func (dm *DevContainerManager) buildEnv(req *CreateDevContainerRequest) []string
 	env = removeEnvVar(env, "BUILDKIT_HOST")
 	env = removeEnvVar(env, "HELIX_REGISTRY")
 	env = overrideEnvVar(env, "HELIX_DESKTOP_ROOTLESS", "0")
+	// Always set, so a project secret cannot choose the browser route. The
+	// value is a mode flag only; access is granted by Hydra's listener.
+	env = overrideEnvVar(env, "HELIX_BROWSER_EGRESS", browserEgressMode(req))
 	if req.RootlessContainerEngine || req.DesktopRootless {
 		env = overrideEnvVar(env, "HELIX_ROOTLESS_CONTAINER_ENGINE", "1")
 		env = overrideEnvVar(env, "DOCKER_HOST", "unix:///run/user/1000/docker.sock")
