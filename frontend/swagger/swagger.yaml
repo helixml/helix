@@ -4041,24 +4041,24 @@ definitions:
     - FieldSlackChannel
   transport.Kind:
     enum:
-    - gitlab
     - local
+    - helix_events
+    - webhook
+    - cron
+    - gitlab
+    - email
     - slack
     - github
-    - cron
-    - helix_events
-    - email
-    - webhook
     type: string
     x-enum-varnames:
-    - KindGitLab
     - KindLocal
+    - KindHelixEvents
+    - KindWebhook
+    - KindCron
+    - KindGitLab
+    - KindEmail
     - KindSlack
     - KindGitHub
-    - KindCron
-    - KindHelixEvents
-    - KindEmail
-    - KindWebhook
   transport.ResolvedActivation:
     properties:
       address:
@@ -6545,7 +6545,7 @@ definitions:
       browser_egress:
         description: |-
           BrowserEgress requests a named managed-browser egress route (for example
-          "shed" or "us"; routes are defined by operator configuration). It is
+          "uk-proxy" or "us-proxy"; routes are defined by operator configuration). It is
           honoured only for a HelixOS dispatch that carries a valid
           X-Helix-Dispatch-Grant for a tenant enrolled for that route; otherwise
           the request is rejected. Empty or "direct" means direct.
@@ -13111,7 +13111,7 @@ definitions:
         description: |-
           BrowserEgressRoute is where the task's managed browser sends public web
           traffic: "direct" (default, and every existing task) or a configured
-          route name such as "shed". Set once at creation from an authorized
+          route name such as "uk-proxy". Set once at creation from an authorized
           HelixOS dispatch and never copied to clones. The agent shell and all non-browser traffic always stay direct.
         type: string
       clone_group_id:
@@ -13971,7 +13971,7 @@ definitions:
         description: |-
           BrowserEgressRoute is where the task's managed browser sends public web
           traffic: "direct" (default, and every existing task) or a configured
-          route name such as "shed". Set once at creation from an authorized
+          route name such as "uk-proxy". Set once at creation from an authorized
           HelixOS dispatch and never copied to clones. The agent shell and all non-browser traffic always stay direct.
         type: string
       clone_group_id:

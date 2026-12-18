@@ -14,7 +14,7 @@ import (
 )
 
 func TestBrowserEgressProbeWritesSuccessAndFailurePerRoute(t *testing.T) {
-	healthy := map[string]bool{"shed": true, "us": true}
+	healthy := map[string]bool{"uk-proxy": true, "us-proxy": true}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if !healthy[r.URL.Query().Get("route")] {
 			http.Error(w, "denied", http.StatusForbidden)
@@ -35,7 +35,7 @@ func TestBrowserEgressProbeWritesSuccessAndFailurePerRoute(t *testing.T) {
 		})}
 	}
 	dir := t.TempDir()
-	p := &browserEgressProbe{clients: map[string]*http.Client{"shed": tagged("shed"), "us": tagged("us")}, url: srv.URL, runner: "code", dir: dir}
+	p := &browserEgressProbe{clients: map[string]*http.Client{"uk-proxy": tagged("uk-proxy"), "us-proxy": tagged("us-proxy")}, url: srv.URL, runner: "code", dir: dir}
 	read := func() string {
 		raw, err := os.ReadFile(filepath.Join(dir, browserEgressMetricsFile))
 		require.NoError(t, err)
@@ -43,19 +43,19 @@ func TestBrowserEgressProbeWritesSuccessAndFailurePerRoute(t *testing.T) {
 	}
 
 	require.NoError(t, p.runOnce(context.Background()))
-	require.Contains(t, read(), `helix_browser_egress_probe_success{runner="code",route="shed"} 1`)
-	require.Contains(t, read(), `helix_browser_egress_probe_success{runner="code",route="us"} 1`)
-	require.Contains(t, read(), `helix_browser_egress_probe_timestamp_seconds{runner="code",route="us"} `)
+	require.Contains(t, read(), `helix_browser_egress_probe_success{runner="code",route="uk-proxy"} 1`)
+	require.Contains(t, read(), `helix_browser_egress_probe_success{runner="code",route="us-proxy"} 1`)
+	require.Contains(t, read(), `helix_browser_egress_probe_timestamp_seconds{runner="code",route="us-proxy"} `)
 	require.Equal(t, 1, strings.Count(read(), "# TYPE helix_browser_egress_probe_success gauge"))
 
-	healthy["us"] = false
+	healthy["us-proxy"] = false
 	require.NoError(t, p.runOnce(context.Background()))
-	require.Contains(t, read(), `helix_browser_egress_probe_success{runner="code",route="shed"} 1`)
-	require.Contains(t, read(), `helix_browser_egress_probe_success{runner="code",route="us"} 0`)
+	require.Contains(t, read(), `helix_browser_egress_probe_success{runner="code",route="uk-proxy"} 1`)
+	require.Contains(t, read(), `helix_browser_egress_probe_success{runner="code",route="us-proxy"} 0`)
 
 	srv.Close()
 	require.NoError(t, p.runOnce(context.Background()))
-	require.Contains(t, read(), `helix_browser_egress_probe_success{runner="code",route="shed"} 0`)
+	require.Contains(t, read(), `helix_browser_egress_probe_success{runner="code",route="uk-proxy"} 0`)
 
 	entries, err := os.ReadDir(dir)
 	require.NoError(t, err)
@@ -69,6 +69,6 @@ func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { retu
 func TestStartBrowserEgressProbeRequiresRunnerLabel(t *testing.T) {
 	t.Setenv("HYDRA_BROWSER_EGRESS_METRICS_DIR", t.TempDir())
 	t.Setenv("HYDRA_BROWSER_EGRESS_RUNNER", "")
-	require.Error(t, StartBrowserEgressProbe(context.Background(), BrowserEgressConfig{Routes: shedRoute("127.0.0.1:1", "")}))
+	require.Error(t, StartBrowserEgressProbe(context.Background(), BrowserEgressConfig{Routes: ukProxyRoute("127.0.0.1:1", "")}))
 	require.NoError(t, StartBrowserEgressProbe(context.Background(), BrowserEgressConfig{}))
 }

@@ -385,28 +385,28 @@ args=" $(cat "$FAKE_DIR/last-args") "
 check "direct mode sets no proxy" "no" "$([[ "$args" == *--proxy-server* ]] && echo yes || echo no)"
 check "status reports direct egress" "direct" "$(status .egress.route)"
 "$BROWSER" stop
-HELIX_BROWSER_EGRESS=shed "$BROWSER" ensure --chrome-arg=--proxy-server=http://evil.test:1 --chrome-arg=--no-proxy-server --chrome-arg=--enable-quic --chrome-arg=--lang=en-US 2>/dev/null
+HELIX_BROWSER_EGRESS=uk-proxy "$BROWSER" ensure --chrome-arg=--proxy-server=http://evil.test:1 --chrome-arg=--no-proxy-server --chrome-arg=--enable-quic --chrome-arg=--lang=en-US 2>/dev/null
 args=" $(cat "$FAKE_DIR/last-args") "
 for flag in --proxy-server=http://192.0.2.1:3130 --disable-quic --force-webrtc-ip-handling-policy=disable_non_proxied_udp --lang=en-US; do
-    contains "shed mode launches with $flag" " $flag " "$args"
+    contains "uk-proxy mode launches with $flag" " $flag " "$args"
 done
 for flag in --proxy-server=http://evil.test:1 --no-proxy-server --enable-quic; do
-    check "shed mode drops caller flag $flag" "no" "$([[ "$args" == *" $flag "* ]] && echo yes || echo no)"
+    check "uk-proxy mode drops caller flag $flag" "no" "$([[ "$args" == *" $flag "* ]] && echo yes || echo no)"
 done
-check "shed mode sets exactly one proxy" "1" "$(tr ' ' '\n' <<< "$args" | grep -c -- '^--proxy-server=')"
-check "status reports shed egress" "shed" "$(HELIX_BROWSER_EGRESS=shed "$BROWSER" status --json | jq -r .egress.route)"
-check "status shows no proxy address or secret" "no" "$(HELIX_BROWSER_EGRESS=shed "$BROWSER" status --json | grep -q 3130 && echo yes || echo no)"
+check "uk-proxy mode sets exactly one proxy" "1" "$(tr ' ' '\n' <<< "$args" | grep -c -- '^--proxy-server=')"
+check "status reports uk-proxy egress" "uk-proxy" "$(HELIX_BROWSER_EGRESS=uk-proxy "$BROWSER" status --json | jq -r .egress.route)"
+check "status shows no proxy address or secret" "no" "$(HELIX_BROWSER_EGRESS=uk-proxy "$BROWSER" status --json | grep -q 3130 && echo yes || echo no)"
 "$BROWSER" stop
 # Any configured route uses the same listener; Hydra picks the relay.
-HELIX_BROWSER_EGRESS=us "$BROWSER" ensure 2>/dev/null
+HELIX_BROWSER_EGRESS=us-proxy "$BROWSER" ensure 2>/dev/null
 args=" $(cat "$FAKE_DIR/last-args") "
-contains "us route launches with the egress listener" " --proxy-server=http://192.0.2.1:3130 " "$args"
-check "status reports us egress" "us" "$(HELIX_BROWSER_EGRESS=us "$BROWSER" status --json | jq -r .egress.route)"
+contains "us-proxy route launches with the egress listener" " --proxy-server=http://192.0.2.1:3130 " "$args"
+check "status reports us-proxy egress" "us-proxy" "$(HELIX_BROWSER_EGRESS=us-proxy "$BROWSER" status --json | jq -r .egress.route)"
 "$BROWSER" stop
-HELIX_BROWSER_EGRESS='us;rm -rf /' "$BROWSER" ensure 2>/dev/null
+HELIX_BROWSER_EGRESS='us-proxy;rm -rf /' "$BROWSER" ensure 2>/dev/null
 args=" $(cat "$FAKE_DIR/last-args") "
 check "malformed route is direct" "no" "$([[ "$args" == *--proxy-server* ]] && echo yes || echo no)"
-check "status reports malformed route as direct" "direct" "$(HELIX_BROWSER_EGRESS='us;rm -rf /' "$BROWSER" status --json | jq -r .egress.route)"
+check "status reports malformed route as direct" "direct" "$(HELIX_BROWSER_EGRESS='us-proxy;rm -rf /' "$BROWSER" status --json | jq -r .egress.route)"
 "$BROWSER" stop
 
 echo "PASS: $pass checks"

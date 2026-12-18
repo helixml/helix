@@ -2622,14 +2622,14 @@ export enum TransportFieldType {
 }
 
 export enum TransportKind {
-  KindGitLab = "gitlab",
   KindLocal = "local",
+  KindHelixEvents = "helix_events",
+  KindWebhook = "webhook",
+  KindCron = "cron",
+  KindGitLab = "gitlab",
+  KindEmail = "email",
   KindSlack = "slack",
   KindGitHub = "github",
-  KindCron = "cron",
-  KindHelixEvents = "helix_events",
-  KindEmail = "email",
-  KindWebhook = "webhook",
 }
 
 export interface TransportResolvedActivation {
@@ -4226,7 +4226,7 @@ export interface TypesCreateTaskRequest {
   branch_prefix?: string;
   /**
    * BrowserEgress requests a named managed-browser egress route (for example
-   * "shed" or "us"; routes are defined by operator configuration). It is
+   * "uk-proxy" or "us-proxy"; routes are defined by operator configuration). It is
    * honoured only for a HelixOS dispatch that carries a valid
    * X-Helix-Dispatch-Grant for a tenant enrolled for that route; otherwise
    * the request is rejected. Empty or "direct" means direct.
@@ -8407,7 +8407,7 @@ export interface TypesSpecTask {
   /**
    * BrowserEgressRoute is where the task's managed browser sends public web
    * traffic: "direct" (default, and every existing task) or a configured
-   * route name such as "shed". Set once at creation from an authorized
+   * route name such as "uk-proxy". Set once at creation from an authorized
    * HelixOS dispatch and never copied to clones. The agent shell and all non-browser traffic always stay direct.
    */
   browser_egress_route?: string;
@@ -8923,7 +8923,7 @@ export interface TypesSpecTaskWithProject {
   /**
    * BrowserEgressRoute is where the task's managed browser sends public web
    * traffic: "direct" (default, and every existing task) or a configured
-   * route name such as "shed". Set once at creation from an authorized
+   * route name such as "uk-proxy". Set once at creation from an authorized
    * HelixOS dispatch and never copied to clones. The agent shell and all non-browser traffic always stay direct.
    */
   browser_egress_route?: string;

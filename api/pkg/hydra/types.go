@@ -69,7 +69,7 @@ type MountConfig struct {
 // CreateDevContainerRequest creates a dev container (Zed+agent environment) for a session
 type CreateDevContainerRequest struct {
 	SessionID string `json:"session_id"`
-	// BrowserEgress names the egress route (e.g. "shed", "us") the session's
+	// BrowserEgress names the egress route (e.g. "uk-proxy", "us-proxy") the session's
 	// managed browser must exit via; empty or "direct" is direct. Hydra registers the container's
 	// IP with its browser-egress listener and tells the desktop through
 	// HELIX_BROWSER_EGRESS. The relay credential never enters the container.

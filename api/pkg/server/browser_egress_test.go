@@ -23,11 +23,11 @@ import (
 )
 
 // Not enrolled: org-c has a valid grant but no enrollment.
-func TestCreateTaskFromPromptRejectsShedForUnenrolledTenant(t *testing.T) {
-	f := newBrowserEgressFixture(t, "org-a=shed")
+func TestCreateTaskFromPromptRejectsRouteForUnenrolledTenant(t *testing.T) {
+	f := newBrowserEgressFixture(t, "org-a=uk-proxy")
 	f.project.OrganizationID = "org-c"
 	body := baseBody()
-	body["browser_egress"] = "shed"
+	body["browser_egress"] = "uk-proxy"
 	rec := f.post(t, body, f.grant(t, "org-c", "project-1"))
 	require.Equal(t, http.StatusForbidden, rec.Code, rec.Body.String())
 }
@@ -85,7 +85,7 @@ func newBrowserEgressFixture(t *testing.T, enrollments ...string) *browserEgress
 
 func (f *browserEgressFixture) grant(t *testing.T, orgID, projectID string) string {
 	t.Helper()
-	return f.routeGrant(t, orgID, projectID, "shed")
+	return f.routeGrant(t, orgID, projectID, "uk-proxy")
 }
 
 func (f *browserEgressFixture) routeGrant(t *testing.T, orgID, projectID, route string) string {
@@ -146,66 +146,66 @@ func TestCreateTaskFromPromptIgnoresClientSuppliedRouteColumn(t *testing.T) {
 	f := newBrowserEgressFixture(t, "")
 	stored := f.expectCreate(t)
 	body := baseBody()
-	body["browser_egress_route"] = "shed"
-	body["ValidatedBrowserEgress"] = "shed"
+	body["browser_egress_route"] = "uk-proxy"
+	body["ValidatedBrowserEgress"] = "uk-proxy"
 	rec := f.post(t, body, "")
 	require.Equal(t, http.StatusCreated, rec.Code, rec.Body.String())
 	require.Equal(t, types.BrowserEgressDirect, stored.BrowserEgressRoute)
 }
 
-func TestCreateTaskFromPromptPersistsShedForValidEnrolledGrant(t *testing.T) {
-	f := newBrowserEgressFixture(t, "org-a=shed")
+func TestCreateTaskFromPromptPersistsRouteForValidEnrolledGrant(t *testing.T) {
+	f := newBrowserEgressFixture(t, "org-a=uk-proxy")
 	f.project.OrganizationID = "org-a"
 	stored := f.expectCreate(t)
 	body := baseBody()
-	body["browser_egress"] = "shed"
+	body["browser_egress"] = "uk-proxy"
 	rec := f.post(t, body, f.grant(t, "org-a", "project-1"))
 	require.Equal(t, http.StatusCreated, rec.Code, rec.Body.String())
-	require.Equal(t, "shed", stored.BrowserEgressRoute)
+	require.Equal(t, "uk-proxy", stored.BrowserEgressRoute)
 }
 
-// A second route is pure configuration: the same tenant enrolled for "us"
-// gets "us", and cannot use a grant for one route to take another.
+// A second route is pure configuration: the same tenant enrolled for "us-proxy"
+// gets "us-proxy", and cannot use a grant for one route to take another.
 func TestCreateTaskFromPromptPersistsConfiguredRoute(t *testing.T) {
-	f := newBrowserEgressFixture(t, "org-a=shed", "org-a=us")
+	f := newBrowserEgressFixture(t, "org-a=uk-proxy", "org-a=us-proxy")
 	f.project.OrganizationID = "org-a"
 	stored := f.expectCreate(t)
 	body := baseBody()
-	body["browser_egress"] = "us"
-	rec := f.post(t, body, f.routeGrant(t, "org-a", "project-1", "us"))
+	body["browser_egress"] = "us-proxy"
+	rec := f.post(t, body, f.routeGrant(t, "org-a", "project-1", "us-proxy"))
 	require.Equal(t, http.StatusCreated, rec.Code, rec.Body.String())
-	require.Equal(t, "us", stored.BrowserEgressRoute)
+	require.Equal(t, "us-proxy", stored.BrowserEgressRoute)
 
-	rec = f.post(t, body, f.routeGrant(t, "org-a", "project-1", "shed"))
+	rec = f.post(t, body, f.routeGrant(t, "org-a", "project-1", "uk-proxy"))
 	require.Equal(t, http.StatusForbidden, rec.Code, rec.Body.String())
 }
 
 func TestCreateTaskFromPromptRejectsRouteTenantIsNotEnrolledFor(t *testing.T) {
-	f := newBrowserEgressFixture(t, "org-a=shed", "org-b=us")
+	f := newBrowserEgressFixture(t, "org-a=uk-proxy", "org-b=us-proxy")
 	f.project.OrganizationID = "org-a"
 	body := baseBody()
-	body["browser_egress"] = "us"
-	rec := f.post(t, body, f.routeGrant(t, "org-a", "project-1", "us"))
+	body["browser_egress"] = "us-proxy"
+	rec := f.post(t, body, f.routeGrant(t, "org-a", "project-1", "us-proxy"))
 	require.Equal(t, http.StatusForbidden, rec.Code, rec.Body.String())
 }
 
 func TestCreateTaskFromPromptRejectsMalformedRouteName(t *testing.T) {
-	f := newBrowserEgressFixture(t, "org-a=shed")
+	f := newBrowserEgressFixture(t, "org-a=uk-proxy")
 	body := baseBody()
-	body["browser_egress"] = "../shed"
+	body["browser_egress"] = "../uk-proxy"
 	rec := f.post(t, body, "")
 	require.Equal(t, http.StatusBadRequest, rec.Code, rec.Body.String())
 }
 
 func TestCreateTaskFromPromptFailsClosedOnInvalidEnrollmentConfig(t *testing.T) {
-	f := newBrowserEgressFixture(t, ":project-1=shed")
+	f := newBrowserEgressFixture(t, ":project-1=uk-proxy")
 	body := baseBody()
-	body["browser_egress"] = "shed"
+	body["browser_egress"] = "uk-proxy"
 	rec := f.post(t, body, f.grant(t, "", "project-1"))
 	require.Equal(t, http.StatusInternalServerError, rec.Code)
 }
 
-func TestCreateTaskFromPromptRejectsShedWithoutValidGrant(t *testing.T) {
+func TestCreateTaskFromPromptRejectsRouteWithoutValidGrant(t *testing.T) {
 	cases := []struct {
 		name  string
 		grant func(f *browserEgressFixture) string
@@ -217,25 +217,25 @@ func TestCreateTaskFromPromptRejectsShedWithoutValidGrant(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			f := newBrowserEgressFixture(t, "org-a=shed", "org-b=shed")
+			f := newBrowserEgressFixture(t, "org-a=uk-proxy", "org-b=uk-proxy")
 			f.project.OrganizationID = "org-a"
 			// No CreateSpecTask expectation: any attempt to persist fails the test.
 			body := baseBody()
-			body["browser_egress"] = "shed"
+			body["browser_egress"] = "uk-proxy"
 			rec := f.post(t, body, tc.grant(f))
 			require.Equal(t, http.StatusForbidden, rec.Code, rec.Body.String())
 		})
 	}
 }
 
-// Clones are app-side tasks: a shed source never makes a shed clone.
+// Clones are app-side tasks: a routed source never makes a routed clone.
 func TestCloneTaskToProjectDoesNotCopyBrowserEgressRoute(t *testing.T) {
 	ctrl := gomock.NewController(t)
 	mockStore := store.NewMockStore(ctrl)
 	server := &HelixAPIServer{Store: mockStore}
 	source := &types.SpecTask{
 		ID: "source-task", ProjectID: "project-1", Name: "Recruit run",
-		BrowserEgressRoute: "shed",
+		BrowserEgressRoute: "uk-proxy",
 		SandboxRuntime:     types.SandboxRuntimeHeadlessUbuntu,
 	}
 	mockStore.EXPECT().GetProject(gomock.Any(), "project-1").Return(&types.Project{ID: "project-1", OrganizationID: "org-a"}, nil)

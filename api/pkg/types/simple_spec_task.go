@@ -483,7 +483,7 @@ type CreateTaskRequest struct {
 	ConfineAgentKey bool `json:"confine_agent_key,omitempty"`
 
 	// BrowserEgress requests a named managed-browser egress route (for example
-	// "shed" or "us"; routes are defined by operator configuration). It is
+	// "uk-proxy" or "us-proxy"; routes are defined by operator configuration). It is
 	// honoured only for a HelixOS dispatch that carries a valid
 	// X-Helix-Dispatch-Grant for a tenant enrolled for that route; otherwise
 	// the request is rejected. Empty or "direct" means direct.
@@ -586,7 +586,7 @@ type SpecTask struct {
 
 	// BrowserEgressRoute is where the task's managed browser sends public web
 	// traffic: "direct" (default, and every existing task) or a configured
-	// route name such as "shed". Set once at creation from an authorized
+	// route name such as "uk-proxy". Set once at creation from an authorized
 	// HelixOS dispatch and never copied to clones. The agent shell and all non-browser traffic always stay direct.
 	BrowserEgressRoute string `json:"browser_egress_route" gorm:"size:16;not null;default:'direct'"`
 

@@ -1,6 +1,6 @@
 // Package browseregress authorizes managed-browser egress routes.
 //
-// A route is an operator-defined name ("shed", "us", ...) for an egress proxy
+// A route is an operator-defined name ("uk-proxy", "us-proxy", ...) for an egress proxy
 // that runners reach through a relay. Nothing in Helix is specific to a
 // route: adding one is configuration (enrollments here, the relay address on
 // each runner, the proxy itself). A task gets a non-direct route only when

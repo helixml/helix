@@ -28,7 +28,7 @@ import (
 
 // Managed-browser egress routes.
 //
-// A route is an operator-defined name ("shed", "us", ...) for an egress proxy
+// A route is an operator-defined name ("uk-proxy", "us-proxy", ...) for an egress proxy
 // this runner reaches through a local relay. A session whose spec task was
 // authorized for route R is created with the label helix.browser-egress=R and
 // HELIX_BROWSER_EGRESS=R. Its managed Chrome uses BrowserEgressProxyURL as a
@@ -91,7 +91,7 @@ type BrowserEgressConfig struct {
 }
 
 // BrowserEgressConfigFromEnv reads HYDRA_BROWSER_EGRESS_ROUTES, a comma list
-// of route=host:port (for example "shed=172.17.0.1:13140,us=172.17.0.1:13141").
+// of route=host:port (for example "uk-proxy=172.17.0.1:13140,us-proxy=172.17.0.1:13141").
 // When HYDRA_BROWSER_EGRESS_AUTH_DIR is set, each route's "user:password"
 // relay credential is read from the file named after the route in that
 // directory, and a missing file is an error.

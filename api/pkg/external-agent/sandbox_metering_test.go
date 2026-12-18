@@ -390,8 +390,8 @@ func TestResolveSpecTaskLaunchConfigAppliesBrowserEgressRoute(t *testing.T) {
 		route string
 		want  string
 	}{
-		{"shed task", "shed", "shed"},
-		{"us task", "us", "us"},
+		{"uk-proxy task", "uk-proxy", "uk-proxy"},
+		{"us-proxy task", "us-proxy", "us-proxy"},
 		{"direct task", types.BrowserEgressDirect, types.BrowserEgressDirect},
 		{"pre-existing task without the column", "", types.BrowserEgressDirect},
 	} {
@@ -415,12 +415,12 @@ func TestResolveSpecTaskLaunchConfigDiscardsCallerBrowserEgress(t *testing.T) {
 	mockStore := store.NewMockStore(ctrl)
 	executor := newTestExecutor(mockStore)
 
-	agent := &types.DesktopAgent{SessionID: "ses_1", BrowserEgress: "shed"}
+	agent := &types.DesktopAgent{SessionID: "ses_1", BrowserEgress: "uk-proxy"}
 	require.NoError(t, executor.resolveSpecTaskLaunchConfig(context.Background(), agent))
 	require.Equal(t, types.BrowserEgressDirect, agent.BrowserEgress)
 
 	mockStore.EXPECT().GetSpecTask(gomock.Any(), "spt_direct").Return(&types.SpecTask{ID: "spt_direct", ProjectID: "prj_1"}, nil)
-	agent = &types.DesktopAgent{SessionID: "ses_2", SpecTaskID: "spt_direct", BrowserEgress: "shed"}
+	agent = &types.DesktopAgent{SessionID: "ses_2", SpecTaskID: "spt_direct", BrowserEgress: "uk-proxy"}
 	require.NoError(t, executor.resolveSpecTaskLaunchConfig(context.Background(), agent))
 	require.Equal(t, types.BrowserEgressDirect, agent.BrowserEgress)
 }

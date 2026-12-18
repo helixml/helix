@@ -48,7 +48,7 @@ CHROME_LOG="$RUN_DIR/helix-chrome.log"
 RELAY_LOG="$RUN_DIR/helix-chrome-proxy.log"
 START_TIMEOUT="${HELIX_BROWSER_START_TIMEOUT:-20}"
 SELF="$(readlink -f "${BASH_SOURCE[0]}")"
-# Set by Hydra from the owning spec task: a route name ("shed", "us", ...)
+# Set by Hydra from the owning spec task: a route name ("uk-proxy", "us-proxy", ...)
 # sends every web request from this browser through Hydra's egress listener,
 # which picks the route from the container, not from anything sent here.
 # "direct" or anything malformed is direct. A mode flag only: access is

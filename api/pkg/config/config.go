@@ -1398,7 +1398,7 @@ type AuditLog struct {
 
 // BrowserEgress controls which spec tasks may send their managed browser
 // through a named egress route (an operator-run proxy reached via each
-// runner's relay, e.g. "shed" or "us"). Both settings must be non-empty for
+// runner's relay, e.g. "uk-proxy" or "us-proxy"). Both settings must be non-empty for
 // any task to be granted a route; empty means every task stays direct.
 type BrowserEgress struct {
 	// DispatchGrantPublicKeys are base64 (std or URL) Ed25519 public keys that
