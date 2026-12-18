@@ -95,4 +95,3 @@ helix_apply_sandbox_network_policy
 	require.NotEqual(t, -1, ruleIndex, string(output))
 	require.Less(t, ruleIndex, rejectIndex)
 }
-

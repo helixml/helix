@@ -377,4 +377,25 @@ for _ in $(seq 1 50); do ss -Hltn "sport = :$HELIX_CHROME_DEBUG_PORT" | grep -q 
 if "$BROWSER" relay "${MCP_ARGS[@]}" 2>"$TMP/err"; then echo "FAIL: accepted a foreign debugging port"; exit 1; fi
 contains "foreign listener on the debugging port fails" "something other than the Helix browser relay" "$(cat "$TMP/err")"
 
+# --- browser egress route ------------------------------------------------------
+pkill -f "TCP-LISTEN:$HELIX_CHROME_DEBUG_PORT" || true
+"$BROWSER" stop
+"$BROWSER" ensure 2>/dev/null
+args=" $(cat "$FAKE_DIR/last-args") "
+check "direct mode sets no proxy" "no" "$([[ "$args" == *--proxy-server* ]] && echo yes || echo no)"
+check "status reports direct egress" "direct" "$(status .egress.route)"
+"$BROWSER" stop
+HELIX_BROWSER_EGRESS=shed "$BROWSER" ensure --chrome-arg=--proxy-server=http://evil.test:1 --chrome-arg=--no-proxy-server --chrome-arg=--enable-quic --chrome-arg=--lang=en-US 2>/dev/null
+args=" $(cat "$FAKE_DIR/last-args") "
+for flag in --proxy-server=http://192.0.2.1:3130 --disable-quic --force-webrtc-ip-handling-policy=disable_non_proxied_udp --lang=en-US; do
+    contains "shed mode launches with $flag" " $flag " "$args"
+done
+for flag in --proxy-server=http://evil.test:1 --no-proxy-server --enable-quic; do
+    check "shed mode drops caller flag $flag" "no" "$([[ "$args" == *" $flag "* ]] && echo yes || echo no)"
+done
+check "shed mode sets exactly one proxy" "1" "$(tr ' ' '\n' <<< "$args" | grep -c -- '^--proxy-server=')"
+check "status reports shed egress" "shed" "$(HELIX_BROWSER_EGRESS=shed "$BROWSER" status --json | jq -r .egress.route)"
+check "status shows no proxy address or secret" "no" "$(HELIX_BROWSER_EGRESS=shed "$BROWSER" status --json | grep -q 3130 && echo yes || echo no)"
+"$BROWSER" stop
+
 echo "PASS: $pass checks"
