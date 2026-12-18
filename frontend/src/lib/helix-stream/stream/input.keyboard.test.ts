@@ -164,6 +164,46 @@ describe('StreamInput caps lock and held keys', () => {
     expect(sent).toEqual([])
   })
 
+  it('drops the late real keyup of a key already released (Cmd after a WebKit paste prompt)', () => {
+    input.onKeyDown(new KeyboardEvent('keydown', { key: 'Meta', code: 'MetaLeft', metaKey: true }))
+    input.releaseAllKeys()
+    sent.length = 0
+
+    input.onKeyUp(new KeyboardEvent('keyup', { key: 'Meta', code: 'MetaLeft' }))
+
+    expect(sent).toEqual([])
+  })
+
+  it('re-presses a modifier the user still holds after releaseAllKeys', () => {
+    const META_BIT = 8
+    input.onKeyDown(new KeyboardEvent('keydown', { key: 'Meta', code: 'MetaLeft', metaKey: true }))
+    input.releaseAllKeys()
+    sent.length = 0
+
+    const z = new KeyboardEvent('keydown', { key: 'z', code: 'KeyZ', metaKey: true })
+    input.pressMissingModifiers(z)
+    input.onKeyDown(z)
+
+    expect(sent).toEqual([
+      { kind: 'key', isDown: true, key: 125, modifiers: META_BIT }, // KEY_LEFTMETA
+      { kind: 'key', isDown: true, key: 44, modifiers: META_BIT }, // KEY_Z
+    ])
+    sent.length = 0
+    input.onKeyUp(new KeyboardEvent('keyup', { key: 'Meta', code: 'MetaLeft' }))
+    expect(sent).toEqual([{ kind: 'key', isDown: false, key: 125, modifiers: 0 }])
+  })
+
+  it('does not re-press a modifier that is already held or not reported', () => {
+    input.onKeyDown(new KeyboardEvent('keydown', { key: 'Control', code: 'ControlRight', ctrlKey: true }))
+    sent.length = 0
+
+    input.pressMissingModifiers(new KeyboardEvent('keydown', { key: 'a', code: 'KeyA', ctrlKey: true }))
+    input.pressMissingModifiers(new KeyboardEvent('keydown', { key: 'Shift', code: 'ShiftLeft', shiftKey: true }))
+    input.pressMissingModifiers(new KeyboardEvent('keydown', { key: 'b', code: 'KeyB' }))
+
+    expect(sent).toEqual([])
+  })
+
   it('drops a keyup for a key that was never sent as down', () => {
     input.onKeyUp(new KeyboardEvent('keyup', { key: 'Control', code: 'ControlLeft' }))
 
