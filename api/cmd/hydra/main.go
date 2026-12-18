@@ -156,6 +156,9 @@ func run(cmd *cobra.Command, args []string) {
 		server.StartBrowserEgressProxyWithRetry(ctx, hydra.BrowserEgressConfig{}, 2*time.Second)
 	} else {
 		server.StartBrowserEgressProxyWithRetry(ctx, browserEgressCfg, 2*time.Second)
+		if err := hydra.StartBrowserEgressProbe(ctx, browserEgressCfg); err != nil {
+			log.Error().Err(err).Msg("Browser egress probe not started; monitoring will report it missing")
+		}
 	}
 
 	// Start server
