@@ -107,6 +107,44 @@ func TestAuthorizeRejectsTamperedAndLongLivedGrants(t *testing.T) {
 	require.ErrorIs(t, err, ErrInvalidGrant)
 }
 
+// "*=route" lets HelixOS decide which organizations use the route, for
+// tenants whose Helix organizations are created on demand. Everything else
+// still holds: a valid grant bound to that org, project and route.
+func TestAuthorizeAnyOrganizationEnrollment(t *testing.T) {
+	pub, priv := newKey(t)
+	_, otherPriv := newKey(t)
+	now := time.Unix(1_800_000_000, 0)
+	a := mustAuthorizer(t, []string{base64.StdEncoding.EncodeToString(pub)}, []string{"*=uk-proxy", "org_us=us-proxy"})
+
+	cases := []struct {
+		name      string
+		requested string
+		grant     string
+		org, prj  string
+		want      string
+		wantErr   error
+	}{
+		{"any org with a grant", "uk-proxy", grantFor(t, priv, "org_new", "prj_new", now), "org_new", "prj_new", "uk-proxy", nil},
+		{"still needs a grant", "uk-proxy", "", "org_new", "prj_new", types.BrowserEgressDirect, ErrMissingGrant},
+		{"grant from an untrusted key", "uk-proxy", grantFor(t, otherPriv, "org_new", "prj_new", now), "org_new", "prj_new", types.BrowserEgressDirect, ErrInvalidGrant},
+		{"grant for another org", "uk-proxy", grantFor(t, priv, "org_new", "prj_new", now), "org_other", "prj_new", types.BrowserEgressDirect, ErrInvalidGrant},
+		{"grant for another project", "uk-proxy", grantFor(t, priv, "org_new", "prj_new", now), "org_new", "prj_other", types.BrowserEgressDirect, ErrInvalidGrant},
+		{"wildcard does not extend to other routes", "us-proxy", routeGrantFor(t, priv, "org_new", "prj_new", "us-proxy", now), "org_new", "prj_new", types.BrowserEgressDirect, ErrNotEnrolled},
+		{"listed org keeps its own route", "us-proxy", routeGrantFor(t, priv, "org_us", "prj_1", "us-proxy", now), "org_us", "prj_1", "us-proxy", nil},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := a.Authorize(tc.requested, tc.grant, tc.org, tc.prj, now)
+			if tc.wantErr != nil {
+				require.ErrorIs(t, err, tc.wantErr)
+			} else {
+				require.NoError(t, err)
+			}
+			require.Equal(t, tc.want, got)
+		})
+	}
+}
+
 func TestUnconfiguredAuthorizesNothing(t *testing.T) {
 	_, priv := newKey(t)
 	now := time.Unix(1_800_000_000, 0)
@@ -127,6 +165,7 @@ func TestNewAuthorizerRejectsBadConfig(t *testing.T) {
 		"org_a=US",                     // uppercase
 		"org_a=a-very-long-route-name", // over 16 characters
 		"org:=uk-proxy", ":prj=uk-proxy", "org:prj:x=uk-proxy",
+		"*:prj=uk-proxy", "org_*=uk-proxy", "**=uk-proxy", // "*" only on its own
 	} {
 		_, err = NewAuthorizer(nil, []string{bad})
 		require.Error(t, err, bad)
@@ -134,11 +173,12 @@ func TestNewAuthorizerRejectsBadConfig(t *testing.T) {
 }
 
 func TestParseEnrollments(t *testing.T) {
-	got, err := ParseEnrollments([]string{" org_a=uk-proxy ", "org_a=us-proxy", "org_b:prj_1=us-proxy", ""})
+	got, err := ParseEnrollments([]string{" org_a=uk-proxy ", "org_a=us-proxy", "org_b:prj_1=us-proxy", "", "*=uk-proxy"})
 	require.NoError(t, err)
 	require.Equal(t, map[string]map[string]bool{
 		"org_a":       {"uk-proxy": true, "us-proxy": true},
 		"org_b:prj_1": {"us-proxy": true},
+		"*":           {"uk-proxy": true},
 	}, got)
 }
 

@@ -1407,5 +1407,9 @@ type BrowserEgress struct {
 	// Enrollments lists which tenant may use which route, as "org_id=route"
 	// (every project in the org) or "org_id:project_id=route". A tenant may
 	// be enrolled for several routes; HelixOS picks one per dispatch.
+	// "*=route" accepts any organization presenting a valid HelixOS grant
+	// for that route: HelixOS then decides per tenant (for example from the
+	// country a workspace chose at setup), including for Helix organizations
+	// created on demand for its self-serve workspaces.
 	Enrollments []string `envconfig:"HELIX_BROWSER_EGRESS_ENROLLMENTS"`
 }

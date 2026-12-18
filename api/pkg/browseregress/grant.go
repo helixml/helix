@@ -11,7 +11,11 @@
 //  2. the request carries a dispatch grant signed by HelixOS's Ed25519 key,
 //     bound to the target organization and project, with a short lifetime;
 //  3. the organization (or organization:project) is enrolled for that route
-//     by an operator.
+//     by an operator, or the operator enrolled "*" for the route: any
+//     organization HelixOS grants it to. HelixOS decides per tenant (its
+//     tenants can choose a country at setup), and its self-serve workspaces
+//     get Helix organizations created on demand, which a static list cannot
+//     name. The grant in check 2 is still required.
 //
 // HelixOS dispatches with the run owner's own API key, so the user, project,
 // a plain header, a hostname or a free-text source alone never authorize the
@@ -61,9 +65,13 @@ func ValidRouteName(name string) bool {
 	return name != types.BrowserEgressDirect && routeNamePattern.MatchString(name)
 }
 
-// ParseEnrollments parses "org=route" and "org:project=route" entries into
-// tenant ("org" or "org:project") -> set of routes. HelixOS uses the same
-// format, so one value can be pasted into both services.
+// AnyOrganization as the tenant of an enrollment ("*=route") accepts any
+// organization presenting a valid grant for that route.
+const AnyOrganization = "*"
+
+// ParseEnrollments parses "org=route", "org:project=route" and "*=route"
+// entries into tenant ("org", "org:project" or "*") -> set of routes.
+// HelixOS uses the same org and org:project format.
 func ParseEnrollments(entries []string) (map[string]map[string]bool, error) {
 	out := map[string]map[string]bool{}
 	for _, e := range entries {
@@ -74,8 +82,9 @@ func ParseEnrollments(entries []string) (map[string]map[string]bool, error) {
 		tenant, route, ok := strings.Cut(e, "=")
 		tenant, route = strings.TrimSpace(tenant), strings.TrimSpace(route)
 		org, project, hasProject := strings.Cut(tenant, ":")
-		if !ok || org == "" || (hasProject && project == "") || strings.Contains(project, ":") || !ValidRouteName(route) {
-			return nil, fmt.Errorf("invalid browser egress enrollment %q: want org=route or org:project=route", e)
+		if !ok || org == "" || (hasProject && project == "") || strings.Contains(project, ":") || !ValidRouteName(route) ||
+			(strings.Contains(tenant, AnyOrganization) && tenant != AnyOrganization) {
+			return nil, fmt.Errorf("invalid browser egress enrollment %q: want org=route, org:project=route or *=route", e)
 		}
 		if out[tenant] == nil {
 			out[tenant] = map[string]bool{}
@@ -152,7 +161,7 @@ func (a *Authorizer) Authorize(requested, grant, orgID, projectID string, now ti
 	if orgID == "" || claims.OrganizationID != orgID || claims.ProjectID != projectID || claims.Route != requested {
 		return types.BrowserEgressDirect, fmt.Errorf("%w: grant is not for this organization, project and route", ErrInvalidGrant)
 	}
-	if !a.enrollments[orgID][requested] && !a.enrollments[orgID+":"+projectID][requested] {
+	if !a.enrollments[AnyOrganization][requested] && !a.enrollments[orgID][requested] && !a.enrollments[orgID+":"+projectID][requested] {
 		return types.BrowserEgressDirect, ErrNotEnrolled
 	}
 	return requested, nil
