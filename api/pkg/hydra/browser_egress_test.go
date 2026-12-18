@@ -10,6 +10,8 @@ import (
 	"net"
 	"net/http"
 	"net/netip"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -99,6 +101,10 @@ func shedLookup(identity *browserEgressIdentity) browserEgressLookup {
 	}
 }
 
+func shedRoute(addr, auth string) map[string]BrowserEgressRelay {
+	return map[string]BrowserEgressRelay{"shed": {Addr: addr, Auth: auth}}
+}
+
 func sameMAC(mac string) neighbourMAC {
 	return func(netip.Addr) (string, error) { return mac, nil }
 }
@@ -124,8 +130,8 @@ func connectReq(target string) string {
 
 func TestBrowserEgressTunnelsAuthorizedSessionWithRelayCredential(t *testing.T) {
 	squid := startFakeSquid(t, http.StatusOK)
-	h := startProxy(t, BrowserEgressConfig{RelayAddr: squid.listener.Addr().String(), RelayAuth: "code:s3cret"},
-		shedLookup(&browserEgressIdentity{SessionID: "ses_shed", MAC: "02:42:c0:00:02:05"}), sameMAC("02:42:C0:00:02:05"))
+	h := startProxy(t, BrowserEgressConfig{Routes: shedRoute(squid.listener.Addr().String(), "code:s3cret")},
+		shedLookup(&browserEgressIdentity{SessionID: "ses_shed", Route: "shed", MAC: "02:42:c0:00:02:05"}), sameMAC("02:42:C0:00:02:05"))
 
 	resp, conn, r := send(t, h.addr, connectReq("www.linkedin.com:443"))
 	require.Equal(t, http.StatusOK, resp.StatusCode)
@@ -144,8 +150,8 @@ func TestBrowserEgressTunnelsAuthorizedSessionWithRelayCredential(t *testing.T) 
 
 func TestBrowserEgressForwardsPlainHTTPOnPort80(t *testing.T) {
 	squid := startFakeSquid(t, http.StatusOK)
-	h := startProxy(t, BrowserEgressConfig{RelayAddr: squid.listener.Addr().String(), RelayAuth: "code:s3cret"},
-		shedLookup(&browserEgressIdentity{SessionID: "ses_shed"}), nil)
+	h := startProxy(t, BrowserEgressConfig{Routes: shedRoute(squid.listener.Addr().String(), "code:s3cret")},
+		shedLookup(&browserEgressIdentity{SessionID: "ses_shed", Route: "shed"}), nil)
 
 	resp, _, _ := send(t, h.addr, "GET http://example.com/login?next=x HTTP/1.1\r\nHost: example.com\r\nProxy-Authorization: Basic Zm9vOmJhcg==\r\n\r\n")
 	require.Equal(t, http.StatusOK, resp.StatusCode)
@@ -161,7 +167,7 @@ func TestBrowserEgressForwardsPlainHTTPOnPort80(t *testing.T) {
 // no shed label, so their IP has no identity.
 func TestBrowserEgressRejectsUnauthorizedSourceWithoutDialing(t *testing.T) {
 	squid := startFakeSquid(t, http.StatusOK)
-	h := startProxy(t, BrowserEgressConfig{RelayAddr: squid.listener.Addr().String()}, shedLookup(nil), nil)
+	h := startProxy(t, BrowserEgressConfig{Routes: shedRoute(squid.listener.Addr().String(), "")}, shedLookup(nil), nil)
 	resp, _, _ := send(t, h.addr, connectReq("www.cloudflare.com:443"))
 	require.Equal(t, http.StatusForbidden, resp.StatusCode)
 	require.Empty(t, squid.requests())
@@ -169,14 +175,14 @@ func TestBrowserEgressRejectsUnauthorizedSourceWithoutDialing(t *testing.T) {
 
 func TestBrowserEgressRejectsSpoofedSourceMAC(t *testing.T) {
 	squid := startFakeSquid(t, http.StatusOK)
-	h := startProxy(t, BrowserEgressConfig{RelayAddr: squid.listener.Addr().String()},
-		shedLookup(&browserEgressIdentity{SessionID: "ses_shed", MAC: "02:42:c0:00:02:05"}), sameMAC("02:42:c0:00:02:99"))
+	h := startProxy(t, BrowserEgressConfig{Routes: shedRoute(squid.listener.Addr().String(), "")},
+		shedLookup(&browserEgressIdentity{SessionID: "ses_shed", Route: "shed", MAC: "02:42:c0:00:02:05"}), sameMAC("02:42:c0:00:02:99"))
 	resp, _, _ := send(t, h.addr, connectReq("www.cloudflare.com:443"))
 	require.Equal(t, http.StatusForbidden, resp.StatusCode)
 	require.Empty(t, squid.requests())
 
-	h = startProxy(t, BrowserEgressConfig{RelayAddr: squid.listener.Addr().String()},
-		shedLookup(&browserEgressIdentity{SessionID: "ses_shed", MAC: "02:42:c0:00:02:05"}),
+	h = startProxy(t, BrowserEgressConfig{Routes: shedRoute(squid.listener.Addr().String(), "")},
+		shedLookup(&browserEgressIdentity{SessionID: "ses_shed", Route: "shed", MAC: "02:42:c0:00:02:05"}),
 		func(netip.Addr) (string, error) { return "", errors.New("no entry") })
 	resp, _, _ = send(t, h.addr, connectReq("www.cloudflare.com:443"))
 	require.Equal(t, http.StatusForbidden, resp.StatusCode)
@@ -185,8 +191,8 @@ func TestBrowserEgressRejectsSpoofedSourceMAC(t *testing.T) {
 
 func TestBrowserEgressRejectsNonWebAndInternalTargets(t *testing.T) {
 	squid := startFakeSquid(t, http.StatusOK)
-	h := startProxy(t, BrowserEgressConfig{RelayAddr: squid.listener.Addr().String()},
-		shedLookup(&browserEgressIdentity{SessionID: "ses_shed"}), nil)
+	h := startProxy(t, BrowserEgressConfig{Routes: shedRoute(squid.listener.Addr().String(), "")},
+		shedLookup(&browserEgressIdentity{SessionID: "ses_shed", Route: "shed"}), nil)
 	for _, raw := range []string{
 		connectReq("www.cloudflare.com:22"),
 		connectReq("192.168.0.29:443"),
@@ -206,9 +212,71 @@ func TestBrowserEgressRejectsNonWebAndInternalTargets(t *testing.T) {
 	require.Empty(t, squid.requests())
 }
 
+// Each session reaches only its own route's relay with that route's
+// credential; nothing a session sends can pick another route.
+func TestBrowserEgressRoutesEachSessionToItsOwnRelay(t *testing.T) {
+	shed := startFakeSquid(t, http.StatusOK)
+	us := startFakeSquid(t, http.StatusOK)
+	cfg := BrowserEgressConfig{Routes: map[string]BrowserEgressRelay{
+		"shed": {Addr: shed.listener.Addr().String(), Auth: "code:shed-secret"},
+		"us":   {Addr: us.listener.Addr().String(), Auth: "code:us-secret"},
+	}}
+	h := startProxy(t, cfg, shedLookup(&browserEgressIdentity{SessionID: "ses_us", Route: "us"}), nil)
+	resp, _, _ := send(t, h.addr, "CONNECT www.cloudflare.com:443 HTTP/1.1\r\nHost: www.cloudflare.com:443\r\n"+browserEgressProbeRouteHeader+": shed\r\n\r\n")
+	require.Equal(t, http.StatusOK, resp.StatusCode)
+	require.Empty(t, shed.requests(), "a session header must not select another route")
+	seen := us.requests()
+	require.Len(t, seen, 1)
+	require.Equal(t, "Basic "+base64.StdEncoding.EncodeToString([]byte("code:us-secret")), seen[0].Header.Get("Proxy-Authorization"))
+	require.Empty(t, seen[0].Header.Get(browserEgressProbeRouteHeader))
+
+	h = startProxy(t, cfg, shedLookup(&browserEgressIdentity{SessionID: "ses_shed", Route: "shed"}), nil)
+	resp, _, _ = send(t, h.addr, connectReq("www.cloudflare.com:443"))
+	require.Equal(t, http.StatusOK, resp.StatusCode)
+	require.Len(t, shed.requests(), 1)
+	require.Len(t, us.requests(), 1)
+
+	// A route this runner has no relay for fails visibly and dials nothing.
+	h = startProxy(t, cfg, shedLookup(&browserEgressIdentity{SessionID: "ses_eu", Route: "eu"}), nil)
+	resp, _, _ = send(t, h.addr, connectReq("www.cloudflare.com:443"))
+	require.Equal(t, http.StatusBadGateway, resp.StatusCode)
+	require.Len(t, shed.requests(), 1)
+	require.Len(t, us.requests(), 1)
+}
+
+func TestParseBrowserEgressConfig(t *testing.T) {
+	dir := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "shed"), []byte("code:a\n"), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "us"), []byte("code:b"), 0o600))
+
+	cfg, err := parseBrowserEgressConfig(" shed=172.17.0.1:13140, us=172.17.0.1:13141 ", dir)
+	require.NoError(t, err)
+	require.Equal(t, map[string]BrowserEgressRelay{
+		"shed": {Addr: "172.17.0.1:13140", Auth: "code:a"},
+		"us":   {Addr: "172.17.0.1:13141", Auth: "code:b"},
+	}, cfg.Routes)
+	require.Equal(t, []string{"shed", "us"}, cfg.RouteNames())
+
+	cfg, err = parseBrowserEgressConfig("", "")
+	require.NoError(t, err)
+	require.Empty(t, cfg.Routes)
+
+	for _, bad := range []string{
+		"shed",               // no address
+		"shed=no-port",       // not host:port
+		"direct=127.0.0.1:1", // reserved
+		"Shed=127.0.0.1:1",   // uppercase
+		"shed=127.0.0.1:1,shed=127.0.0.1:2",
+		"eu=127.0.0.1:1", // no credential file in dir
+	} {
+		_, err := parseBrowserEgressConfig(bad, dir)
+		require.Error(t, err, bad)
+	}
+}
+
 // A shed failure is a browser-visible proxy error, never a direct fallback.
 func TestBrowserEgressFailsVisiblyWhenShedPathIsDown(t *testing.T) {
-	identity := shedLookup(&browserEgressIdentity{SessionID: "ses_shed"})
+	identity := shedLookup(&browserEgressIdentity{SessionID: "ses_shed", Route: "shed"})
 
 	h := startProxy(t, BrowserEgressConfig{}, identity, nil)
 	resp, _, _ := send(t, h.addr, connectReq("www.cloudflare.com:443"))
@@ -218,20 +286,20 @@ func TestBrowserEgressFailsVisiblyWhenShedPathIsDown(t *testing.T) {
 	require.NoError(t, err)
 	deadAddr := dead.Addr().String()
 	require.NoError(t, dead.Close())
-	h = startProxy(t, BrowserEgressConfig{RelayAddr: deadAddr, DialTimeout: time.Second}, identity, nil)
+	h = startProxy(t, BrowserEgressConfig{Routes: shedRoute(deadAddr, ""), DialTimeout: time.Second}, identity, nil)
 	resp, _, _ = send(t, h.addr, connectReq("www.cloudflare.com:443"))
 	require.Equal(t, http.StatusBadGateway, resp.StatusCode)
 
 	refusing := startFakeSquid(t, http.StatusForbidden)
-	h = startProxy(t, BrowserEgressConfig{RelayAddr: refusing.listener.Addr().String()}, identity, nil)
+	h = startProxy(t, BrowserEgressConfig{Routes: shedRoute(refusing.listener.Addr().String(), "")}, identity, nil)
 	resp, _, _ = send(t, h.addr, connectReq("www.cloudflare.com:443"))
 	require.Equal(t, http.StatusForbidden, resp.StatusCode)
 }
 
 func TestBrowserEgressCapsConnectionsPerSession(t *testing.T) {
 	squid := startFakeSquid(t, http.StatusOK)
-	h := startProxy(t, BrowserEgressConfig{RelayAddr: squid.listener.Addr().String(), MaxConnsPerSession: 1},
-		shedLookup(&browserEgressIdentity{SessionID: "ses_shed"}), nil)
+	h := startProxy(t, BrowserEgressConfig{Routes: shedRoute(squid.listener.Addr().String(), ""), MaxConnsPerSession: 1},
+		shedLookup(&browserEgressIdentity{SessionID: "ses_shed", Route: "shed"}), nil)
 	first, _, _ := send(t, h.addr, connectReq("www.cloudflare.com:443"))
 	require.Equal(t, http.StatusOK, first.StatusCode)
 	second, _, _ := send(t, h.addr, connectReq("www.cloudflare.com:443"))
@@ -245,12 +313,17 @@ func TestBrowserEgressProbeIdentityIsLimitedToItsTarget(t *testing.T) {
 	require.True(t, identity.Probe)
 
 	squid := startFakeSquid(t, http.StatusOK)
-	h := startProxy(t, BrowserEgressConfig{RelayAddr: squid.listener.Addr().String()}, shedLookup(nil), nil)
+	h := startProxy(t, BrowserEgressConfig{Routes: shedRoute(squid.listener.Addr().String(), "")}, shedLookup(nil), nil)
 	h.proxy.probeIP = netip.MustParseAddr("127.0.0.1")
-	resp, _, _ := send(t, h.addr, connectReq("www.linkedin.com:443"))
+	probeReq := func(target, route string) string {
+		return fmt.Sprintf("CONNECT %s HTTP/1.1\r\nHost: %s\r\n%s: %s\r\n\r\n", target, target, browserEgressProbeRouteHeader, route)
+	}
+	resp, _, _ := send(t, h.addr, probeReq("www.linkedin.com:443", "shed"))
 	require.Equal(t, http.StatusForbidden, resp.StatusCode)
-	resp, _, _ = send(t, h.addr, connectReq(browserEgressProbeTarget))
+	resp, _, _ = send(t, h.addr, probeReq(browserEgressProbeTarget, "shed"))
 	require.Equal(t, http.StatusOK, resp.StatusCode)
+	resp, _, _ = send(t, h.addr, probeReq(browserEgressProbeTarget, "us"))
+	require.Equal(t, http.StatusBadGateway, resp.StatusCode, "the probe can only reach configured routes")
 }
 
 func TestParseProcNetARP(t *testing.T) {
@@ -280,7 +353,10 @@ func TestBuildEnvBrowserEgressIsServerControlled(t *testing.T) {
 	}
 	require.Equal(t, "direct", get(dm.buildEnv(&CreateDevContainerRequest{Env: []string{"HELIX_BROWSER_EGRESS=shed"}})))
 	require.Equal(t, "shed", get(dm.buildEnv(&CreateDevContainerRequest{BrowserEgress: "shed"})))
+	require.Equal(t, "us", get(dm.buildEnv(&CreateDevContainerRequest{BrowserEgress: "us"})))
 	require.Equal(t, "direct", get(dm.buildEnv(&CreateDevContainerRequest{BrowserEgress: "shed", GoldenBuild: true})))
+	require.Equal(t, "direct", get(dm.buildEnv(&CreateDevContainerRequest{BrowserEgress: "../shed"})))
+	require.Equal(t, "direct", get(dm.buildEnv(&CreateDevContainerRequest{BrowserEgress: "direct"})))
 	for _, kv := range dm.buildEnv(&CreateDevContainerRequest{BrowserEgress: "shed"}) {
 		key, _, _ := strings.Cut(kv, "=")
 		require.NotContains(t, []string{"HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy", "ALL_PROXY", "all_proxy"}, key)

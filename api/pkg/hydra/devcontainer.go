@@ -665,8 +665,8 @@ func (dm *DevContainerManager) CreateDevContainer(ctx context.Context, req *Crea
 	}
 	// The browser egress listener authorizes by this label, which only Hydra
 	// can set (a container cannot relabel itself).
-	if browserEgressMode(req) == browserEgressShed {
-		containerConfig.Labels[containerBrowserEgressLabel] = browserEgressShed
+	if route := browserEgressMode(req); route != browserEgressDirect {
+		containerConfig.Labels[containerBrowserEgressLabel] = route
 	}
 	// Stamp persistent (web-service) containers so the boot-time stopped-container
 	// reaper (sandbox/04-start-dockerd.sh) skips them — otherwise a reboot could

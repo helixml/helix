@@ -32448,24 +32448,24 @@ const docTemplate = `{
         "transport.Kind": {
             "type": "string",
             "enum": [
+                "gitlab",
+                "local",
                 "slack",
                 "github",
                 "cron",
-                "webhook",
-                "gitlab",
                 "helix_events",
                 "email",
-                "local"
+                "webhook"
             ],
             "x-enum-varnames": [
+                "KindGitLab",
+                "KindLocal",
                 "KindSlack",
                 "KindGitHub",
                 "KindCron",
-                "KindWebhook",
-                "KindGitLab",
                 "KindHelixEvents",
                 "KindEmail",
-                "KindLocal"
+                "KindWebhook"
             ]
         },
         "transport.ResolvedActivation": {
@@ -34330,17 +34330,6 @@ const docTemplate = `{
                 }
             }
         },
-        "types.BrowserEgressRoute": {
-            "type": "string",
-            "enum": [
-                "direct",
-                "shed"
-            ],
-            "x-enum-varnames": [
-                "BrowserEgressDirect",
-                "BrowserEgressShed"
-            ]
-        },
         "types.ChatCompletionMessage": {
             "type": "object",
             "properties": {
@@ -35790,12 +35779,8 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "browser_egress": {
-                    "description": "BrowserEgress requests a managed-browser egress route. Only \"shed\" is\nmeaningful, and it is honoured only for a HelixOS dispatch that carries a\nvalid X-Helix-Dispatch-Grant for an enrolled tenant; otherwise the request\nis rejected. Empty means direct.",
-                    "allOf": [
-                        {
-                            "$ref": "#/definitions/types.BrowserEgressRoute"
-                        }
-                    ]
+                    "description": "BrowserEgress requests a named managed-browser egress route (for example\n\"shed\" or \"us\"; routes are defined by operator configuration). It is\nhonoured only for a HelixOS dispatch that carries a valid\nX-Helix-Dispatch-Grant for a tenant enrolled for that route; otherwise\nthe request is rejected. Empty or \"direct\" means direct.",
+                    "type": "string"
                 },
                 "code_agent_config": {
                     "$ref": "#/definitions/types.CodeAgentExecutionConfig"
@@ -44538,12 +44523,8 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "browser_egress_route": {
-                    "description": "BrowserEgressRoute is where the task's managed browser sends public web\ntraffic: \"direct\" (default, and every existing task) or \"shed\". Set once\nat creation from an authorized HelixOS dispatch and never copied to\nclones. The agent shell and all non-browser traffic always stay direct.",
-                    "allOf": [
-                        {
-                            "$ref": "#/definitions/types.BrowserEgressRoute"
-                        }
-                    ]
+                    "description": "BrowserEgressRoute is where the task's managed browser sends public web\ntraffic: \"direct\" (default, and every existing task) or a configured\nroute name such as \"shed\". Set once at creation from an authorized\nHelixOS dispatch and never copied to clones. The agent shell and all non-browser traffic always stay direct.",
+                    "type": "string"
                 },
                 "clone_group_id": {
                     "description": "Groups tasks from same clone operation",
@@ -45638,12 +45619,8 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "browser_egress_route": {
-                    "description": "BrowserEgressRoute is where the task's managed browser sends public web\ntraffic: \"direct\" (default, and every existing task) or \"shed\". Set once\nat creation from an authorized HelixOS dispatch and never copied to\nclones. The agent shell and all non-browser traffic always stay direct.",
-                    "allOf": [
-                        {
-                            "$ref": "#/definitions/types.BrowserEgressRoute"
-                        }
-                    ]
+                    "description": "BrowserEgressRoute is where the task's managed browser sends public web\ntraffic: \"direct\" (default, and every existing task) or a configured\nroute name such as \"shed\". Set once at creation from an authorized\nHelixOS dispatch and never copied to clones. The agent shell and all non-browser traffic always stay direct.",
+                    "type": "string"
                 },
                 "clone_group_id": {
                     "description": "Groups tasks from same clone operation",

@@ -48,11 +48,14 @@ CHROME_LOG="$RUN_DIR/helix-chrome.log"
 RELAY_LOG="$RUN_DIR/helix-chrome-proxy.log"
 START_TIMEOUT="${HELIX_BROWSER_START_TIMEOUT:-20}"
 SELF="$(readlink -f "${BASH_SOURCE[0]}")"
-# Set by Hydra from the owning spec task: "shed" sends every web request from
-# this browser through Hydra's shed egress listener; anything else is direct.
-# A mode flag only: access is granted by Hydra, not by anything in here.
+# Set by Hydra from the owning spec task: a route name ("shed", "us", ...)
+# sends every web request from this browser through Hydra's egress listener,
+# which picks the route from the container, not from anything sent here.
+# "direct" or anything malformed is direct. A mode flag only: access is
+# granted by Hydra, not by anything in here.
 BROWSER_EGRESS="${HELIX_BROWSER_EGRESS:-direct}"
-SHED_PROXY="http://192.0.2.1:3130"
+[[ "$BROWSER_EGRESS" =~ ^[a-z][a-z0-9-]{0,15}$ ]] || BROWSER_EGRESS=direct
+EGRESS_PROXY="http://192.0.2.1:3130"
 
 die() {
     echo "helix-browser: $*" >&2
@@ -341,23 +344,23 @@ launch_chrome() {
     else
         flags+=("--ozone-platform=wayland")
     fi
-    # The MCP server's own browser options, minus those already set here. In
-    # shed mode nothing may change where traffic goes.
+    # The MCP server's own browser options, minus those already set here. On
+    # an egress route nothing may change where traffic goes.
     for flag in "${CHROME_FLAGS[@]}"; do
         [ "$flag" != "--ozone-platform=wayland" ] || continue
-        if [ "$BROWSER_EGRESS" = shed ]; then
+        if [ "$BROWSER_EGRESS" != direct ]; then
             case "$flag" in
                 --proxy-*|--no-proxy-server|--enable-quic|--origin-to-force-quic-on=*|--force-webrtc-ip-handling-policy=*|--host-resolver-rules=*|--proxy-pac-url=*) continue ;;
             esac
         fi
         [[ " ${flags[*]} " == *" $flag "* ]] || flags+=("$flag")
     done
-    if [ "$BROWSER_EGRESS" = shed ]; then
-        # Fixed proxy with no DIRECT fallback: if the shed path is down, pages
+    if [ "$BROWSER_EGRESS" != direct ]; then
+        # Fixed proxy with no DIRECT fallback: if the route is down, pages
         # fail with a proxy error. Loopback stays direct (Chrome's implicit
         # bypass). QUIC and non-proxied WebRTC UDP would go around the proxy.
         flags+=(
-            "--proxy-server=$SHED_PROXY"
+            "--proxy-server=$EGRESS_PROXY"
             "--disable-quic"
             "--force-webrtc-ip-handling-policy=disable_non_proxied_udp"
         )
@@ -730,7 +733,7 @@ cmd_status() {
         --arg work "$WORK_DIR" --arg mount "$MOUNT_STATE" \
         --arg process "$process" --arg owner_pid "$OWNER_PID" --arg owner_detail "$OWNER_DETAIL" \
         --arg cdp "$cdp_state" --arg browser "$browser" --arg listener "$listener" \
-        --arg login "$login" --arg egress "$( [ "$BROWSER_EGRESS" = shed ] && echo shed || echo direct )" \
+        --arg login "$login" --arg egress "$BROWSER_EGRESS" \
         '{
           profile: {path: $path, source: $source, state: $pstate, detail: $pdetail,
                     profile_id: $pid_decl, local_state_present: $local_state, cookies_db_present: $cookies_db},

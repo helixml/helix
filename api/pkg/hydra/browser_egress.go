@@ -11,6 +11,8 @@ import (
 	"net/http"
 	"net/netip"
 	"os"
+	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -20,21 +22,24 @@ import (
 	"github.com/docker/docker/api/types/filters"
 	"github.com/docker/docker/client"
 	"github.com/rs/zerolog/log"
+
+	"github.com/helixml/helix/api/pkg/browseregress"
 )
 
-// Managed-browser shed egress.
+// Managed-browser egress routes.
 //
-// A session whose spec task was authorized for the shed route is created with
-// the label helix.browser-egress=shed and HELIX_BROWSER_EGRESS=shed. Its
-// managed Chrome uses BrowserEgressProxyURL as a fixed proxy. This listener,
-// on the isolated session bridge gateway, accepts a connection only when the
-// source IP belongs to a running container carrying that label (looked up in
-// Docker, so it survives Hydra restarts) and the kernel neighbour entry for
-// that IP has the container's MAC (a privileged neighbour cannot ARP-spoof its
-// way in). It then forwards CONNECT :443 and plain-HTTP :80 requests to the
-// runner relay that leads to the node01 shed proxy, adding the per-runner
-// relay credential. The credential never enters a session container, and no
-// HTTP(S)_PROXY variable is set anywhere.
+// A route is an operator-defined name ("shed", "us", ...) for an egress proxy
+// this runner reaches through a local relay. A session whose spec task was
+// authorized for route R is created with the label helix.browser-egress=R and
+// HELIX_BROWSER_EGRESS=R. Its managed Chrome uses BrowserEgressProxyURL as a
+// fixed proxy whatever the route. This listener, on the isolated session
+// bridge gateway, accepts a connection only when the source IP belongs to a
+// running container carrying the label (looked up in Docker, so it survives
+// Hydra restarts) and the kernel neighbour entry for that IP has the
+// container's MAC (a privileged neighbour cannot ARP-spoof its way in). It
+// then forwards CONNECT :443 and plain-HTTP :80 requests to the relay for the
+// container's route, adding that route's relay credential. Credentials never
+// enter a session container, and no HTTP(S)_PROXY variable is set anywhere.
 const (
 	BrowserEgressPort          = 3130
 	BrowserEgressListenAddress = SandboxNetworkGateway + ":3130"
@@ -42,69 +47,111 @@ const (
 	BrowserEgressProxyURL = "http://" + BrowserEgressListenAddress
 
 	containerBrowserEgressLabel = "helix.browser-egress"
-	browserEgressShed           = "shed"
+	browserEgressDirect         = "direct"
+
+	// browserEgressProbeRouteHeader selects the route for the probe identity.
+	// It is ignored for every other source: a session's route comes only
+	// from its container label.
+	browserEgressProbeRouteHeader = "X-Helix-Probe-Route"
 
 	// browserEgressProbeTarget is the only destination the probe identity
 	// (Hydra itself, connecting from the gateway address) may reach.
 	browserEgressProbeTarget = "www.cloudflare.com:443"
 )
 
-// browserEgressMode is the route a new container gets: shed only when the
-// API asked for it (resolved from the spec task); direct otherwise. Golden
-// builds never get it.
+// browserEgressMode is the route a new container gets: the route the API
+// resolved from the spec task when it is a well-formed route name; direct
+// otherwise. Golden builds never get a route.
 func browserEgressMode(req *CreateDevContainerRequest) string {
-	if req.BrowserEgress == browserEgressShed && !req.GoldenBuild {
-		return browserEgressShed
+	if !req.GoldenBuild && browseregress.ValidRouteName(req.BrowserEgress) {
+		return req.BrowserEgress
 	}
-	return "direct"
+	return browserEgressDirect
+}
+
+// BrowserEgressRelay is how this runner reaches one route's egress proxy.
+type BrowserEgressRelay struct {
+	// Addr is host:port of the runner-host relay to the route's proxy.
+	Addr string
+	// Auth is "user:password" for that proxy's basic auth.
+	Auth string
 }
 
 // BrowserEgressConfig configures the relay side. Read from the sandbox
 // container's environment; see BrowserEgressConfigFromEnv.
 type BrowserEgressConfig struct {
-	// RelayAddr is host:port of the runner-host relay to the node01 proxy.
-	// Empty means the route is not provisioned on this runner: shed sessions
-	// get a 502 (a visible browser failure), never a direct fallback.
-	RelayAddr string
-	// RelayAuth is "user:password" for the node01 proxy's basic auth.
-	RelayAuth string
+	// Routes maps a route name to its relay. A route missing here is not
+	// provisioned on this runner: its sessions get a 502 (a visible browser
+	// failure), never a direct fallback.
+	Routes map[string]BrowserEgressRelay
 	// MaxConnsPerSession caps concurrent tunnels per session.
 	MaxConnsPerSession int
 	DialTimeout        time.Duration
 	IdleTimeout        time.Duration
 }
 
-// BrowserEgressConfigFromEnv reads HYDRA_SHED_BROWSER_RELAY_ADDR and the
-// credential file named by HYDRA_SHED_BROWSER_RELAY_AUTH_FILE.
+// BrowserEgressConfigFromEnv reads HYDRA_BROWSER_EGRESS_ROUTES, a comma list
+// of route=host:port (for example "shed=172.17.0.1:13140,us=172.17.0.1:13141").
+// When HYDRA_BROWSER_EGRESS_AUTH_DIR is set, each route's "user:password"
+// relay credential is read from the file named after the route in that
+// directory, and a missing file is an error.
 func BrowserEgressConfigFromEnv() (BrowserEgressConfig, error) {
+	return parseBrowserEgressConfig(os.Getenv("HYDRA_BROWSER_EGRESS_ROUTES"), os.Getenv("HYDRA_BROWSER_EGRESS_AUTH_DIR"))
+}
+
+func parseBrowserEgressConfig(routes, authDir string) (BrowserEgressConfig, error) {
 	cfg := BrowserEgressConfig{
-		RelayAddr:          strings.TrimSpace(os.Getenv("HYDRA_SHED_BROWSER_RELAY_ADDR")),
+		Routes:             map[string]BrowserEgressRelay{},
 		MaxConnsPerSession: 256,
 		DialTimeout:        10 * time.Second,
 		IdleTimeout:        5 * time.Minute,
 	}
-	if cfg.RelayAddr == "" {
-		return cfg, nil
-	}
-	if _, _, err := net.SplitHostPort(cfg.RelayAddr); err != nil {
-		return cfg, fmt.Errorf("HYDRA_SHED_BROWSER_RELAY_ADDR %q: %w", cfg.RelayAddr, err)
-	}
-	if path := os.Getenv("HYDRA_SHED_BROWSER_RELAY_AUTH_FILE"); path != "" {
-		raw, err := os.ReadFile(path)
-		if err != nil {
-			return cfg, fmt.Errorf("read relay credential: %w", err)
+	for _, entry := range strings.Split(routes, ",") {
+		entry = strings.TrimSpace(entry)
+		if entry == "" {
+			continue
 		}
-		cfg.RelayAuth = strings.TrimSpace(string(raw))
-		if !strings.Contains(cfg.RelayAuth, ":") {
-			return cfg, errors.New("relay credential must be user:password")
+		name, addr, ok := strings.Cut(entry, "=")
+		name, addr = strings.TrimSpace(name), strings.TrimSpace(addr)
+		if !ok || !browseregress.ValidRouteName(name) {
+			return cfg, fmt.Errorf("HYDRA_BROWSER_EGRESS_ROUTES entry %q: want route=host:port with a lowercase route name", entry)
 		}
+		if _, dup := cfg.Routes[name]; dup {
+			return cfg, fmt.Errorf("HYDRA_BROWSER_EGRESS_ROUTES: route %q is listed twice", name)
+		}
+		if _, _, err := net.SplitHostPort(addr); err != nil {
+			return cfg, fmt.Errorf("HYDRA_BROWSER_EGRESS_ROUTES route %q address %q: %w", name, addr, err)
+		}
+		relay := BrowserEgressRelay{Addr: addr}
+		if authDir != "" {
+			raw, err := os.ReadFile(filepath.Join(authDir, name))
+			if err != nil {
+				return cfg, fmt.Errorf("read relay credential for route %q: %w", name, err)
+			}
+			relay.Auth = strings.TrimSpace(string(raw))
+			if !strings.Contains(relay.Auth, ":") {
+				return cfg, fmt.Errorf("relay credential for route %q must be user:password", name)
+			}
+		}
+		cfg.Routes[name] = relay
 	}
 	return cfg, nil
+}
+
+// RouteNames lists the configured routes in a stable order.
+func (c BrowserEgressConfig) RouteNames() []string {
+	names := make([]string, 0, len(c.Routes))
+	for name := range c.Routes {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	return names
 }
 
 // browserEgressIdentity is the authorized session behind a source IP.
 type browserEgressIdentity struct {
 	SessionID string
+	Route     string
 	MAC       string
 	Probe     bool
 }
@@ -159,7 +206,7 @@ func (s *Server) StartBrowserEgressProxyWithRetry(ctx context.Context, cfg Brows
 			listener, err := net.Listen("tcp", BrowserEgressListenAddress)
 			if err == nil {
 				log.Info().Str("listen", listener.Addr().String()).
-					Bool("relay_configured", cfg.RelayAddr != "").
+					Strs("routes", cfg.RouteNames()).
 					Msg("Browser egress proxy started")
 				go func() {
 					<-ctx.Done()
@@ -197,6 +244,7 @@ func (p *browserEgressProxy) serve(ctx context.Context, listener net.Listener) {
 // destination host:port, result and timing. Never paths, headers, bodies,
 // cookies or credentials.
 type browserEgressLog struct {
+	route   string
 	session string
 	method  string
 	target  string
@@ -211,7 +259,7 @@ func (l *browserEgressLog) emit() {
 	if l.status >= 400 || l.status == 0 {
 		ev = log.Warn()
 	}
-	ev.Str("route", "shed-browser").
+	ev.Str("route", l.route).
 		Str("session_id", l.session).
 		Str("method", l.method).
 		Str("target", l.target).
@@ -243,6 +291,10 @@ func (p *browserEgressProxy) handle(ctx context.Context, conn net.Conn) {
 		return
 	}
 	entry.session = identity.SessionID
+	if identity.Probe {
+		identity.Route = req.Header.Get(browserEgressProbeRouteHeader)
+	}
+	entry.route = identity.Route
 
 	target, status, reason := browserEgressTarget(req)
 	entry.target = target
@@ -256,8 +308,9 @@ func (p *browserEgressProxy) handle(ctx context.Context, conn net.Conn) {
 		writeProxyError(conn, entry.status, entry.reason)
 		return
 	}
-	if p.cfg.RelayAddr == "" {
-		entry.status, entry.reason = http.StatusBadGateway, "shed browser egress is not provisioned on this runner"
+	relay, ok := p.cfg.Routes[identity.Route]
+	if !ok {
+		entry.status, entry.reason = http.StatusBadGateway, fmt.Sprintf("browser egress route %q is not provisioned on this runner", identity.Route)
 		writeProxyError(conn, entry.status, entry.reason)
 		return
 	}
@@ -269,19 +322,19 @@ func (p *browserEgressProxy) handle(ctx context.Context, conn net.Conn) {
 	defer p.release(identity.SessionID)
 	_ = conn.SetReadDeadline(time.Time{})
 
-	upstream, err := p.dial(ctx, "tcp", p.cfg.RelayAddr)
+	upstream, err := p.dial(ctx, "tcp", relay.Addr)
 	if err != nil {
-		entry.status, entry.reason = http.StatusBadGateway, "shed relay unreachable"
+		entry.status, entry.reason = http.StatusBadGateway, "egress relay unreachable"
 		writeProxyError(conn, entry.status, entry.reason)
 		return
 	}
 	defer upstream.Close()
 
 	if req.Method == http.MethodConnect {
-		entry.status, entry.bytes, entry.reason = p.tunnel(conn, reader, upstream, target)
+		entry.status, entry.bytes, entry.reason = p.tunnel(conn, reader, upstream, target, relay)
 		return
 	}
-	entry.status, entry.bytes, entry.reason = p.forwardHTTP(conn, req, upstream)
+	entry.status, entry.bytes, entry.reason = p.forwardHTTP(conn, req, upstream, relay)
 }
 
 // authorize maps the connection's source to an authorized identity.
@@ -318,7 +371,7 @@ func (p *browserEgressProxy) authorize(ctx context.Context, remote net.Addr) (*b
 
 // browserEgressTarget validates the request shape: CONNECT to :443, or an
 // absolute http:// URL on :80. Private and special IP literals are refused
-// here too; node01 re-checks every resolved destination.
+// here too; the route's proxy re-checks every resolved destination.
 func browserEgressTarget(req *http.Request) (string, int, string) {
 	var host, port string
 	if req.Method == http.MethodConnect {
@@ -377,36 +430,36 @@ func publicAddr(addr netip.Addr) bool {
 	return true
 }
 
-func (p *browserEgressProxy) proxyAuthHeader() string {
-	if p.cfg.RelayAuth == "" {
+func proxyAuthHeader(relay BrowserEgressRelay) string {
+	if relay.Auth == "" {
 		return ""
 	}
-	return "Basic " + base64.StdEncoding.EncodeToString([]byte(p.cfg.RelayAuth))
+	return "Basic " + base64.StdEncoding.EncodeToString([]byte(relay.Auth))
 }
 
-func (p *browserEgressProxy) tunnel(client net.Conn, clientReader *bufio.Reader, upstream net.Conn, target string) (int, int64, string) {
+func (p *browserEgressProxy) tunnel(client net.Conn, clientReader *bufio.Reader, upstream net.Conn, target string, relay BrowserEgressRelay) (int, int64, string) {
 	var b strings.Builder
 	fmt.Fprintf(&b, "CONNECT %s HTTP/1.1\r\nHost: %s\r\n", target, target)
-	if auth := p.proxyAuthHeader(); auth != "" {
+	if auth := proxyAuthHeader(relay); auth != "" {
 		fmt.Fprintf(&b, "Proxy-Authorization: %s\r\n", auth)
 	}
 	b.WriteString("\r\n")
 	_ = upstream.SetDeadline(time.Now().Add(p.cfg.DialTimeout + 20*time.Second))
 	if _, err := io.WriteString(upstream, b.String()); err != nil {
-		writeProxyError(client, http.StatusBadGateway, "shed relay write failed")
-		return http.StatusBadGateway, 0, "shed relay write failed"
+		writeProxyError(client, http.StatusBadGateway, "egress relay write failed")
+		return http.StatusBadGateway, 0, "egress relay write failed"
 	}
 	upstreamReader := bufio.NewReader(upstream)
 	resp, err := http.ReadResponse(upstreamReader, &http.Request{Method: http.MethodConnect})
 	if err != nil {
-		writeProxyError(client, http.StatusBadGateway, "shed proxy did not answer")
-		return http.StatusBadGateway, 0, "shed proxy did not answer"
+		writeProxyError(client, http.StatusBadGateway, "egress proxy did not answer")
+		return http.StatusBadGateway, 0, "egress proxy did not answer"
 	}
 	_ = resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
 		// Squid's own error statuses (403 policy, 503 upstream) pass through
 		// so the browser shows a proxy error rather than a page.
-		reason := "shed proxy refused: " + resp.Status
+		reason := "egress proxy refused: " + resp.Status
 		writeProxyError(client, resp.StatusCode, reason)
 		return resp.StatusCode, 0, reason
 	}
@@ -418,10 +471,11 @@ func (p *browserEgressProxy) tunnel(client net.Conn, clientReader *bufio.Reader,
 	return http.StatusOK, n, ""
 }
 
-func (p *browserEgressProxy) forwardHTTP(client net.Conn, req *http.Request, upstream net.Conn) (int, int64, string) {
+func (p *browserEgressProxy) forwardHTTP(client net.Conn, req *http.Request, upstream net.Conn, relay BrowserEgressRelay) (int, int64, string) {
 	req.Header.Del("Proxy-Authorization")
 	req.Header.Del("Proxy-Connection")
-	if auth := p.proxyAuthHeader(); auth != "" {
+	req.Header.Del(browserEgressProbeRouteHeader)
+	if auth := proxyAuthHeader(relay); auth != "" {
 		req.Header.Set("Proxy-Authorization", auth)
 	}
 	// One request per connection keeps this a simple byte relay.
@@ -429,14 +483,14 @@ func (p *browserEgressProxy) forwardHTTP(client net.Conn, req *http.Request, ups
 	req.Header.Set("Connection", "close")
 	_ = upstream.SetDeadline(time.Now().Add(p.cfg.IdleTimeout))
 	if err := req.WriteProxy(upstream); err != nil {
-		writeProxyError(client, http.StatusBadGateway, "shed relay write failed")
-		return http.StatusBadGateway, 0, "shed relay write failed"
+		writeProxyError(client, http.StatusBadGateway, "egress relay write failed")
+		return http.StatusBadGateway, 0, "egress relay write failed"
 	}
 	upstreamReader := bufio.NewReader(upstream)
 	resp, err := http.ReadResponse(upstreamReader, req)
 	if err != nil {
-		writeProxyError(client, http.StatusBadGateway, "shed proxy did not answer")
-		return http.StatusBadGateway, 0, "shed proxy did not answer"
+		writeProxyError(client, http.StatusBadGateway, "egress proxy did not answer")
+		return http.StatusBadGateway, 0, "egress proxy did not answer"
 	}
 	defer resp.Body.Close()
 	resp.Close = true
@@ -525,8 +579,8 @@ func writeProxyError(conn net.Conn, status int, reason string) {
 }
 
 // browserEgressLookup authorizes a source IP from Docker state: a running
-// container on the isolated session network, labelled for the shed route by
-// Hydra at creation. Positive and negative answers are cached briefly so a
+// container on the isolated session network, labelled with a route by Hydra
+// at creation. Positive and negative answers are cached briefly so a
 // page load does not hit Docker per connection; a stopped container loses
 // access within browserEgressCacheTTL.
 func (dm *DevContainerManager) browserEgressLookup() browserEgressLookup {
@@ -540,7 +594,7 @@ func (dm *DevContainerManager) browserEgressLookup() browserEgressLookup {
 			return nil, err
 		}
 		defer dockerClient.Close()
-		identities, err := listShedBrowserIdentities(ctx, dockerClient)
+		identities, err := listBrowserEgressIdentities(ctx, dockerClient)
 		if err != nil {
 			return nil, err
 		}
@@ -584,16 +638,17 @@ func (c *browserEgressCache) replace(identities map[netip.Addr]*browserEgressIde
 	c.loadedAt = time.Now()
 }
 
-func listShedBrowserIdentities(ctx context.Context, dockerClient *client.Client) (map[netip.Addr]*browserEgressIdentity, error) {
+func listBrowserEgressIdentities(ctx context.Context, dockerClient *client.Client) (map[netip.Addr]*browserEgressIdentity, error) {
 	containers, err := dockerClient.ContainerList(ctx, container.ListOptions{
-		Filters: filters.NewArgs(filters.Arg("label", containerBrowserEgressLabel+"="+browserEgressShed)),
+		Filters: filters.NewArgs(filters.Arg("label", containerBrowserEgressLabel)),
 	})
 	if err != nil {
-		return nil, fmt.Errorf("list shed browser containers: %w", err)
+		return nil, fmt.Errorf("list browser egress containers: %w", err)
 	}
 	out := map[netip.Addr]*browserEgressIdentity{}
 	for _, c := range containers {
-		if c.NetworkSettings == nil {
+		route := c.Labels[containerBrowserEgressLabel]
+		if c.NetworkSettings == nil || !browseregress.ValidRouteName(route) {
 			continue
 		}
 		network, ok := c.NetworkSettings.Networks[SandboxNetworkName]
@@ -606,6 +661,7 @@ func listShedBrowserIdentities(ctx context.Context, dockerClient *client.Client)
 		}
 		out[ip] = &browserEgressIdentity{
 			SessionID: c.Labels[containerSessionIDLabel],
+			Route:     route,
 			MAC:       network.MacAddress,
 		}
 	}

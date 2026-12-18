@@ -24,7 +24,7 @@ import (
 
 // Not enrolled: org-c has a valid grant but no enrollment.
 func TestCreateTaskFromPromptRejectsShedForUnenrolledTenant(t *testing.T) {
-	f := newBrowserEgressFixture(t, "org-a")
+	f := newBrowserEgressFixture(t, "org-a=shed")
 	f.project.OrganizationID = "org-c"
 	body := baseBody()
 	body["browser_egress"] = "shed"
@@ -69,7 +69,7 @@ func newBrowserEgressFixture(t *testing.T, enrollments ...string) *browserEgress
 	service.SetTestMode(true)
 	cfg := &config.ServerConfig{BrowserEgress: config.BrowserEgress{
 		DispatchGrantPublicKeys: []string{base64.StdEncoding.EncodeToString(pub)},
-		ShedEnrollments:         enrollments,
+		Enrollments:             enrollments,
 	}}
 	server := &HelixAPIServer{
 		Cfg:   cfg,
@@ -85,9 +85,14 @@ func newBrowserEgressFixture(t *testing.T, enrollments ...string) *browserEgress
 
 func (f *browserEgressFixture) grant(t *testing.T, orgID, projectID string) string {
 	t.Helper()
+	return f.routeGrant(t, orgID, projectID, "shed")
+}
+
+func (f *browserEgressFixture) routeGrant(t *testing.T, orgID, projectID, route string) string {
+	t.Helper()
 	now := time.Now()
 	g, err := browseregress.SignGrant(f.priv, browseregress.GrantClaims{
-		Audience: browseregress.GrantAudience, OrganizationID: orgID, ProjectID: projectID, Route: "shed",
+		Audience: browseregress.GrantAudience, OrganizationID: orgID, ProjectID: projectID, Route: route,
 		IssuedAt: now.Unix(), ExpiresAt: now.Add(2 * time.Minute).Unix(),
 	})
 	require.NoError(t, err)
@@ -149,18 +154,51 @@ func TestCreateTaskFromPromptIgnoresClientSuppliedRouteColumn(t *testing.T) {
 }
 
 func TestCreateTaskFromPromptPersistsShedForValidEnrolledGrant(t *testing.T) {
-	f := newBrowserEgressFixture(t, "org-a")
+	f := newBrowserEgressFixture(t, "org-a=shed")
 	f.project.OrganizationID = "org-a"
 	stored := f.expectCreate(t)
 	body := baseBody()
 	body["browser_egress"] = "shed"
 	rec := f.post(t, body, f.grant(t, "org-a", "project-1"))
 	require.Equal(t, http.StatusCreated, rec.Code, rec.Body.String())
-	require.Equal(t, types.BrowserEgressShed, stored.BrowserEgressRoute)
+	require.Equal(t, "shed", stored.BrowserEgressRoute)
+}
+
+// A second route is pure configuration: the same tenant enrolled for "us"
+// gets "us", and cannot use a grant for one route to take another.
+func TestCreateTaskFromPromptPersistsConfiguredRoute(t *testing.T) {
+	f := newBrowserEgressFixture(t, "org-a=shed", "org-a=us")
+	f.project.OrganizationID = "org-a"
+	stored := f.expectCreate(t)
+	body := baseBody()
+	body["browser_egress"] = "us"
+	rec := f.post(t, body, f.routeGrant(t, "org-a", "project-1", "us"))
+	require.Equal(t, http.StatusCreated, rec.Code, rec.Body.String())
+	require.Equal(t, "us", stored.BrowserEgressRoute)
+
+	rec = f.post(t, body, f.routeGrant(t, "org-a", "project-1", "shed"))
+	require.Equal(t, http.StatusForbidden, rec.Code, rec.Body.String())
+}
+
+func TestCreateTaskFromPromptRejectsRouteTenantIsNotEnrolledFor(t *testing.T) {
+	f := newBrowserEgressFixture(t, "org-a=shed", "org-b=us")
+	f.project.OrganizationID = "org-a"
+	body := baseBody()
+	body["browser_egress"] = "us"
+	rec := f.post(t, body, f.routeGrant(t, "org-a", "project-1", "us"))
+	require.Equal(t, http.StatusForbidden, rec.Code, rec.Body.String())
+}
+
+func TestCreateTaskFromPromptRejectsMalformedRouteName(t *testing.T) {
+	f := newBrowserEgressFixture(t, "org-a=shed")
+	body := baseBody()
+	body["browser_egress"] = "../shed"
+	rec := f.post(t, body, "")
+	require.Equal(t, http.StatusBadRequest, rec.Code, rec.Body.String())
 }
 
 func TestCreateTaskFromPromptFailsClosedOnInvalidEnrollmentConfig(t *testing.T) {
-	f := newBrowserEgressFixture(t, ":project-1")
+	f := newBrowserEgressFixture(t, ":project-1=shed")
 	body := baseBody()
 	body["browser_egress"] = "shed"
 	rec := f.post(t, body, f.grant(t, "", "project-1"))
@@ -179,7 +217,7 @@ func TestCreateTaskFromPromptRejectsShedWithoutValidGrant(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			f := newBrowserEgressFixture(t, "org-a", "org-b")
+			f := newBrowserEgressFixture(t, "org-a=shed", "org-b=shed")
 			f.project.OrganizationID = "org-a"
 			// No CreateSpecTask expectation: any attempt to persist fails the test.
 			body := baseBody()
@@ -197,7 +235,7 @@ func TestCloneTaskToProjectDoesNotCopyBrowserEgressRoute(t *testing.T) {
 	server := &HelixAPIServer{Store: mockStore}
 	source := &types.SpecTask{
 		ID: "source-task", ProjectID: "project-1", Name: "Recruit run",
-		BrowserEgressRoute: types.BrowserEgressShed,
+		BrowserEgressRoute: "shed",
 		SandboxRuntime:     types.SandboxRuntimeHeadlessUbuntu,
 	}
 	mockStore.EXPECT().GetProject(gomock.Any(), "project-1").Return(&types.Project{ID: "project-1", OrganizationID: "org-a"}, nil)

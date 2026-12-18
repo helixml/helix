@@ -149,10 +149,11 @@ func run(cmd *cobra.Command, args []string) {
 		log.Error().Msg("HELIX_API_URL is empty; sandbox API proxy not started, sessions cannot reach the Helix API")
 	}
 
-	// Managed-browser shed egress listener. Without a relay it still starts,
-	// so shed sessions see a clear proxy error instead of a direct fallback.
+	// Managed-browser egress listener. It starts even with no routes
+	// configured, so a routed session sees a clear proxy error instead of a
+	// direct fallback.
 	if browserEgressCfg, err := hydra.BrowserEgressConfigFromEnv(); err != nil {
-		log.Error().Err(err).Msg("Browser egress relay misconfigured; shed browser sessions will fail")
+		log.Error().Err(err).Msg("Browser egress routes misconfigured; routed browser sessions will fail")
 		server.StartBrowserEgressProxyWithRetry(ctx, hydra.BrowserEgressConfig{}, 2*time.Second)
 	} else {
 		server.StartBrowserEgressProxyWithRetry(ctx, browserEgressCfg, 2*time.Second)

@@ -1,12 +1,17 @@
-// Package browseregress authorizes the managed-browser shed egress route.
+// Package browseregress authorizes managed-browser egress routes.
 //
-// A task gets the shed route only when three independent checks pass:
+// A route is an operator-defined name ("shed", "us", ...) for an egress proxy
+// that runners reach through a relay. Nothing in Helix is specific to a
+// route: adding one is configuration (enrollments here, the relay address on
+// each runner, the proxy itself). A task gets a non-direct route only when
+// three independent checks pass:
 //
 //  1. the caller is normally authorized to create a task in the project
 //     (done by the HTTP handler before calling Authorize);
 //  2. the request carries a dispatch grant signed by HelixOS's Ed25519 key,
 //     bound to the target organization and project, with a short lifetime;
-//  3. the organization (or organization:project) is enrolled by an admin.
+//  3. the organization (or organization:project) is enrolled for that route
+//     by an operator.
 //
 // HelixOS dispatches with the run owner's own API key, so the user, project,
 // a plain header, a hostname or a free-text source alone never authorize the
@@ -19,6 +24,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"regexp"
 	"strings"
 	"time"
 
@@ -39,12 +45,45 @@ const MaxGrantLifetime = 5 * time.Minute
 const clockSkew = 30 * time.Second
 
 var (
-	ErrNotConfigured = errors.New("shed browser egress is not configured on this server")
-	ErrMissingGrant  = errors.New("shed browser egress requires a HelixOS dispatch grant")
+	ErrNotConfigured = errors.New("browser egress routes are not configured on this server")
+	ErrMissingGrant  = errors.New("a browser egress route requires a HelixOS dispatch grant")
 	ErrInvalidGrant  = errors.New("invalid dispatch grant")
-	ErrNotEnrolled   = errors.New("organization or project is not enrolled for shed browser egress")
-	ErrUnknownRoute  = errors.New("browser_egress must be empty, \"direct\" or \"shed\"")
+	ErrNotEnrolled   = errors.New("organization or project is not enrolled for this browser egress route")
+	ErrUnknownRoute  = errors.New("browser_egress must be empty, \"direct\" or a route name of lowercase letters, digits and dashes")
 )
+
+// routeNamePattern bounds route names: they become a Docker label value, a
+// container env value, a metrics label and a 16-character DB column.
+var routeNamePattern = regexp.MustCompile(`^[a-z][a-z0-9-]{0,15}$`)
+
+// ValidRouteName reports whether name can name a non-direct route.
+func ValidRouteName(name string) bool {
+	return name != types.BrowserEgressDirect && routeNamePattern.MatchString(name)
+}
+
+// ParseEnrollments parses "org=route" and "org:project=route" entries into
+// tenant ("org" or "org:project") -> set of routes. HelixOS uses the same
+// format, so one value can be pasted into both services.
+func ParseEnrollments(entries []string) (map[string]map[string]bool, error) {
+	out := map[string]map[string]bool{}
+	for _, e := range entries {
+		e = strings.TrimSpace(e)
+		if e == "" {
+			continue
+		}
+		tenant, route, ok := strings.Cut(e, "=")
+		tenant, route = strings.TrimSpace(tenant), strings.TrimSpace(route)
+		org, project, hasProject := strings.Cut(tenant, ":")
+		if !ok || org == "" || (hasProject && project == "") || strings.Contains(project, ":") || !ValidRouteName(route) {
+			return nil, fmt.Errorf("invalid browser egress enrollment %q: want org=route or org:project=route", e)
+		}
+		if out[tenant] == nil {
+			out[tenant] = map[string]bool{}
+		}
+		out[tenant][route] = true
+	}
+	return out, nil
+}
 
 // GrantClaims is the signed payload of a dispatch grant.
 type GrantClaims struct {
@@ -59,13 +98,13 @@ type GrantClaims struct {
 // Authorizer holds the trusted keys and enrollments.
 type Authorizer struct {
 	keys        []ed25519.PublicKey
-	enrollments map[string]bool // "org" or "org:project"
+	enrollments map[string]map[string]bool // "org" or "org:project" -> routes
 }
 
 // NewAuthorizer parses the configured public keys and enrollments. An empty
 // configuration is valid and authorizes nothing.
 func NewAuthorizer(publicKeys, enrollments []string) (*Authorizer, error) {
-	a := &Authorizer{enrollments: map[string]bool{}}
+	a := &Authorizer{}
 	for _, raw := range publicKeys {
 		raw = strings.TrimSpace(raw)
 		if raw == "" {
@@ -77,17 +116,11 @@ func NewAuthorizer(publicKeys, enrollments []string) (*Authorizer, error) {
 		}
 		a.keys = append(a.keys, ed25519.PublicKey(key))
 	}
-	for _, e := range enrollments {
-		e = strings.TrimSpace(e)
-		if e == "" {
-			continue
-		}
-		org, project, hasProject := strings.Cut(e, ":")
-		if org == "" || (hasProject && project == "") || strings.Contains(project, ":") {
-			return nil, fmt.Errorf("invalid shed browser egress enrollment %q", e)
-		}
-		a.enrollments[e] = true
+	parsed, err := ParseEnrollments(enrollments)
+	if err != nil {
+		return nil, err
 	}
+	a.enrollments = parsed
 	return a, nil
 }
 
@@ -99,12 +132,11 @@ func (a *Authorizer) Configured() bool {
 // Authorize returns the route to persist for a task. A request for anything
 // other than direct must carry a valid grant for an enrolled tenant; failure
 // is an error rather than a silent downgrade, so HelixOS sees it.
-func (a *Authorizer) Authorize(requested types.BrowserEgressRoute, grant, orgID, projectID string, now time.Time) (types.BrowserEgressRoute, error) {
-	switch requested {
-	case "", types.BrowserEgressDirect:
+func (a *Authorizer) Authorize(requested, grant, orgID, projectID string, now time.Time) (string, error) {
+	if requested == "" || requested == types.BrowserEgressDirect {
 		return types.BrowserEgressDirect, nil
-	case types.BrowserEgressShed:
-	default:
+	}
+	if !ValidRouteName(requested) {
 		return types.BrowserEgressDirect, ErrUnknownRoute
 	}
 	if !a.Configured() {
@@ -117,13 +149,13 @@ func (a *Authorizer) Authorize(requested types.BrowserEgressRoute, grant, orgID,
 	if err != nil {
 		return types.BrowserEgressDirect, err
 	}
-	if orgID == "" || claims.OrganizationID != orgID || claims.ProjectID != projectID || claims.Route != string(types.BrowserEgressShed) {
+	if orgID == "" || claims.OrganizationID != orgID || claims.ProjectID != projectID || claims.Route != requested {
 		return types.BrowserEgressDirect, fmt.Errorf("%w: grant is not for this organization, project and route", ErrInvalidGrant)
 	}
-	if !a.enrollments[orgID] && !a.enrollments[orgID+":"+projectID] {
+	if !a.enrollments[orgID][requested] && !a.enrollments[orgID+":"+projectID][requested] {
 		return types.BrowserEgressDirect, ErrNotEnrolled
 	}
-	return types.BrowserEgressShed, nil
+	return requested, nil
 }
 
 // verify checks the signature, audience and lifetime of a grant of the form

@@ -575,7 +575,7 @@ func (h *HydraExecutor) StartDesktop(ctx context.Context, agent *types.DesktopAg
 		DiskSizeGB:                agent.DiskSizeGB,
 		PidsLimit:                 agent.PidsLimit,
 		NoNewPrivileges:           agent.NoNewPrivileges,
-		BrowserEgress:             string(types.EffectiveBrowserEgressRoute(agent.BrowserEgress)),
+		BrowserEgress:             types.EffectiveBrowserEgressRoute(agent.BrowserEgress),
 	}
 	if botHome != nil {
 		spec := botHome.spec

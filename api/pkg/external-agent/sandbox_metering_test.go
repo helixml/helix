@@ -387,10 +387,11 @@ func TestBeginSandboxMeteringKeepsCreditRefusalIdentity(t *testing.T) {
 func TestResolveSpecTaskLaunchConfigAppliesBrowserEgressRoute(t *testing.T) {
 	for _, tc := range []struct {
 		name  string
-		route types.BrowserEgressRoute
-		want  types.BrowserEgressRoute
+		route string
+		want  string
 	}{
-		{"shed task", types.BrowserEgressShed, types.BrowserEgressShed},
+		{"shed task", "shed", "shed"},
+		{"us task", "us", "us"},
 		{"direct task", types.BrowserEgressDirect, types.BrowserEgressDirect},
 		{"pre-existing task without the column", "", types.BrowserEgressDirect},
 	} {
@@ -408,18 +409,18 @@ func TestResolveSpecTaskLaunchConfigAppliesBrowserEgressRoute(t *testing.T) {
 	}
 }
 
-// A caller-supplied route is discarded: only a spec task can grant shed.
+// A caller-supplied route is discarded: only a spec task can grant a route.
 func TestResolveSpecTaskLaunchConfigDiscardsCallerBrowserEgress(t *testing.T) {
 	ctrl := gomock.NewController(t)
 	mockStore := store.NewMockStore(ctrl)
 	executor := newTestExecutor(mockStore)
 
-	agent := &types.DesktopAgent{SessionID: "ses_1", BrowserEgress: types.BrowserEgressShed}
+	agent := &types.DesktopAgent{SessionID: "ses_1", BrowserEgress: "shed"}
 	require.NoError(t, executor.resolveSpecTaskLaunchConfig(context.Background(), agent))
 	require.Equal(t, types.BrowserEgressDirect, agent.BrowserEgress)
 
 	mockStore.EXPECT().GetSpecTask(gomock.Any(), "spt_direct").Return(&types.SpecTask{ID: "spt_direct", ProjectID: "prj_1"}, nil)
-	agent = &types.DesktopAgent{SessionID: "ses_2", SpecTaskID: "spt_direct", BrowserEgress: types.BrowserEgressShed}
+	agent = &types.DesktopAgent{SessionID: "ses_2", SpecTaskID: "spt_direct", BrowserEgress: "shed"}
 	require.NoError(t, executor.resolveSpecTaskLaunchConfig(context.Background(), agent))
 	require.Equal(t, types.BrowserEgressDirect, agent.BrowserEgress)
 }

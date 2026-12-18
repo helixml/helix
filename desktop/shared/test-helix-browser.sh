@@ -397,5 +397,16 @@ check "shed mode sets exactly one proxy" "1" "$(tr ' ' '\n' <<< "$args" | grep -
 check "status reports shed egress" "shed" "$(HELIX_BROWSER_EGRESS=shed "$BROWSER" status --json | jq -r .egress.route)"
 check "status shows no proxy address or secret" "no" "$(HELIX_BROWSER_EGRESS=shed "$BROWSER" status --json | grep -q 3130 && echo yes || echo no)"
 "$BROWSER" stop
+# Any configured route uses the same listener; Hydra picks the relay.
+HELIX_BROWSER_EGRESS=us "$BROWSER" ensure 2>/dev/null
+args=" $(cat "$FAKE_DIR/last-args") "
+contains "us route launches with the egress listener" " --proxy-server=http://192.0.2.1:3130 " "$args"
+check "status reports us egress" "us" "$(HELIX_BROWSER_EGRESS=us "$BROWSER" status --json | jq -r .egress.route)"
+"$BROWSER" stop
+HELIX_BROWSER_EGRESS='us;rm -rf /' "$BROWSER" ensure 2>/dev/null
+args=" $(cat "$FAKE_DIR/last-args") "
+check "malformed route is direct" "no" "$([[ "$args" == *--proxy-server* ]] && echo yes || echo no)"
+check "status reports malformed route as direct" "direct" "$(HELIX_BROWSER_EGRESS='us;rm -rf /' "$BROWSER" status --json | jq -r .egress.route)"
+"$BROWSER" stop
 
 echo "PASS: $pass checks"
