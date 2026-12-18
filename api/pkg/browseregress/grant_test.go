@@ -120,3 +120,20 @@ func mustAuthorizer(t *testing.T, keys, enrollments []string) *Authorizer {
 	require.NoError(t, err)
 	return a
 }
+
+// goldenGrant is produced by HelixOS's signer (internal/helix/dispatch_grant.go):
+// seed bytes 0..31, org_golden/prj_golden, iat 1800000000, exp +120s. Both
+// repos check it, so a wire-format change on either side fails a test.
+const goldenGrant = "eyJhdWQiOiJoZWxpeC1icm93c2VyLWVncmVzcyIsIm9yZ19pZCI6Im9yZ19nb2xkZW4iLCJwcm9qZWN0X2lkIjoicHJqX2dvbGRlbiIsInJvdXRlIjoic2hlZCIsImlhdCI6MTgwMDAwMDAwMCwiZXhwIjoxODAwMDAwMTIwfQ.LmzjddCHw2_iM-l-EkCiXG9RazMpwbFn0X-5ReXKxQbjfe6qYM5ZL91hTre7OghTgG9_JZaa_yTAGCP6U6nzDA"
+
+func TestAuthorizeAcceptsHelixOSGoldenGrant(t *testing.T) {
+	seed := make([]byte, ed25519.SeedSize)
+	for i := range seed {
+		seed[i] = byte(i)
+	}
+	pub := ed25519.NewKeyFromSeed(seed).Public().(ed25519.PublicKey)
+	a := mustAuthorizer(t, []string{base64.StdEncoding.EncodeToString(pub)}, []string{"org_golden"})
+	got, err := a.Authorize("shed", goldenGrant, "org_golden", "prj_golden", time.Unix(1800000060, 0))
+	require.NoError(t, err)
+	require.Equal(t, types.BrowserEgressShed, got)
+}
