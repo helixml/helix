@@ -79,6 +79,17 @@ func (s *ProviderFailureExplainSuite) TestContextLengthFailureExplainsAbort() {
 	s.NotNil(failure)
 }
 
+func (s *ProviderFailureExplainSuite) TestNonRetryable400FailureDoesNotClaimModelUnavailable() {
+	s.store.EXPECT().ListLLMCalls(gomock.Any(), gomock.Any()).Return([]*types.LLMCall{
+		llmCall(time.Second, `error, status code: 400, status: 400 Bad Request, message: 29 validation errors`),
+	}, int64(1), nil)
+
+	got, failure := s.server.maybeExplainProviderFailure(context.Background(), "ses_1", genericAbort)
+	s.Equal(providerRequestRejectedMessage, got)
+	s.NotContains(got, "temporarily unavailable")
+	s.NotNil(failure)
+}
+
 // A single failure is reported without the "consecutive" clause — claiming a
 // pattern from one data point would be a fabrication.
 func (s *ProviderFailureExplainSuite) TestSingleFailureOmitsAttemptCount() {

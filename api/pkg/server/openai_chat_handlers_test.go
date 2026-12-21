@@ -258,3 +258,73 @@ func (s *FindProviderWithModelSuite) TestChatCompletionWithoutAppPassesOrganizat
 
 	s.Equal(http.StatusOK, rw.Code)
 }
+
+func TestCreateChatCompletionRejectsUnsupportedContentPartTypes(t *testing.T) {
+	tests := []struct {
+		name        string
+		body        string
+		wantContain string
+	}{
+		{
+			name:        "file part (PDF attachment from OpenCode)",
+			body:        `{"model":"glm-5.3-flash","messages":[{"role":"user","content":[{"type":"text","text":"Attached media:"},{"type":"file","file":{"filename":"cv.pdf","file_data":"data:application/pdf;base64,JVBERi0="}}]}]}`,
+			wantContain: `content part type "file" is not supported on /v1/chat/completions`,
+		},
+		{
+			name:        "input_audio part",
+			body:        `{"model":"glm-5.3-flash","messages":[{"role":"user","content":[{"type":"input_audio","input_audio":{"data":"AAAA","format":"wav"}}]}]}`,
+			wantContain: `unsupported content part type "input_audio"`,
+		},
+		{
+			name:        "video_url part",
+			body:        `{"model":"glm-5.3-flash","messages":[{"role":"user","content":[{"type":"video_url","video_url":{"url":"https://example.com/a.mp4"}}]}]}`,
+			wantContain: `unsupported content part type "video_url"`,
+		},
+		{
+			name:        "image_url without url",
+			body:        `{"model":"glm-5.3-flash","messages":[{"role":"user","content":[{"type":"image_url","image_url":{"url":"   "}}]}]}`,
+			wantContain: `image_url.url is required`,
+		},
+		{
+			name:        "image_url null",
+			body:        `{"model":"glm-5.3-flash","messages":[{"role":"user","content":[{"type":"image_url","image_url":null}]}]}`,
+			wantContain: `image_url.url is required`,
+		},
+		{
+			name:        "empty part type",
+			body:        `{"model":"glm-5.3-flash","messages":[{"role":"user","content":[{"type":""}]}]}`,
+			wantContain: `unsupported content part type ""`,
+		},
+		{
+			name:        "tool message missing tool_call_id",
+			body:        `{"model":"glm-5.3-flash","messages":[{"role":"tool","content":"No tool named  exists","tool_call_id":""}]}`,
+			wantContain: `messages[0].tool_call_id is required when role is "tool"`,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", strings.NewReader(tt.body))
+			req = req.WithContext(setRequestUser(req.Context(), types.User{ID: "user_test"}))
+			rw := httptest.NewRecorder()
+
+			new(HelixAPIServer).createChatCompletion(rw, req)
+
+			require.Equal(t, http.StatusBadRequest, rw.Code)
+			require.Contains(t, rw.Body.String(), tt.wantContain)
+		})
+	}
+}
+
+func TestValidateChatCompletionMessagesAcceptsTextAndImageURL(t *testing.T) {
+	err := validateChatCompletionMessages([]openai.ChatCompletionMessage{
+		{
+			Role: openai.ChatMessageRoleUser,
+			MultiContent: []openai.ChatMessagePart{
+				{Type: openai.ChatMessagePartTypeText, Text: "describe this"},
+				{Type: openai.ChatMessagePartTypeImageURL, ImageURL: &openai.ChatMessageImageURL{URL: "data:image/png;base64,iVBORw0KGgo="}},
+			},
+		},
+	})
+	require.NoError(t, err)
+}

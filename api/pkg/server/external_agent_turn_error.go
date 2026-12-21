@@ -126,6 +126,11 @@ func (apiServer *HelixAPIServer) commitTurnError(ctx context.Context, interactio
 		if isContextLengthFailure(providerFailure) {
 			errorMsg = contextLengthFailureMessage
 			apiServer.recordProviderRecovery(ctx, interaction, providerFailure)
+		} else if isNonRetryableProviderRequestError(providerFailure) {
+			if isOpaqueProviderAbort(errorMsg) {
+				errorMsg = providerRequestRejectedMessage
+			}
+			apiServer.recordProviderRecovery(ctx, interaction, providerFailure)
 		} else {
 			if isOpaqueProviderAbort(errorMsg) {
 				errorMsg = "The AI model was temporarily unavailable, so this task did not run."
