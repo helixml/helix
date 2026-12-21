@@ -96,9 +96,29 @@ test("strips PDF tool attachments (including uppercase data URLs) and handles un
       assert.deepEqual(readState.attachments, [])
       assert.doesNotMatch(readState.output, /^undefined/)
       assert.match(readState.output, /^\[PDF attachment omitted/)
-      assert.match(readState.output, /pdftotext "\/home\/retro\/work\/incoming\/CV\.pdf" -/)
+      assert.match(readState.output, /pdftotext '\/home\/retro\/work\/incoming\/CV\.pdf' -/)
     },
   )
+})
+
+test("POSIX single-quotes untrusted PDF filenames in pdftotext hint to prevent command substitution", async () => {
+  await withOpenCodeConfig(undefined, async () => {
+    const readState = {
+      status: "completed",
+      input: { filePath: "/home/retro/work/incoming/$(env)'O`id`.pdf" },
+      output: "PDF read successfully",
+      attachments: [{ mime: "application/pdf", url: "data:application/pdf;base64,JVBERi0=" }],
+    }
+    const output = {
+      messages: [{ info: {}, parts: [{ type: "tool", state: readState }] }],
+    }
+
+    const plugin = await helixMediaBudget()
+    await plugin["experimental.chat.messages.transform"]({}, output)
+
+    assert.deepEqual(readState.attachments, [])
+    assert.ok(readState.output.includes("pdftotext '/home/retro/work/incoming/$(env)'\\''O`id`.pdf' -"))
+  })
 })
 
 test("strips unsupported binary tool attachments in original order while keeping text", async () => {
@@ -226,7 +246,16 @@ test("replaces inline data-URL PDF file parts while preserving workspace file://
       url: "data:application/pdf;base64,JVBERi0xLjc=",
     }
     const output = {
-      messages: [{ info: {}, parts: [workspaceRef, inlinePDF] }],
+      messages: [
+        {
+          info: {},
+          parts: [
+            workspaceRef,
+            inlinePDF,
+            { type: "file", mime: "application/pdf", filename: "remote.pdf", url: "https://example.com/remote.pdf" },
+          ],
+        },
+      ],
     }
 
     const plugin = await helixMediaBudget()
@@ -237,5 +266,8 @@ test("replaces inline data-URL PDF file parts while preserving workspace file://
     assert.equal(output.messages[0].parts[1].id, "prt_1")
     assert.match(output.messages[0].parts[1].text, /PDF attachment omitted/)
     assert.match(output.messages[0].parts[1].text, /File: "CV\.pdf"/)
+    assert.equal(output.messages[0].parts[2].type, "text")
+    assert.match(output.messages[0].parts[2].text, /PDF attachment omitted/)
+    assert.match(output.messages[0].parts[2].text, /File: "remote\.pdf"/)
   })
 })

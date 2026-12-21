@@ -34,9 +34,13 @@ function isUnsupportedAttachmentMime(mime) {
   return mime !== "" && !mime.startsWith("text/") && !mime.startsWith("image/")
 }
 
+function shellSingleQuote(value) {
+  return `'${value.replace(/'/g, `'\\''`)}'`
+}
+
 function pdfOmittedMarker(filePath, fileLabel) {
   if (filePath) {
-    return `[PDF attachment omitted: native PDF attachments are not supported by this model endpoint; extract text with \`pdftotext ${JSON.stringify(filePath)} -\` instead. Source: ${JSON.stringify(filePath)}.]`
+    return `[PDF attachment omitted: native PDF attachments are not supported by this model endpoint; extract text with \`pdftotext ${shellSingleQuote(filePath)} -\` instead. Source: ${JSON.stringify(filePath)}.]`
   }
   const suffix = fileLabel ? ` File: ${JSON.stringify(fileLabel)}.` : ""
   return `[PDF attachment omitted: native PDF attachments are not supported by this model endpoint; extract text with \`pdftotext\` instead.${suffix}]`
@@ -78,6 +82,8 @@ export default async function helixMediaBudget() {
         return null
       }
 
+      if (!Array.isArray(output?.messages)) return
+
       for (let messageIndex = output.messages.length - 1; messageIndex >= 0; messageIndex--) {
         const parts = output.messages[messageIndex].parts
         if (!Array.isArray(parts)) continue
@@ -86,7 +92,8 @@ export default async function helixMediaBudget() {
           const part = parts[partIndex]
           if (!part) continue
 
-          if (part.type === "file" && typeof part.url === "string" && DATA_URL.test(part.url)) {
+          if (part.type === "file" && typeof part.url === "string" && !/^file:/i.test(part.url)) {
+            const isData = DATA_URL.test(part.url)
             const mime = attachmentMime(part)
             const fileLabel = typeof part.filename === "string" && part.filename !== "" ? part.filename : null
             const fileSuffix = fileLabel ? ` File: ${JSON.stringify(fileLabel)}.` : ""
@@ -95,8 +102,8 @@ export default async function helixMediaBudget() {
             if (mime === "application/pdf") {
               marker = pdfOmittedMarker(null, fileLabel)
             } else if (mime.startsWith("image/")) {
-              marker = checkImage(part.url, true, fileSuffix)
-            } else if (isUnsupportedAttachmentMime(mime)) {
+              marker = checkImage(part.url, isData, fileSuffix)
+            } else if (isData && isUnsupportedAttachmentMime(mime)) {
               marker = unsupportedBinaryMarker(mime, fileSuffix)
             }
 

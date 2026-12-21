@@ -728,6 +728,7 @@ func TestIsNonRetryableProviderRequestError(t *testing.T) {
 		{name: "415 unsupported media type", err: `error, status code: 415, message: unsupported media type`, want: true},
 		{name: "422 unprocessable entity", err: `error, status code: 422, message: invalid schema`, want: true},
 		{name: "429 insufficient quota", err: `error, status code: 429, message: insufficient_quota`, want: true},
+		{name: "429 openai current quota wording", err: `error, status code: 429, message: You exceeded your current quota, please check your plan and billing details.`, want: true},
 		{name: "429 rate limit stays retryable", err: `error, status code: 429, message: rate limit exceeded`, want: false},
 		{name: "404 model reloading stays retryable", err: `error, status code: 404, message: model not found`, want: false},
 		{name: "408 timeout stays retryable", err: `error, status code: 408, message: request timeout`, want: false},

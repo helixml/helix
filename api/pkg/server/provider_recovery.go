@@ -165,7 +165,12 @@ func isNonRetryableProviderRequestError(failure *types.LLMCall) bool {
 		http.StatusUnprocessableEntity:
 		return true
 	case http.StatusTooManyRequests:
-		return failure != nil && strings.Contains(strings.ToLower(failure.Error), errorTypeInsufficient)
+		if failure == nil {
+			return false
+		}
+		errMsg := strings.ToLower(failure.Error)
+		return strings.Contains(errMsg, errorTypeInsufficient) ||
+			strings.Contains(errMsg, "exceeded your current quota")
 	default:
 		return false
 	}
