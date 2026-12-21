@@ -612,7 +612,13 @@ var validChatMessageRoles = map[string]bool{
 }
 
 // validateChatCompletionMessages checks the messages array of a chat
-// completion request: at least one message, each with a known role.
+// completion request: at least one message, each with a known role, and only
+// content part types that /v1/chat/completions can preserve without loss.
+//
+// go-openai's ChatMessagePart only models "text" and "image_url"; unmarshaling
+// a "file" (PDF), "input_audio" or "video_url" part drops its payload and would
+// forward a corrupt {"type":"file"} stub upstream. Reject those cleanly at the
+// proxy boundary instead.
 func validateChatCompletionMessages(messages []openai.ChatCompletionMessage) error {
 	if len(messages) == 0 {
 		return errors.New("messages is required and must contain at least one message")
@@ -620,6 +626,22 @@ func validateChatCompletionMessages(messages []openai.ChatCompletionMessage) err
 	for i, m := range messages {
 		if !validChatMessageRoles[m.Role] {
 			return fmt.Errorf("messages[%d].role must be one of system, developer, user, assistant, tool or function", i)
+		}
+		if m.Role == openai.ChatMessageRoleTool && strings.TrimSpace(m.ToolCallID) == "" {
+			return fmt.Errorf("messages[%d].tool_call_id is required when role is \"tool\"", i)
+		}
+		for j, part := range m.MultiContent {
+			switch part.Type {
+			case openai.ChatMessagePartTypeText:
+			case openai.ChatMessagePartTypeImageURL:
+				if part.ImageURL == nil || strings.TrimSpace(part.ImageURL.URL) == "" {
+					return fmt.Errorf("messages[%d].content[%d]: image_url.url is required", i, j)
+				}
+			case "file":
+				return fmt.Errorf("messages[%d].content[%d]: content part type \"file\" is not supported on /v1/chat/completions; extract text (for example with pdftotext) and send it as text", i, j)
+			default:
+				return fmt.Errorf("messages[%d].content[%d]: unsupported content part type %q; supported types are \"text\" and \"image_url\"", i, j, part.Type)
+			}
 		}
 	}
 	return nil

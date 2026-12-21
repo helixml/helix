@@ -159,6 +159,23 @@ type openCodeModelOption struct {
 	ReasoningEffort string `json:"reasoningEffort,omitempty"`
 }
 
+// openCodeInputModalities keeps only the input modalities Helix's
+// /v1/chat/completions proxy can forward over @ai-sdk/openai-compatible
+// ("text" and "image"). Advertising "pdf", "audio", or "video" causes OpenCode
+// to attach type:"file" / audio / video parts that /v1/chat/completions rejects.
+func openCodeInputModalities(modalities []string) []string {
+	result := make([]string, 0, len(modalities))
+	for _, modality := range modalities {
+		switch strings.ToLower(strings.TrimSpace(modality)) {
+		case "text":
+			result = append(result, "text")
+		case "image":
+			result = append(result, "image")
+		}
+	}
+	return result
+}
+
 func openCodeModalities(modalities []string) []string {
 	result := make([]string, len(modalities))
 	for i, modality := range modalities {
@@ -194,12 +211,16 @@ func (d *SettingsDaemon) buildOpenCodeConfig(baseURL string) openCodeConfig {
 		ToolCall: true,
 	}
 	if len(d.codeAgentConfig.InputModalities) > 0 || len(d.codeAgentConfig.OutputModalities) > 0 {
-		model.Modalities = &openCodeModelModalities{
-			Input:  openCodeModalities(d.codeAgentConfig.InputModalities),
-			Output: openCodeModalities(d.codeAgentConfig.OutputModalities),
+		input := openCodeInputModalities(d.codeAgentConfig.InputModalities)
+		output := openCodeModalities(d.codeAgentConfig.OutputModalities)
+		if len(input) > 0 || len(output) > 0 {
+			model.Modalities = &openCodeModelModalities{
+				Input:  input,
+				Output: output,
+			}
 		}
-		for _, modality := range d.codeAgentConfig.InputModalities {
-			if modality != "text" {
+		for _, modality := range input {
+			if modality == "image" {
 				model.Attachment = true
 				break
 			}

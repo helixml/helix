@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -866,4 +867,55 @@ func TestInterceptor_2xxBodyIsWrapped(t *testing.T) {
 
 	_, wrapped := resp.Body.(*reasoningFieldMapper)
 	assert.True(t, wrapped, "2xx response body should be wrapped in reasoningFieldMapper")
+}
+
+func TestNormalizeProviderErrorBodyHandlesLargeVLLMValidationError(t *testing.T) {
+	// vLLM Pydantic validation errors routinely exceed peekErrorBodyLimit (2 KiB).
+	// Normalization must wrap the full flat {"object":"error",...} object into
+	// {"error":...} so go-openai parses *openai.APIError instead of RequestError
+	// with message: %!s(<nil>).
+	longMsg := "29 validation errors: " + strings.Repeat("field mismatch; ", 200)
+	flatJSON, err := json.Marshal(map[string]any{
+		"object":  "error",
+		"message": longMsg,
+		"type":    "Bad Request",
+		"param":   nil,
+		"code":    400,
+	})
+	require.NoError(t, err)
+	require.Greater(t, len(flatJSON), peekErrorBodyLimit)
+
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusBadRequest)
+		_, _ = w.Write(flatJSON)
+	}))
+	defer ts.Close()
+
+	client := New("test-key", ts.URL, false)
+	_, err = client.CreateChatCompletion(context.Background(), openai.ChatCompletionRequest{
+		Model:    "glm-5.3-flash",
+		Messages: []openai.ChatCompletionMessage{{Role: openai.ChatMessageRoleUser, Content: "hi"}},
+	})
+	require.Error(t, err)
+
+	var apiErr *openai.APIError
+	require.ErrorAs(t, err, &apiErr, "expected normalized *openai.APIError, got %T: %v", err, err)
+	assert.Equal(t, http.StatusBadRequest, apiErr.HTTPStatusCode)
+	assert.Equal(t, longMsg, apiErr.Message)
+	assert.NotContains(t, err.Error(), "%!s(<nil>)")
+}
+
+func TestNormalizeProviderErrorBodyPreservesBodyAboveLimit(t *testing.T) {
+	oversized := `{"object":"error","message":"` + strings.Repeat("x", normalizeErrorBodyLimit+64) + `"}`
+	resp := &http.Response{
+		StatusCode: http.StatusBadRequest,
+		Body:       io.NopCloser(strings.NewReader(oversized)),
+	}
+
+	normalizeProviderErrorBody(resp)
+
+	got, err := io.ReadAll(resp.Body)
+	require.NoError(t, err)
+	assert.Equal(t, oversized, string(got))
 }

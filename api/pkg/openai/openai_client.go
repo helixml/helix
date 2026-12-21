@@ -881,12 +881,21 @@ func (c *openAIClientInterceptor) Do(req *http.Request) (*http.Response, error) 
 // diagnostic, it is log spam.
 const peekErrorBodyLimit = 2048
 
+// normalizeErrorBodyLimit caps how much of an upstream error body we buffer
+// when checking for a flat vLLM-style {"object":"error",...} envelope. Pydantic
+// validation errors from vLLM routinely exceed 2 KiB (e.g. 20-30 KiB), so using
+// peekErrorBodyLimit here truncates valid JSON and prevents normalization.
+const normalizeErrorBodyLimit = 256 * 1024
+
 // normalizeProviderErrorBody wraps the top-level error object returned by
 // vLLM-compatible providers in the OpenAI error envelope expected by the SDK.
 func normalizeProviderErrorBody(resp *http.Response) {
-	body := peekResponseBody(resp)
+	body, truncated, err := peekResponseBodyBytes(resp, normalizeErrorBodyLimit)
+	if err != nil || truncated || len(body) == 0 {
+		return
+	}
 	var raw map[string]json.RawMessage
-	if json.Unmarshal([]byte(body), &raw) != nil || raw["error"] != nil {
+	if json.Unmarshal(body, &raw) != nil || raw["error"] != nil {
 		return
 	}
 	var object string
@@ -894,7 +903,7 @@ func normalizeProviderErrorBody(resp *http.Response) {
 		return
 	}
 	var apiErr openai.APIError
-	if json.Unmarshal([]byte(body), &apiErr) != nil || apiErr.Message == "" {
+	if json.Unmarshal(body, &apiErr) != nil || apiErr.Message == "" {
 		return
 	}
 	message := strings.ToLower(apiErr.Message)
@@ -910,28 +919,44 @@ func normalizeProviderErrorBody(resp *http.Response) {
 	_ = resp.Body.Close()
 	resp.Body = io.NopCloser(bytes.NewReader(normalized))
 	resp.ContentLength = int64(len(normalized))
+	if resp.Header != nil {
+		resp.Header.Del("Content-Length")
+	}
 }
 
 // peekResponseBody returns the start of resp.Body for logging and leaves the
 // body fully readable by the caller — the response is handed back to go-openai,
 // which still needs to parse the error out of it.
 func peekResponseBody(resp *http.Response) string {
-	if resp == nil || resp.Body == nil {
-		return ""
-	}
-	body, err := io.ReadAll(io.LimitReader(resp.Body, peekErrorBodyLimit))
+	body, _, err := peekResponseBodyBytes(resp, peekErrorBodyLimit)
 	if err != nil && len(body) == 0 {
 		return fmt.Sprintf("<unreadable: %v>", err)
 	}
-	// Splice the consumed prefix back in front of whatever is left.
-	resp.Body = struct {
-		io.Reader
-		io.Closer
-	}{
-		Reader: io.MultiReader(bytes.NewReader(body), resp.Body),
-		Closer: resp.Body,
-	}
 	return strings.TrimSpace(string(body))
+}
+
+// peekResponseBodyBytes reads up to limit bytes from resp.Body and splices the
+// consumed bytes back in front of whatever remains so callers still see the
+// complete body. truncated reports whether the body exceeded limit bytes.
+func peekResponseBodyBytes(resp *http.Response, limit int64) ([]byte, bool, error) {
+	if resp == nil || resp.Body == nil {
+		return nil, false, nil
+	}
+	body, err := io.ReadAll(io.LimitReader(resp.Body, limit+1))
+	if len(body) > 0 {
+		origBody := resp.Body
+		resp.Body = struct {
+			io.Reader
+			io.Closer
+		}{
+			Reader: io.MultiReader(bytes.NewReader(body), origBody),
+			Closer: origBody,
+		}
+	}
+	if int64(len(body)) > limit {
+		return body[:limit], true, err
+	}
+	return body, false, err
 }
 
 // reasoningFieldMapper wraps a response body and rewrites the "reasoning"

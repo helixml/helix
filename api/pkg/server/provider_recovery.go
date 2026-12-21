@@ -3,6 +3,8 @@ package server
 import (
 	"context"
 	"errors"
+	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
@@ -100,15 +102,73 @@ func isExplicitProviderFailure(errorMsg string) bool {
 			strings.Contains(errorMsg, "context deadline exceeded") || strings.Contains(errorMsg, "connection reset"))
 }
 
+// llmCallStatusCode extracts a leading HTTP status code recorded by Helix's
+// model-provider proxies (go-openai, Responses proxy, Google genai). It inspects
+// only the structured prefix so an upstream 5xx that echoes "400" inside its
+// message body is never misclassified as a 400.
+func llmCallStatusCode(failure *types.LLMCall) int {
+	if failure == nil {
+		return 0
+	}
+	errMsg := strings.ToLower(strings.TrimSpace(failure.Error))
+	errMsg = strings.TrimPrefix(errMsg, "genai generatecontent error: ")
+	for _, prefix := range []string{"error, status code: ", "error "} {
+		if !strings.HasPrefix(errMsg, prefix) {
+			continue
+		}
+		rest := errMsg[len(prefix):]
+		if len(rest) < 3 {
+			continue
+		}
+		code, err := strconv.Atoi(rest[:3])
+		if err != nil || code < 100 || code > 599 {
+			continue
+		}
+		if len(rest) == 3 || rest[3] == ',' || rest[3] == ' ' || rest[3] == ':' {
+			return code
+		}
+	}
+	return 0
+}
+
 func isContextLengthFailure(failure *types.LLMCall) bool {
 	if failure == nil {
 		return false
 	}
 	errMsg := strings.ToLower(strings.TrimSpace(failure.Error))
-	return strings.HasPrefix(errMsg, "error, status code: 400,") &&
+	return llmCallStatusCode(failure) == http.StatusBadRequest &&
 		(strings.Contains(errMsg, "context_length_exceeded") ||
 			(strings.Contains(errMsg, "context length") &&
 				(strings.Contains(errMsg, "longer than") || strings.Contains(errMsg, "maximum"))))
+}
+
+// isNonRetryableProviderRequestError reports whether a failed LLM call is a
+// deterministic client/request refusal (such as 400 schema validation,
+// unsupported attachment/modality, auth/billing refusal, or payload too large)
+// that waiting for the model to come back online will never fix.
+//
+// Transient failures — 404 (model unloading/reloading on a GPU node), 408
+// timeout, 429 rate-limit, 5xx, and transport/network errors — return false so
+// automatic provider recovery can retry them.
+func isNonRetryableProviderRequestError(failure *types.LLMCall) bool {
+	if isContextLengthFailure(failure) {
+		return true
+	}
+	status := llmCallStatusCode(failure)
+	switch status {
+	case http.StatusBadRequest,
+		http.StatusUnauthorized,
+		http.StatusPaymentRequired,
+		http.StatusForbidden,
+		http.StatusRequestEntityTooLarge,
+		http.StatusUnsupportedMediaType,
+		http.StatusUnprocessableEntity:
+		return true
+	case http.StatusTooManyRequests:
+		return failure != nil && strings.Contains(strings.ToLower(failure.Error), errorTypeInsufficient)
+	default:
+		return false
+	}
 }
 
 func (s *HelixAPIServer) clearMatchingProviderRecovery(ctx context.Context, session *types.Session, interaction *types.Interaction, failure *types.LLMCall) (bool, error) {
@@ -186,7 +246,7 @@ func (s *HelixAPIServer) recoverProviderFailedActivationAfterConfigChange(ctx co
 				if err != nil {
 					return false, err
 				}
-				providerFailure = failure != nil
+				providerFailure = failure != nil && !isNonRetryableProviderRequestError(failure)
 			}
 			if providerFailure {
 				recovered, err = s.Store.RecoverFailedPrompt(ctx, session.ID, entry.ID, interaction.ID)
@@ -267,7 +327,7 @@ func (s *HelixAPIServer) recoverProviderFailedSession(ctx context.Context, sessi
 	if err != nil {
 		return false, err
 	}
-	if isContextLengthFailure(failure) {
+	if isNonRetryableProviderRequestError(failure) {
 		_, clearErr := s.clearMatchingProviderRecovery(ctx, session, interaction, failure)
 		return false, clearErr
 	}

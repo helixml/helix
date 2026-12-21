@@ -710,3 +710,167 @@ func TestCommitTurnErrorReportsContextLengthWithoutProviderRecovery(t *testing.T
 	server.commitTurnError(context.Background(), interaction, `agent turn aborted: invalid request format: Bad Request`)
 	require.Nil(t, session.Metadata.Recovery)
 }
+
+func TestIsNonRetryableProviderRequestError(t *testing.T) {
+	tests := []struct {
+		name string
+		err  string
+		want bool
+	}{
+		{name: "400 validation error", err: `error, status code: 400, status: 400 Bad Request, message: 29 validation errors`, want: true},
+		{name: "400 context length", err: `error, status code: 400, code: context_length_exceeded, message: input too long`, want: true},
+		{name: "400 google genai wrapped", err: `genai GenerateContent error: Error 400, Message: invalid argument`, want: true},
+		{name: "400 google genai bare", err: `Error 400, Message: invalid argument`, want: true},
+		{name: "401 unauthorized", err: `error, status code: 401, message: invalid api key`, want: true},
+		{name: "402 payment required", err: `error, status code: 402, message: insufficient balance`, want: true},
+		{name: "403 forbidden", err: `error, status code: 403, message: forbidden`, want: true},
+		{name: "413 payload too large", err: `error, status code: 413, message: request entity too large`, want: true},
+		{name: "415 unsupported media type", err: `error, status code: 415, message: unsupported media type`, want: true},
+		{name: "422 unprocessable entity", err: `error, status code: 422, message: invalid schema`, want: true},
+		{name: "429 insufficient quota", err: `error, status code: 429, message: insufficient_quota`, want: true},
+		{name: "429 rate limit stays retryable", err: `error, status code: 429, message: rate limit exceeded`, want: false},
+		{name: "404 model reloading stays retryable", err: `error, status code: 404, message: model not found`, want: false},
+		{name: "408 timeout stays retryable", err: `error, status code: 408, message: request timeout`, want: false},
+		{name: "500 echoing 400 stays retryable", err: `error, status code: 500, message: upstream saw status code: 400`, want: false},
+		{name: "502 bad gateway stays retryable", err: `error, status code: 502, message: bad gateway`, want: false},
+		{name: "transport timeout stays retryable", err: `Post "https://node06/v1/chat/completions": dial tcp: i/o timeout`, want: false},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			require.Equal(t, tt.want, isNonRetryableProviderRequestError(&types.LLMCall{Error: tt.err}))
+		})
+	}
+}
+
+func TestCommitTurnErrorDoesNotScheduleRecoveryOn400BadRequest(t *testing.T) {
+	ctrl := gomock.NewController(t)
+	st := store.NewMockStore(ctrl)
+	server := &HelixAPIServer{
+		Cfg: &config.ServerConfig{}, Store: st,
+		Controller: &controller.Controller{Options: controller.Options{Store: st}},
+	}
+	interaction := &types.Interaction{
+		ID: "int_400", SessionID: "ses_1", PromptID: "prompt_1", State: types.InteractionStateError,
+		CodeAgentConfigSnapshot: &types.InteractionCodeAgentConfigSnapshot{Provider: "pe_1", Model: "glm-5.3-flash"},
+	}
+	failure := &types.LLMCall{
+		InteractionID: interaction.ID, Provider: "pe_1", Model: "glm-5.3-flash",
+		Error: `error, status code: 400, status: 400 Bad Request, message: 29 validation errors`,
+	}
+	session := &types.Session{ID: interaction.SessionID, Metadata: types.SessionMetadata{
+		OrgWorkerID: "findai-chat-rosie", AutoRestartOnCrash: true,
+		Recovery: &types.ProviderRecovery{
+			Provider: "pe_1", Model: "glm-5.3-flash", PromptID: interaction.PromptID, InteractionID: interaction.ID,
+		},
+	}}
+	rawErr := `agent turn aborted: Internal error: the model provider refused the request: Bad Request: {"service":"session","errorName":"APIError"}`
+
+	st.EXPECT().ListLLMCalls(gomock.Any(), gomock.Any()).Return([]*types.LLMCall{failure}, int64(1), nil)
+	st.EXPECT().GetSession(gomock.Any(), session.ID).Return(session, nil)
+	st.EXPECT().ClearSessionProviderRecovery(gomock.Any(), session.ID, interaction.PromptID, interaction.ID).Return(true, nil)
+	st.EXPECT().UpdateInteraction(gomock.Any(), gomock.Any()).DoAndReturn(
+		func(_ context.Context, updated *types.Interaction) (*types.Interaction, error) {
+			require.Equal(t, rawErr, updated.Error)
+			require.NotContains(t, updated.Error, "available")
+			require.NotContains(t, updated.Error, "Try again later")
+			return updated, nil
+		},
+	)
+	st.EXPECT().FinishTriggerExecution(gomock.Any(), session.ID, types.TriggerExecutionStatusError, rawErr).
+		Return(nil, store.ErrNotFound)
+
+	server.commitTurnError(context.Background(), interaction, rawErr)
+	require.Nil(t, session.Metadata.Recovery)
+}
+
+func TestRecoverProviderFailedSessionClearsNonRetryable400Recovery(t *testing.T) {
+	ctrl := gomock.NewController(t)
+	st := store.NewMockStore(ctrl)
+	server := &HelixAPIServer{Cfg: &config.ServerConfig{}, Store: st}
+	now := time.Now()
+	interaction := &types.Interaction{
+		ID: "int_400", SessionID: "ses_1", PromptID: "prompt_1", State: types.InteractionStateError,
+		CodeAgentConfigSnapshot: &types.InteractionCodeAgentConfigSnapshot{Provider: "pe_1", Model: "glm-5.3-flash"},
+	}
+	session := &types.Session{ID: "ses_1", Metadata: types.SessionMetadata{
+		OrgWorkerID: "findai-chat-rosie", AutoRestartOnCrash: true,
+		Recovery: &types.ProviderRecovery{
+			Provider: "pe_1", Model: "glm-5.3-flash", PromptID: "prompt_1", InteractionID: "int_400",
+			FailedAt: now.Add(-2 * time.Second), NextCheckAt: now.Add(-time.Second),
+		},
+	}}
+	st.EXPECT().GetInteraction(gomock.Any(), "int_400").Return(interaction, nil)
+	st.EXPECT().ListLLMCalls(gomock.Any(), gomock.Any()).Return([]*types.LLMCall{{
+		InteractionID: "int_400", Provider: "pe_1", Model: "glm-5.3-flash",
+		Error: `error, status code: 400, status: 400 Bad Request, message: 29 validation errors`,
+	}}, int64(1), nil)
+	st.EXPECT().ClearSessionProviderRecovery(gomock.Any(), "ses_1", "prompt_1", "int_400").Return(true, nil)
+
+	recovered, err := server.recoverProviderFailedSession(context.Background(), session, []types.OpenAIModel{{ID: "glm-5.3-flash"}}, now, now)
+	require.NoError(t, err)
+	require.False(t, recovered)
+	require.Nil(t, session.Metadata.Recovery)
+}
+
+func TestCommitTurnErrorRewritesOpaqueAbortOn400WithoutUnavailableMessage(t *testing.T) {
+	ctrl := gomock.NewController(t)
+	st := store.NewMockStore(ctrl)
+	server := &HelixAPIServer{
+		Cfg: &config.ServerConfig{}, Store: st,
+		Controller: &controller.Controller{Options: controller.Options{Store: st}},
+	}
+	interaction := &types.Interaction{
+		ID: "int_400_opaque", SessionID: "ses_1", PromptID: "prompt_1", State: types.InteractionStateError,
+		CodeAgentConfigSnapshot: &types.InteractionCodeAgentConfigSnapshot{Provider: "pe_1", Model: "glm-5.3-flash"},
+	}
+	failure := &types.LLMCall{
+		InteractionID: interaction.ID, Provider: "pe_1", Model: "glm-5.3-flash",
+		Error: `error, status code: 400, status: 400 Bad Request, message: 29 validation errors`,
+	}
+	session := &types.Session{ID: interaction.SessionID, Metadata: types.SessionMetadata{
+		OrgWorkerID: "findai-chat-rosie", AutoRestartOnCrash: true,
+	}}
+
+	st.EXPECT().ListLLMCalls(gomock.Any(), gomock.Any()).Return([]*types.LLMCall{failure}, int64(1), nil)
+	st.EXPECT().GetSession(gomock.Any(), session.ID).Return(session, nil).Times(2)
+	st.EXPECT().UpdateInteraction(gomock.Any(), gomock.Any()).DoAndReturn(
+		func(_ context.Context, updated *types.Interaction) (*types.Interaction, error) {
+			require.Equal(t, providerRequestRejectedMessage, updated.Error)
+			require.NotContains(t, updated.Error, "temporarily unavailable")
+			require.NotContains(t, updated.Error, "available")
+			return updated, nil
+		},
+	)
+	st.EXPECT().FinishTriggerExecution(gomock.Any(), session.ID, types.TriggerExecutionStatusError, providerRequestRejectedMessage).
+		Return(nil, store.ErrNotFound)
+
+	server.commitTurnError(context.Background(), interaction, genericACPAbortMarker)
+}
+
+func TestRecoverProviderFailedActivationAfterConfigChangeSkipsNonRetryable400(t *testing.T) {
+	ctrl := gomock.NewController(t)
+	st := store.NewMockStore(ctrl)
+	server := &HelixAPIServer{Cfg: &config.ServerConfig{}, Store: st}
+	promptID := "prompt_activation_400"
+	interaction := &types.Interaction{
+		ID: "int_400", SessionID: "ses_400", PromptID: promptID, State: types.InteractionStateError,
+		Error:                   `agent turn aborted: Internal error: the model provider refused the request: Bad Request`,
+		CodeAgentConfigSnapshot: &types.InteractionCodeAgentConfigSnapshot{Provider: "pe_1", Model: "glm-5.3-flash"},
+	}
+	session := &types.Session{ID: "ses_400", Metadata: types.SessionMetadata{
+		OrgWorkerID: "chief-of-staff", AutoRestartOnCrash: true,
+	}}
+	st.EXPECT().GetLatestActivationPromptHistoryEntry(gomock.Any(), session.ID).Return(&types.PromptHistoryEntry{
+		ID: promptID, SessionID: session.ID, Status: "sent",
+	}, nil)
+	st.EXPECT().GetLatestInteractionByPromptID(gomock.Any(), promptID).Return(interaction, nil)
+	st.EXPECT().ListLLMCalls(gomock.Any(), gomock.Any()).Return([]*types.LLMCall{{
+		InteractionID: interaction.ID, Provider: "pe_1", Model: "glm-5.3-flash",
+		Error: `error, status code: 400, status: 400 Bad Request, message: 29 validation errors`,
+	}}, int64(1), nil)
+
+	recovered, err := server.recoverProviderFailedActivationAfterConfigChange(context.Background(), session)
+	require.NoError(t, err)
+	require.False(t, recovered)
+}

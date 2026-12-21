@@ -237,19 +237,37 @@ func TestOpenCodeImageCapabilityIntegration(t *testing.T) {
 	}, model["modalities"])
 }
 
-func TestOpenCodeConfigMapsFileModalityToPDF(t *testing.T) {
+func TestOpenCodeConfigFiltersUnsupportedChatCompletionInputModalities(t *testing.T) {
 	d := openCodeDaemon()
 	d.codeAgentConfig.Model = "anthropic/claude-fable-5"
-	d.codeAgentConfig.InputModalities = []string{"text", "image", "file"}
+	d.codeAgentConfig.InputModalities = []string{"text", "image", "file", "audio", "video"}
 	d.codeAgentConfig.OutputModalities = []string{"text", "file"}
 
 	decoded := decodeOpenCodeConfig(t, d.generateAgentServerConfig())
 	providers := decoded["provider"].(map[string]interface{})
 	models := providers["helix"].(map[string]interface{})["models"].(map[string]interface{})
 	model := models["anthropic/claude-fable-5"].(map[string]interface{})
+	assert.Equal(t, true, model["attachment"])
 	assert.Equal(t, map[string]interface{}{
-		"input":  []interface{}{"text", "image", "pdf"},
+		"input":  []interface{}{"text", "image"},
 		"output": []interface{}{"text", "pdf"},
+	}, model["modalities"])
+}
+
+func TestOpenCodeConfigDoesNotEnableAttachmentsForNonImageModalitiesOnly(t *testing.T) {
+	d := openCodeDaemon()
+	d.codeAgentConfig.Model = "provider/text-pdf-model"
+	d.codeAgentConfig.InputModalities = []string{"text", "file", "video"}
+	d.codeAgentConfig.OutputModalities = []string{"text"}
+
+	decoded := decodeOpenCodeConfig(t, d.generateAgentServerConfig())
+	providers := decoded["provider"].(map[string]interface{})
+	models := providers["helix"].(map[string]interface{})["models"].(map[string]interface{})
+	model := models["provider/text-pdf-model"].(map[string]interface{})
+	assert.NotContains(t, model, "attachment")
+	assert.Equal(t, map[string]interface{}{
+		"input":  []interface{}{"text"},
+		"output": []interface{}{"text"},
 	}, model["modalities"])
 }
 
