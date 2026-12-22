@@ -46,6 +46,30 @@ ghcr_login() {
   fi
 }
 
+registry_login_once() {
+  _login_out=$(echo "$REGISTRY_PASSWORD" | docker login registry.helixml.tech -u admin --password-stdin 2>&1) && return 0
+  echo "$_login_out" >&2
+  case "$_login_out" in
+    *denied*|*nauthorized*)
+      echo "[$LOG_TAG] ERROR: registry.helixml.tech rejected REGISTRY_PASSWORD; check the helix_registry_password Drone secret" >&2
+      return "$GHCR_PERMANENT" ;;
+  esac
+  return 1
+}
+
+# Exits the calling script on failure. Retries transient network/timeout errors
+# when parallel CI stages hit registry.helixml.tech together.
+registry_login() {
+  if [ -z "${REGISTRY_PASSWORD:-}" ]; then
+    echo "[$LOG_TAG] ERROR: REGISTRY_PASSWORD not set; registry.helixml.tech cannot be accessed" >&2
+    exit 1
+  fi
+  if ! retry 6 15 registry_login_once; then
+    echo "[$LOG_TAG] ERROR: registry.helixml.tech login failed after 6 attempts" >&2
+    exit 1
+  fi
+}
+
 # require_images <script-name> "$@": an empty image list is a caller bug, not
 # a successful publish.
 require_images() {
