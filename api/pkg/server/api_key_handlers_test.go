@@ -135,12 +135,14 @@ func TestGetAPIKeys_ScopedKeyCannotReadPersonalKey(t *testing.T) {
 	}
 }
 
-// A scoped key listing with a filter sees app keys (confined to chat) and
-// itself in full, but only the prefix of any other api-type key.
+// An org-scoped key listing with a filter sees only keys in its organization
+// and in full only itself; every other key is reduced to its prefix whatever
+// its type. Other organizations' keys and the owner's personal key are hidden.
 func TestGetAPIKeys_ScopedKeyListIsRedacted(t *testing.T) {
 	ctrl := gomock.NewController(t)
 	mockStore := store.NewMockStore(ctrl)
 	server := &HelixAPIServer{
+		Store:      mockStore,
 		Controller: &controller.Controller{Options: controller.Options{Store: mockStore}},
 	}
 	user := orgScopedKeyUser()
@@ -148,19 +150,26 @@ func TestGetAPIKeys_ScopedKeyListIsRedacted(t *testing.T) {
 	self := &types.ApiKey{Owner: user.ID, OwnerType: user.Type, Key: user.Token, Type: types.APIkeytypeAPI, OrganizationID: "org_1"}
 	app := &types.ApiKey{Owner: user.ID, OwnerType: user.Type, Key: fakeAPIKey("a"), Type: types.APIkeytypeApp,
 		AppID: &sql.NullString{String: "app_1", Valid: true}}
-	all := []*types.ApiKey{personal, self, app}
+	otherOrg := &types.ApiKey{Owner: user.ID, OwnerType: user.Type, Key: fakeAPIKey("o"), Type: types.APIkeytypeAPI, OrganizationID: "org_2"}
+	otherOrgApp := &types.ApiKey{Owner: user.ID, OwnerType: user.Type, Key: fakeAPIKey("b"), Type: types.APIkeytypeApp,
+		AppID: &sql.NullString{String: "app_2", Valid: true}, OrganizationID: "org_2"}
+	all := []*types.ApiKey{personal, self, app, otherOrg, otherOrgApp}
 	mockStore.EXPECT().ListAPIKeys(gomock.Any(), gomock.Any()).Return(all, nil).Times(2)
+	mockStore.EXPECT().GetApp(gomock.Any(), "app_1").Return(&types.App{ID: "app_1", Owner: user.ID, OrganizationID: "org_1"}, nil)
+	mockStore.EXPECT().GetOrganizationMembership(gomock.Any(), gomock.Any()).Return(&types.OrganizationMembership{OrganizationID: "org_1", UserID: user.ID, Role: types.OrganizationRoleMember}, nil)
+	mockStore.EXPECT().GetApp(gomock.Any(), "app_2").Return(&types.App{ID: "app_2", Owner: user.ID, OrganizationID: "org_2"}, nil).AnyTimes()
 
 	req := httptest.NewRequest(http.MethodGet, "/api/v1/api_keys?types=all", nil)
 	req = req.WithContext(setRequestUser(context.Background(), user))
 	keys, err := server.getAPIKeys(nil, req)
 	require.NoError(t, err)
-	require.Len(t, keys, 3)
-	require.Equal(t, "hl-pppp", keys[0].Key)
-	require.Equal(t, user.Token, keys[1].Key)
-	require.Equal(t, app.Key, keys[2].Key)
+	require.Len(t, keys, 2)
+	require.Equal(t, user.Token, keys[0].Key)
+	require.Equal(t, "hl-aaaa", keys[1].Key)
+	require.Equal(t, "hl-aaaa", keys[1].KeyPrefix)
+	require.Equal(t, types.APIKeyID(app.Key), keys[1].ID)
 	// The store's copy must not be mutated.
-	require.Equal(t, fakeAPIKey("p"), personal.Key)
+	require.Equal(t, fakeAPIKey("a"), app.Key)
 }
 
 // A scoped key must not be able to mint an unscoped personal key.
@@ -253,4 +262,218 @@ func TestCreateAPIKey_EmptyAppIDStoredAsNull(t *testing.T) {
 	key, err := server.createAPIKey(nil, req)
 	require.NoError(t, err)
 	require.NotEmpty(t, key)
+}
+
+// Agent-scoped keys (project, session, spec task and confined task keys)
+// cannot list, mint or delete any API key.
+func TestAgentScopedKeysCannotManageAPIKeys(t *testing.T) {
+	users := map[string]types.User{
+		"project":   {ID: "user_1", Type: types.OwnerTypeUser, Token: fakeAPIKey("j"), TokenType: types.TokenTypeAPIKey, APIKeyType: types.APIkeytypeAPI, ProjectID: "prj_1"},
+		"session":   {ID: "user_1", Type: types.OwnerTypeUser, Token: fakeAPIKey("s"), TokenType: types.TokenTypeAPIKey, APIKeyType: types.APIkeytypeAPI, SessionID: "ses_1"},
+		"spec task": {ID: "user_1", Type: types.OwnerTypeUser, Token: fakeAPIKey("t"), TokenType: types.TokenTypeAPIKey, APIKeyType: types.APIkeytypeAPI, SpecTaskID: "spt_1"},
+		"confined":  {ID: "user_1", Type: types.OwnerTypeUser, Token: fakeAPIKey("f"), TokenType: types.TokenTypeAPIKey, APIKeyType: types.APIkeytypeAPI, SessionID: "ses_1", SpecTaskID: "spt_1", TaskConfined: true},
+	}
+	for name, user := range users {
+		t.Run(name, func(t *testing.T) {
+			ctrl := gomock.NewController(t)
+			mockStore := store.NewMockStore(ctrl)
+			server := &HelixAPIServer{
+				Store:      mockStore,
+				Controller: &controller.Controller{Options: controller.Options{Store: mockStore}},
+			}
+			var httpErr *system.HTTPError
+
+			getReq := httptest.NewRequest(http.MethodGet, "/api/v1/api_keys?types=all", nil)
+			getReq = getReq.WithContext(setRequestUser(context.Background(), user))
+			_, err := server.getAPIKeys(nil, getReq)
+			require.ErrorAs(t, err, &httpErr)
+			require.Equal(t, http.StatusForbidden, httpErr.StatusCode)
+
+			postReq := httptest.NewRequest(http.MethodPost, "/api/v1/api_keys", strings.NewReader(`{"name":"x","type":"api","app_id":""}`))
+			postReq = postReq.WithContext(setRequestUser(context.Background(), user))
+			_, err = server.createAPIKey(nil, postReq)
+			require.ErrorAs(t, err, &httpErr)
+			require.Equal(t, http.StatusForbidden, httpErr.StatusCode)
+
+			delReq := httptest.NewRequest(http.MethodDelete, "/api/v1/api_keys?key=hl-somekey", nil)
+			delReq = delReq.WithContext(setRequestUser(context.Background(), user))
+			_, err = server.deleteAPIKey(nil, delReq)
+			require.ErrorAs(t, err, &httpErr)
+			require.Equal(t, http.StatusForbidden, httpErr.StatusCode)
+		})
+	}
+}
+
+// An org key may delete its own org's keys by derived ID, but never the
+// owner's personal key, an org key from another org, or another user's key.
+func TestDeleteAPIKey_OrgScopedScopeAndID(t *testing.T) {
+	ctrl := gomock.NewController(t)
+	mockStore := store.NewMockStore(ctrl)
+	server := &HelixAPIServer{Store: mockStore}
+	user := orgScopedKeyUser()
+	ownPersonal := &types.ApiKey{Owner: user.ID, OwnerType: user.Type, Key: fakeAPIKey("p"), Type: types.APIkeytypeAPI}
+	ownOrg := &types.ApiKey{Owner: user.ID, OwnerType: user.Type, Key: fakeAPIKey("o"), Type: types.APIkeytypeAPI, OrganizationID: "org_1"}
+	otherOrg := &types.ApiKey{Owner: user.ID, OwnerType: user.Type, Key: fakeAPIKey("x"), Type: types.APIkeytypeAPI, OrganizationID: "org_2"}
+	otherOwner := &types.ApiKey{Owner: "user_2", OwnerType: types.OwnerTypeUser, Key: fakeAPIKey("y"), Type: types.APIkeytypeAPI, OrganizationID: "org_1"}
+	all := []*types.ApiKey{ownPersonal, ownOrg, otherOrg, otherOwner}
+	mockStore.EXPECT().ListAPIKeys(gomock.Any(), &store.ListAPIKeysQuery{Owner: user.ID, OwnerType: user.Type}).Return(all, nil).AnyTimes()
+
+	var httpErr *system.HTTPError
+	for name, c := range map[string]struct {
+		key  *types.ApiKey
+		want int
+	}{
+		"personal key":    {ownPersonal, http.StatusForbidden},
+		"other org key":   {otherOrg, http.StatusForbidden},
+		"other owner key": {otherOwner, http.StatusNotFound},
+	} {
+		t.Run(name, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodDelete, "/api/v1/api_keys?key="+types.APIKeyID(c.key.Key), nil)
+			req = req.WithContext(setRequestUser(context.Background(), user))
+			_, err := server.deleteAPIKey(nil, req)
+			require.ErrorAs(t, err, &httpErr)
+			require.Equal(t, c.want, httpErr.StatusCode)
+		})
+	}
+
+	mockStore.EXPECT().DeleteAPIKey(gomock.Any(), ownOrg.Key).Return(nil)
+	req := httptest.NewRequest(http.MethodDelete, "/api/v1/api_keys?key="+types.APIKeyID(ownOrg.Key), nil)
+	req = req.WithContext(setRequestUser(context.Background(), user))
+	deleted, err := server.deleteAPIKey(nil, req)
+	require.NoError(t, err)
+	require.Equal(t, types.APIKeyID(ownOrg.Key), deleted)
+}
+
+// Personal callers can delete by derived key ID; the store receives the
+// stored value behind that ID.
+func TestDeleteAPIKey_PersonalByID(t *testing.T) {
+	ctrl := gomock.NewController(t)
+	mockStore := store.NewMockStore(ctrl)
+	server := &HelixAPIServer{Store: mockStore}
+	user := types.User{ID: "user_1", Type: types.OwnerTypeUser, Token: fakeAPIKey("p"), TokenType: types.TokenTypeAPIKey, APIKeyType: types.APIkeytypeAPI}
+	secret := fakeAPIKey("q")
+	hashed := types.HashAPIKeySecret(secret)
+	stored := &types.ApiKey{Owner: user.ID, OwnerType: user.Type, Key: hashed, KeyPrefix: "hl-qqqq", Type: types.APIkeytypeApp,
+		AppID: &sql.NullString{String: "app_1", Valid: true}}
+	mockStore.EXPECT().ListAPIKeys(gomock.Any(), &store.ListAPIKeysQuery{Owner: user.ID, OwnerType: user.Type}).Return([]*types.ApiKey{stored}, nil)
+	mockStore.EXPECT().DeleteAPIKey(gomock.Any(), hashed).Return(nil)
+
+	req := httptest.NewRequest(http.MethodDelete, "/api/v1/api_keys?key="+types.APIKeyID(secret), nil)
+	req = req.WithContext(setRequestUser(context.Background(), user))
+	deleted, err := server.deleteAPIKey(nil, req)
+	require.NoError(t, err)
+	require.Equal(t, types.APIKeyID(secret), deleted)
+}
+
+// Scoped callers never see plaintext secrets of app, embed or bot-instance
+// keys they did not present, and hashes are never returned as key secrets.
+func TestGetAPIKeys_ScopedCallerNeverGetsHashesOrOtherSecrets(t *testing.T) {
+	ctrl := gomock.NewController(t)
+	mockStore := store.NewMockStore(ctrl)
+	server := &HelixAPIServer{
+		Store:      mockStore,
+		Controller: &controller.Controller{Options: controller.Options{Store: mockStore}},
+	}
+	user := orgScopedKeyUser()
+	appSecret := fakeAPIKey("a")
+	appHashed := &types.ApiKey{Owner: user.ID, OwnerType: user.Type, Key: types.HashAPIKeySecret(appSecret), KeyPrefix: "hl-aaaa",
+		Type: types.APIkeytypeApp, AppID: &sql.NullString{String: "app_1", Valid: true}, OrganizationID: "org_1"}
+	embedSecret := fakeAPIKey("e")
+	embed := &types.ApiKey{Owner: user.ID, OwnerType: user.Type, Key: embedSecret, Type: types.APIkeytypeEmbed, OrganizationID: "org_1"}
+	botSecret := fakeAPIKey("b")
+	bot := &types.ApiKey{Owner: user.ID, OwnerType: user.Type, Key: botSecret, Type: types.APIkeytypeBotInstance, OrganizationID: "org_1"}
+	all := []*types.ApiKey{appHashed, embed, bot}
+	mockStore.EXPECT().ListAPIKeys(gomock.Any(), gomock.Any()).Return(all, nil).Times(2)
+
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/api_keys?types=all", nil)
+	req = req.WithContext(setRequestUser(context.Background(), user))
+	keys, err := server.getAPIKeys(nil, req)
+	require.NoError(t, err)
+	require.Len(t, keys, 3)
+	for _, key := range keys {
+		require.Equal(t, "hl-", key.Key[:3])
+		require.NotContains(t, key.Key, "sha256:")
+		require.NotEqual(t, appSecret, key.Key)
+		require.NotEqual(t, embedSecret, key.Key)
+		require.NotEqual(t, botSecret, key.Key)
+		require.Equal(t, "hl-"+key.Key[3:7]+"", key.KeyPrefix)
+	}
+}
+
+func TestCheckAPIKey_ScopedCallerCannotProbeOtherKeys(t *testing.T) {
+	ctrl := gomock.NewController(t)
+	mockStore := store.NewMockStore(ctrl)
+	server := &HelixAPIServer{
+		Store:      mockStore,
+		Controller: &controller.Controller{Options: controller.Options{Store: mockStore}},
+	}
+	user := orgScopedKeyUser()
+	ownSecret := user.Token
+	otherOrgSecret := fakeAPIKey("x")
+	otherKey := &types.ApiKey{Owner: user.ID, OwnerType: user.Type, Key: otherOrgSecret, Type: types.APIkeytypeAPI, OrganizationID: "org_2"}
+	mockStore.EXPECT().GetAPIKey(gomock.Any(), &types.ApiKey{Key: otherOrgSecret}).Return(otherKey, nil)
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/api_keys/check?key="+otherOrgSecret, nil)
+	req = req.WithContext(setRequestUser(context.Background(), user))
+	_, err := server.checkAPIKey(nil, req)
+	var httpErr *system.HTTPError
+	require.ErrorAs(t, err, &httpErr)
+	require.Equal(t, http.StatusNotFound, httpErr.StatusCode)
+
+	// Its own key is reported without its secret, even when stored hashed.
+	ownHashed := &types.ApiKey{Owner: user.ID, OwnerType: user.Type, Key: types.HashAPIKeySecret(ownSecret), KeyPrefix: "hl-gggg",
+		Type: types.APIkeytypeAPI, OrganizationID: "org_1"}
+	mockStore.EXPECT().GetAPIKey(gomock.Any(), &types.ApiKey{Key: ownSecret}).Return(ownHashed, nil)
+	req = httptest.NewRequest(http.MethodGet, "/api/v1/api_keys/check?key="+ownSecret, nil)
+	req = req.WithContext(setRequestUser(context.Background(), user))
+	key, err := server.checkAPIKey(nil, req)
+	require.NoError(t, err)
+	require.Equal(t, "hl-gggg", key.Key)
+	require.NotContains(t, key.Key, "sha256:")
+}
+
+// Deleting by the raw secret resolves to the same ID as deleting by key ID,
+// even when the stored row holds only the hash.
+func TestDeleteAPIKey_PersonalByRawSecret(t *testing.T) {
+	ctrl := gomock.NewController(t)
+	mockStore := store.NewMockStore(ctrl)
+	server := &HelixAPIServer{Store: mockStore}
+	user := types.User{ID: "user_1", Type: types.OwnerTypeUser, Token: fakeAPIKey("p"), TokenType: types.TokenTypeAPIKey, APIKeyType: types.APIkeytypeAPI}
+	secret := fakeAPIKey("r")
+	hashed := types.HashAPIKeySecret(secret)
+	stored := &types.ApiKey{Owner: user.ID, OwnerType: user.Type, Key: hashed, KeyPrefix: "hl-rrrr", Type: types.APIkeytypeApp,
+		AppID: &sql.NullString{String: "app_1", Valid: true}}
+	mockStore.EXPECT().ListAPIKeys(gomock.Any(), &store.ListAPIKeysQuery{Owner: user.ID, OwnerType: user.Type}).Return([]*types.ApiKey{stored}, nil)
+	mockStore.EXPECT().DeleteAPIKey(gomock.Any(), hashed).Return(nil)
+
+	req := httptest.NewRequest(http.MethodDelete, "/api/v1/api_keys?key="+secret, nil)
+	req = req.WithContext(setRequestUser(context.Background(), user))
+	deleted, err := server.deleteAPIKey(nil, req)
+	require.NoError(t, err)
+	require.Equal(t, secret, deleted)
+}
+
+func TestCreateAPIKey_RejectsInvalidTypeAndNonAppAppID(t *testing.T) {
+	session := types.User{ID: "user_1", Type: types.OwnerTypeUser, TokenType: types.TokenTypeSession}
+	for name, body := range map[string]string{
+		"embed type":         `{"name":"x","type":"embed","app_id":""}`,
+		"bot_instance type":  `{"name":"x","type":"bot_instance","app_id":""}`,
+		"unknown type":       `{"name":"x","type":"admin","app_id":""}`,
+		"api key with appid": `{"name":"x","type":"api","app_id":"app_victim"}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			ctrl := gomock.NewController(t)
+			mockStore := store.NewMockStore(ctrl) // no DB calls allowed
+			server := &HelixAPIServer{
+				Store:      mockStore,
+				Controller: &controller.Controller{Options: controller.Options{Store: mockStore}},
+			}
+			req := httptest.NewRequest(http.MethodPost, "/api/v1/api_keys", strings.NewReader(body))
+			req = req.WithContext(setRequestUser(context.Background(), session))
+			key, err := server.createAPIKey(nil, req)
+			require.Empty(t, key)
+			var httpErr *system.HTTPError
+			require.ErrorAs(t, err, &httpErr)
+			require.Equal(t, http.StatusBadRequest, httpErr.StatusCode)
+		})
+	}
 }

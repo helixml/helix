@@ -32,7 +32,9 @@ func (suite *PostgresStoreTestSuite) TestListAPIKeysByProjectUserManaged() {
 	})
 	suite.Require().NoError(err)
 	suite.Require().Len(got, 1)
-	suite.Equal(want.Key, got[0].Key)
+	suite.Equal(types.HashAPIKeySecret(want.Key), got[0].Key)
+	suite.Equal(types.APIKeyID(want.Key), types.APIKeyID(got[0].Key))
+	suite.Equal(types.APIKeyVisiblePrefix(want.Key), got[0].KeyPrefix)
 
 	all, err := suite.db.ListAPIKeys(suite.ctx, &ListAPIKeysQuery{Owner: owner, ProjectID: "prj_x"})
 	suite.Require().NoError(err)

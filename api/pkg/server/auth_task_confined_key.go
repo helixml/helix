@@ -39,6 +39,7 @@ import (
 //   - every change to its project other than adding artifacts (403).
 
 var errTaskConfinedKeyNotFound = errors.New("not found")
+var errTaskConfinedKeyAPIKeys = errors.New("a task-confined key cannot manage API keys")
 
 // taskConfinedKeyCreateRoutes are the routes that create spec tasks, or a
 // project with tasks, by method and path. The clone route is matched apart,
@@ -84,6 +85,10 @@ func (auth *authMiddleware) taskConfinedKeyCheck(user *types.User, r *http.Reque
 
 	if method, ok := taskConfinedKeyCreateRoutes[path]; ok && r.Method == method {
 		return http.StatusForbidden, errTaskConfinedKeyCreate
+	}
+
+	if path == "/api/v1/api_keys" || path == "/api/v1/api_keys/check" {
+		return http.StatusForbidden, errTaskConfinedKeyAPIKeys
 	}
 
 	if rest, ok := strings.CutPrefix(path, "/api/v1/spec-tasks/"); ok {

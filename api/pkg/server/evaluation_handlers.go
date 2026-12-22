@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"sync"
@@ -14,24 +15,6 @@ import (
 	"github.com/helixml/helix/api/pkg/types"
 	"github.com/rs/zerolog/log"
 )
-
-// --- Authorization helper ---
-
-func (s *HelixAPIServer) canAccessEvaluationSuite(ctx context.Context, user *types.User, suite *types.EvaluationSuite) bool {
-	if user.ID == suite.UserID {
-		return true
-	}
-	if user.Admin {
-		return true
-	}
-	if suite.OrganizationID != "" {
-		_, err := s.authorizeOrgMember(ctx, user, suite.OrganizationID)
-		if err == nil {
-			return true
-		}
-	}
-	return false
-}
 
 // --- Evaluation Suite CRUD ---
 
@@ -54,7 +37,7 @@ func (s *HelixAPIServer) createEvaluationSuite(_ http.ResponseWriter, req *http.
 	user := getRequestUser(req)
 	agentID := mux.Vars(req)["agent_id"]
 
-	app, httpErr := s.getAppForEvaluation(ctx, user, agentID)
+	app, httpErr := s.getAppForEvaluation(ctx, user, agentID, types.ActionUpdate)
 	if httpErr != nil {
 		return nil, httpErr
 	}
@@ -102,18 +85,22 @@ func (s *HelixAPIServer) createEvaluationSuite(_ http.ResponseWriter, req *http.
 func (s *HelixAPIServer) getEvaluationSuite(_ http.ResponseWriter, req *http.Request) (*types.EvaluationSuite, *system.HTTPError) {
 	ctx := req.Context()
 	user := getRequestUser(req)
+	agentID := mux.Vars(req)["agent_id"]
 	id := mux.Vars(req)["id"]
+
+	if _, httpErr := s.getAppForEvaluation(ctx, user, agentID, types.ActionGet); httpErr != nil {
+		return nil, httpErr
+	}
 
 	suite, err := s.Store.GetEvaluationSuite(ctx, id)
 	if err != nil {
-		if err == store.ErrNotFound {
+		if errors.Is(err, store.ErrNotFound) {
 			return nil, system.NewHTTPError404("evaluation suite not found")
 		}
 		return nil, system.NewHTTPError500(err.Error())
 	}
-
-	if !s.canAccessEvaluationSuite(ctx, user, suite) {
-		return nil, system.NewHTTPError403("access denied")
+	if suite.AppID != agentID {
+		return nil, system.NewHTTPError404("evaluation suite not found")
 	}
 
 	return suite, nil
@@ -137,18 +124,22 @@ func (s *HelixAPIServer) getEvaluationSuite(_ http.ResponseWriter, req *http.Req
 func (s *HelixAPIServer) updateEvaluationSuite(_ http.ResponseWriter, req *http.Request) (*types.EvaluationSuite, *system.HTTPError) {
 	ctx := req.Context()
 	user := getRequestUser(req)
+	agentID := mux.Vars(req)["agent_id"]
 	id := mux.Vars(req)["id"]
+
+	if _, httpErr := s.getAppForEvaluation(ctx, user, agentID, types.ActionUpdate); httpErr != nil {
+		return nil, httpErr
+	}
 
 	existing, err := s.Store.GetEvaluationSuite(ctx, id)
 	if err != nil {
-		if err == store.ErrNotFound {
+		if errors.Is(err, store.ErrNotFound) {
 			return nil, system.NewHTTPError404("evaluation suite not found")
 		}
 		return nil, system.NewHTTPError500(err.Error())
 	}
-
-	if !s.canAccessEvaluationSuite(ctx, user, existing) {
-		return nil, system.NewHTTPError403("access denied")
+	if existing.AppID != agentID {
+		return nil, system.NewHTTPError404("evaluation suite not found")
 	}
 
 	var suite types.EvaluationSuite
@@ -190,18 +181,22 @@ func (s *HelixAPIServer) updateEvaluationSuite(_ http.ResponseWriter, req *http.
 func (s *HelixAPIServer) deleteEvaluationSuite(_ http.ResponseWriter, req *http.Request) (map[string]string, *system.HTTPError) {
 	ctx := req.Context()
 	user := getRequestUser(req)
+	agentID := mux.Vars(req)["agent_id"]
 	id := mux.Vars(req)["id"]
+
+	if _, httpErr := s.getAppForEvaluation(ctx, user, agentID, types.ActionUpdate); httpErr != nil {
+		return nil, httpErr
+	}
 
 	suite, err := s.Store.GetEvaluationSuite(ctx, id)
 	if err != nil {
-		if err == store.ErrNotFound {
+		if errors.Is(err, store.ErrNotFound) {
 			return nil, system.NewHTTPError404("evaluation suite not found")
 		}
 		return nil, system.NewHTTPError500(err.Error())
 	}
-
-	if !s.canAccessEvaluationSuite(ctx, user, suite) {
-		return nil, system.NewHTTPError403("access denied")
+	if suite.AppID != agentID {
+		return nil, system.NewHTTPError404("evaluation suite not found")
 	}
 
 	if err := s.Store.DeleteEvaluationSuite(ctx, id); err != nil {
@@ -226,8 +221,7 @@ func (s *HelixAPIServer) listEvaluationSuites(_ http.ResponseWriter, req *http.R
 	user := getRequestUser(req)
 	agentID := mux.Vars(req)["agent_id"]
 
-	_, httpErr := s.getAppForEvaluation(ctx, user, agentID)
-	if httpErr != nil {
+	if _, httpErr := s.getAppForEvaluation(ctx, user, agentID, types.ActionGet); httpErr != nil {
 		return nil, httpErr
 	}
 
@@ -307,21 +301,20 @@ func (s *HelixAPIServer) startEvaluationRun(_ http.ResponseWriter, req *http.Req
 	agentID := mux.Vars(req)["agent_id"]
 	suiteID := mux.Vars(req)["id"]
 
-	app, httpErr := s.getAppForEvaluation(ctx, user, agentID)
+	app, httpErr := s.getAppForEvaluation(ctx, user, agentID, types.ActionUpdate)
 	if httpErr != nil {
 		return nil, httpErr
 	}
 
 	suite, err := s.Store.GetEvaluationSuite(ctx, suiteID)
 	if err != nil {
-		if err == store.ErrNotFound {
+		if errors.Is(err, store.ErrNotFound) {
 			return nil, system.NewHTTPError404("evaluation suite not found")
 		}
 		return nil, system.NewHTTPError500(err.Error())
 	}
-
-	if !s.canAccessEvaluationSuite(ctx, user, suite) {
-		return nil, system.NewHTTPError403("access denied")
+	if suite.AppID != agentID {
+		return nil, system.NewHTTPError404("evaluation suite not found")
 	}
 
 	if len(suite.Questions) == 0 {
@@ -383,9 +376,19 @@ func (s *HelixAPIServer) listEvaluationRuns(_ http.ResponseWriter, req *http.Req
 	agentID := mux.Vars(req)["agent_id"]
 	suiteID := mux.Vars(req)["id"]
 
-	app, httpErr := s.getAppForEvaluation(ctx, user, agentID)
+	app, httpErr := s.getAppForEvaluation(ctx, user, agentID, types.ActionGet)
 	if httpErr != nil {
 		return nil, httpErr
+	}
+	suite, err := s.Store.GetEvaluationSuite(ctx, suiteID)
+	if err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			return nil, system.NewHTTPError404("evaluation suite not found")
+		}
+		return nil, system.NewHTTPError500(err.Error())
+	}
+	if suite.AppID != agentID {
+		return nil, system.NewHTTPError404("evaluation suite not found")
 	}
 
 	runs, err := s.Store.ListEvaluationRuns(ctx, &types.ListEvaluationRunsRequest{
@@ -420,7 +423,7 @@ func (s *HelixAPIServer) getEvaluationRun(_ http.ResponseWriter, req *http.Reque
 	runID := mux.Vars(req)["run_id"]
 	agentID := mux.Vars(req)["agent_id"]
 
-	app, httpErr := s.getAppForEvaluation(ctx, user, agentID)
+	app, httpErr := s.getAppForEvaluation(ctx, user, agentID, types.ActionGet)
 	if httpErr != nil {
 		return nil, httpErr
 	}
@@ -458,8 +461,7 @@ func (s *HelixAPIServer) deleteEvaluationRun(_ http.ResponseWriter, req *http.Re
 	runID := mux.Vars(req)["run_id"]
 	agentID := mux.Vars(req)["agent_id"]
 
-	_, httpErr := s.getAppForEvaluation(ctx, user, agentID)
-	if httpErr != nil {
+	if _, httpErr := s.getAppForEvaluation(ctx, user, agentID, types.ActionUpdate); httpErr != nil {
 		return nil, httpErr
 	}
 
@@ -491,8 +493,7 @@ func (s *HelixAPIServer) streamEvaluationRun(w http.ResponseWriter, req *http.Re
 	runID := mux.Vars(req)["run_id"]
 	agentID := mux.Vars(req)["agent_id"]
 
-	_, httpErr := s.getAppForEvaluation(ctx, user, agentID)
-	if httpErr != nil {
+	if _, httpErr := s.getAppForEvaluation(ctx, user, agentID, types.ActionGet); httpErr != nil {
 		http.Error(w, httpErr.Message, httpErr.StatusCode)
 		return
 	}
@@ -584,29 +585,31 @@ func (s *HelixAPIServer) redactEvaluationRun(ctx context.Context, user *types.Us
 	run.AppConfigSnapshot = maskedAgentConfig(run.AppConfigSnapshot)
 }
 
-func (s *HelixAPIServer) getAppForEvaluation(ctx context.Context, user *types.User, agentID string) (*types.App, *system.HTTPError) {
+func (s *HelixAPIServer) getAppForEvaluation(ctx context.Context, user *types.User, agentID string, action types.Action) (*types.App, *system.HTTPError) {
 	if agentID == "" {
 		return nil, system.NewHTTPError400("agent_id is required")
 	}
 
 	app, err := s.Store.GetAppWithTools(ctx, agentID)
 	if err != nil {
-		if err == store.ErrNotFound {
+		if errors.Is(err, store.ErrNotFound) {
 			return nil, system.NewHTTPError404("app not found")
 		}
 		return nil, system.NewHTTPError500(err.Error())
 	}
 
-	// Check user can access the app
-	if !callerOwns(user, app.Owner, app.OrganizationID) && !user.Admin {
-		if app.OrganizationID != "" {
-			_, err := s.authorizeOrgMember(ctx, user, app.OrganizationID)
-			if err != nil {
-				return nil, system.NewHTTPError403("access denied")
-			}
-		} else {
-			return nil, system.NewHTTPError403("access denied")
+	// Global apps are readable by every authenticated user for inference, but
+	// their evaluation suites and runs belong to the app owner / deployment
+	// admins — never expose them to arbitrary users via ActionGet.
+	effectiveAction := action
+	if app.OrganizationID == "" && app.Global {
+		effectiveAction = types.ActionUpdate
+	}
+	if err := s.authorizeUserToApp(ctx, user, app, effectiveAction); err != nil {
+		if isOutsideTenant(err) {
+			return nil, system.NewHTTPError404("app not found")
 		}
+		return nil, system.NewHTTPError403("access denied")
 	}
 
 	return app, nil

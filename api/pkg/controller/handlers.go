@@ -40,6 +40,20 @@ func (c *Controller) CreateAPIKey(ctx context.Context, user *types.User, apiKey 
 	return c.Options.Store.CreateAPIKey(ctx, apiKey)
 }
 
+// canAutoCreatePersonalAPIKey reports whether listing keys may mint the
+// owner's default personal key. A scoped or non-personal credential must
+// never mint a broader key than itself.
+func canAutoCreatePersonalAPIKey(user *types.User) bool {
+	if user == nil || user.TaskConfined {
+		return false
+	}
+	if user.OrganizationID != "" || user.ProjectID != "" || user.SpecTaskID != "" ||
+		user.SessionID != "" || user.AppID != "" {
+		return false
+	}
+	return user.APIKeyType == types.APIkeytypeNone || user.APIKeyType == types.APIkeytypeAPI
+}
+
 func (c *Controller) GetAPIKeys(ctx context.Context, user *types.User) ([]*types.ApiKey, error) {
 	apiKeys, err := c.Options.Store.ListAPIKeys(ctx, &store.ListAPIKeysQuery{
 		Owner:     user.ID,
@@ -51,7 +65,7 @@ func (c *Controller) GetAPIKeys(ctx context.Context, user *types.User) ([]*types
 	if err != nil {
 		return nil, err
 	}
-	if len(apiKeys) == 0 {
+	if len(apiKeys) == 0 && canAutoCreatePersonalAPIKey(user) {
 		_, err := c.CreateAPIKey(ctx, user, &types.ApiKey{
 			Name: "default",
 			Type: types.APIkeytypeAPI,
@@ -111,7 +125,6 @@ func (c *Controller) CheckAPIKey(ctx context.Context, apiKey string) (*types.Api
 // DeleteSlotFromScheduler all gone with the scheduler. The admin
 // dashboard reads SandboxInstance + RunnerProfile directly from the
 // store now; per-sandbox health flows via the existing sandbox heartbeat.
-
 
 func (c *Controller) updateSubscriptionUser(userID string, stripeCustomerID string, stripeSubscriptionID string, active bool) error {
 	existingUser, err := c.Options.Store.GetUserMeta(context.Background(), userID)

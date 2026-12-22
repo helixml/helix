@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -460,6 +461,85 @@ func TestExtractMiddlewareExplicitAPIKeyBeatsSessionCookie(t *testing.T) {
 
 			assert.Equal(t, http.StatusNoContent, response.Code)
 			assert.Equal(t, service.ID, seen, "the request must be authorised as the key's owner, not the cookie's")
+		})
+	}
+}
+
+// App keys and non-personal keys never carry their owner's global admin.
+func TestGetUserFromToken_NonPersonalKeysDoNotInheritAdmin(t *testing.T) {
+	cases := map[string]struct {
+		key     *types.ApiKey
+		wantApp string
+	}{
+		"app key with app id": {
+			key: &types.ApiKey{Key: "hl-app", Name: "app key", Owner: "user-123", OwnerType: types.OwnerTypeUser,
+				Type: types.APIkeytypeApp, AppID: &sql.NullString{String: "app_1", Valid: true}},
+			wantApp: "app_1",
+		},
+		"app key without app id": {
+			key: &types.ApiKey{Key: "hl-app", Name: "app key", Owner: "user-123", OwnerType: types.OwnerTypeUser,
+				Type: types.APIkeytypeApp},
+		},
+		"task-only embed key": {
+			key: &types.ApiKey{Key: "hl-app", Name: "embed key", Owner: "user-123", OwnerType: types.OwnerTypeUser,
+				Type: types.APIkeytypeEmbed, SpecTaskID: "spt_1"},
+		},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			ctrl := gomock.NewController(t)
+			mockStore := store.NewMockStore(ctrl)
+			mockStore.EXPECT().GetAPIKey(gomock.Any(), &types.ApiKey{Key: "hl-app"}).Return(tc.key, nil)
+			mockStore.EXPECT().GetUser(gomock.Any(), &store.GetUserQuery{ID: "user-123"}).
+				Return(&types.User{ID: "user-123", Admin: true}, nil)
+			mockStore.EXPECT().EnsureUserMeta(gomock.Any(), types.UserMeta{ID: "user-123"}).
+				Return(&types.UserMeta{ID: "user-123"}, nil)
+			auth := newAuthMiddleware(nil, nil, mockStore, authMiddlewareConfig{
+				adminUserIDs: []string{config.AdminAllUsers},
+			}, nil, nil)
+
+			user, err := auth.getUserFromToken(context.Background(), "hl-app")
+			assert.NoError(t, err)
+			assert.False(t, user.Admin, "non-personal key must not inherit the owner's global admin")
+			assert.Equal(t, tc.key.Type, user.APIKeyType)
+			assert.Equal(t, tc.wantApp, user.AppID)
+		})
+	}
+}
+
+// An app-typed key without an app id is still confined to the app chat
+// paths; it must not fall through as an ordinary key.
+func TestAppKeyWithoutAppIDRejectedOffAppPaths(t *testing.T) {
+	ctrl := gomock.NewController(t)
+	mockStore := store.NewMockStore(ctrl)
+	key := &types.ApiKey{Key: "hl-app", Name: "app key", Owner: "user-123", OwnerType: types.OwnerTypeUser,
+		Type: types.APIkeytypeApp}
+	mockStore.EXPECT().GetAPIKey(gomock.Any(), &types.ApiKey{Key: "hl-app"}).Return(key, nil).AnyTimes()
+	mockStore.EXPECT().GetUser(gomock.Any(), &store.GetUserQuery{ID: "user-123"}).
+		Return(&types.User{ID: "user-123"}, nil).AnyTimes()
+	mockStore.EXPECT().EnsureUserMeta(gomock.Any(), types.UserMeta{ID: "user-123"}).
+		Return(&types.UserMeta{ID: "user-123"}, nil).AnyTimes()
+	auth := newAuthMiddleware(nil, nil, mockStore, authMiddlewareConfig{}, nil, nil)
+
+	for name, serve := range map[string]func(http.Handler) http.Handler{
+		"extract": auth.extractMiddleware,
+		"auth": func(next http.Handler) http.Handler {
+			return auth.auth(next.ServeHTTP)
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			for _, path := range []string{"/api/v1/status", "/v1/models", "/api/v1/api_keys"} {
+				request := httptest.NewRequest(http.MethodGet, path, nil)
+				request.Header.Set("Authorization", "Bearer hl-app")
+				response := httptest.NewRecorder()
+				reached := false
+				serve(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+					reached = true
+					w.WriteHeader(http.StatusNoContent)
+				})).ServeHTTP(response, request)
+				assert.Equal(t, http.StatusForbidden, response.Code, path)
+				assert.False(t, reached, path)
+			}
 		})
 	}
 }

@@ -313,6 +313,9 @@ func (s *GitHTTPServer) extractAPIKey(r *http.Request) string {
 
 func (s *GitHTTPServer) validateAPIKeyAndGetUser(ctx context.Context, apiKey string) (*types.User, *types.ApiKey, error) {
 	rawKey := s.extractRawAPIKey(apiKey)
+	if rawKey == "" || strings.HasPrefix(rawKey, types.HashedAPIKeyPrefix) {
+		return nil, nil, fmt.Errorf("invalid API key")
+	}
 
 	// Use the correct query type for GetAPIKey
 	apiKeyRecord, err := s.store.GetAPIKey(ctx, &types.ApiKey{Key: rawKey})
@@ -327,14 +330,18 @@ func (s *GitHTTPServer) validateAPIKeyAndGetUser(ctx context.Context, apiKey str
 	}
 	// Carry the key's scope so repository authorization confines a
 	// project-scoped key to its project and an org-scoped key to its
-	// organization, as the API auth middleware does. A scoped key never
+	// organization, as the API auth middleware does. No non-personal key
 	// carries its owner's global admin there either.
+	user.APIKeyType = apiKeyRecord.Type
+	if apiKeyRecord.AppID != nil && apiKeyRecord.AppID.Valid {
+		user.AppID = apiKeyRecord.AppID.String
+	}
 	user.ProjectID = apiKeyRecord.ProjectID
 	user.SpecTaskID = apiKeyRecord.SpecTaskID
 	user.SessionID = apiKeyRecord.SessionID
 	user.TaskConfined = apiKeyRecord.TaskConfined
 	user.OrganizationID = apiKeyRecord.OrganizationID
-	if apiKeyRecord.OrganizationID != "" || apiKeyRecord.ProjectID != "" || apiKeyRecord.SessionID != "" {
+	if !apiKeyRecord.IsPersonal() {
 		user.Admin = false
 	}
 
@@ -354,6 +361,12 @@ func (s *GitHTTPServer) validateAPIKeyAndGetUser(ctx context.Context, apiKey str
 //     worker's session key is the exception: the worker registers and
 //     attaches its organization's repositories as its hiring user.
 func (s *GitHTTPServer) keyTypeAllowsGit(r *http.Request, key *types.ApiKey) bool {
+	// App keys act for one agent and never reach git, whether or not the type
+	// field was set.
+	if key.Type == types.APIkeytypeApp ||
+		(key.AppID != nil && key.AppID.Valid && key.AppID.String != "") {
+		return false
+	}
 	if key.ProjectID == "" && system.IsSandboxID(key.SessionID) {
 		return false
 	}
@@ -361,12 +374,13 @@ func (s *GitHTTPServer) keyTypeAllowsGit(r *http.Request, key *types.ApiKey) boo
 		return false
 	}
 	switch key.Type {
-	case types.APIkeytypeEmbed:
-		return false
+	case types.APIkeytypeAPI, types.APIkeytypeNone:
+		return true
 	case types.APIkeytypeBotInstance:
 		return s.botInstanceGitAllows(r, key)
 	default:
-		return true
+		// Fail closed: embed keys and any unknown type never reach git.
+		return false
 	}
 }
 

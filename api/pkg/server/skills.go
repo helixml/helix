@@ -211,6 +211,9 @@ func (s *HelixAPIServer) handleEnableSkill(_ http.ResponseWriter, r *http.Reques
 	if user == nil {
 		return nil, system.NewHTTPError401("unauthorized")
 	}
+	if isScopedAPIKeyCaller(user) {
+		return nil, system.NewHTTPError403("a scoped API key cannot enable skills that embed a personal API key; sign in or use a personal API key")
+	}
 
 	vars := mux.Vars(r)
 	appID := vars["id"]
@@ -247,10 +250,16 @@ func (s *HelixAPIServer) handleEnableSkill(_ http.ResponseWriter, r *http.Reques
 	if err != nil {
 		return nil, system.NewHTTPError500(fmt.Sprintf("failed to list API keys: %s", err))
 	}
-	if len(keys) == 0 {
-		return nil, system.NewHTTPError500("no API key found for user — create one first")
+	var apiKey string
+	for _, key := range keys {
+		if key.IsPersonal() && !types.IsHashedAPIKey(key.Key) {
+			apiKey = key.Key
+			break
+		}
 	}
-	apiKey := keys[0].Key
+	if apiKey == "" {
+		return nil, system.NewHTTPError500("no personal API key found for user — create one first")
+	}
 
 	// Build the Kodit MCP URL from the server's own base URL.
 	koditURL := s.Cfg.WebServer.URL + "/api/v1/mcp/kodit"
@@ -272,6 +281,7 @@ func (s *HelixAPIServer) handleEnableSkill(_ http.ResponseWriter, r *http.Reques
 	// Idempotency: skip if the skill is already configured (same display name).
 	for _, existing := range app.Config.Helix.Assistants[0].MCPs {
 		if existing.Name == mcpEntry.Name {
+			s.redactAppForUser(r.Context(), user, app)
 			return app, nil
 		}
 	}
@@ -290,5 +300,6 @@ func (s *HelixAPIServer) handleEnableSkill(_ http.ResponseWriter, r *http.Reques
 		Str("kodit_url", koditURL).
 		Msg("Enabled skill on app")
 
+	s.redactAppForUser(r.Context(), user, updated)
 	return updated, nil
 }

@@ -1,6 +1,7 @@
 package services
 
 import (
+	"database/sql"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -102,5 +103,159 @@ func TestGitAuthRejectsDeactivatedUser(t *testing.T) {
 
 	if response.Code != http.StatusForbidden {
 		t.Fatalf("got status %d, want %d", response.Code, http.StatusForbidden)
+	}
+}
+
+// App keys and unknown key types fail closed at git; only ordinary keys and
+// bot-instance keys (with their own confinement) can reach a repository.
+func TestGitKeyTypesFailClosed(t *testing.T) {
+	ctrl := gomock.NewController(t)
+	st := store.NewMockStore(ctrl)
+	s := &GitHTTPServer{store: st}
+	appID := &sql.NullString{String: "app_1", Valid: true}
+
+	cases := []struct {
+		name string
+		key  *types.ApiKey
+		want bool
+	}{
+		{"app key type", &types.ApiKey{Type: types.APIkeytypeApp}, false},
+		{"app key with app id", &types.ApiKey{Type: types.APIkeytypeApp, AppID: appID}, false},
+		{"api key with app id", &types.ApiKey{Type: types.APIkeytypeAPI, AppID: appID}, false},
+		{"empty type with app id", &types.ApiKey{AppID: appID}, false},
+		{"app key without app id", &types.ApiKey{Type: types.APIkeytypeApp}, false},
+		{"embed key", &types.ApiKey{Type: types.APIkeytypeEmbed}, false},
+		{"unknown type", &types.ApiKey{Type: types.APIKeyType("mystery")}, false},
+		{"empty type ordinary key", &types.ApiKey{}, true},
+	}
+	for _, c := range cases {
+		for _, req := range []*http.Request{
+			gitReq("GET", "/git/repo_bot/info/refs?service=git-upload-pack", "repo_bot"),
+			gitReq("POST", "/git/repo_bot/git-upload-pack", "repo_bot"),
+			gitReq("POST", "/git/repo_bot/git-receive-pack", "repo_bot"),
+			gitReq("GET", "/git/repo_bot/info/refs?service=git-receive-pack", "repo_bot"),
+			gitReq("GET", "/git/repo_bot/status", "repo_bot"),
+			gitReq("GET", "/git/repo_bot/clone-info", "repo_bot"),
+		} {
+			if got := s.keyTypeAllowsGit(req, c.key); got != c.want {
+				t.Errorf("%s: %s %s got %v, want %v", c.name, req.Method, req.URL.Path, got, c.want)
+			}
+		}
+	}
+}
+
+// validateAPIKeyAndGetUser carries the key's type and app id and never
+// carries the owner's global admin on a non-personal key.
+func TestGitValidateAPIKeyCarriesScopeAndDropsAdmin(t *testing.T) {
+	for name, tc := range map[string]struct {
+		key     *types.ApiKey
+		wantApp string
+	}{
+		"app key": {
+			key: &types.ApiKey{Key: "hl-app", Owner: "user-1", Type: types.APIkeytypeApp,
+				AppID: &sql.NullString{String: "app_1", Valid: true}},
+			wantApp: "app_1",
+		},
+		"task-only embed key": {
+			key: &types.ApiKey{Key: "hl-embed", Owner: "user-1", Type: types.APIkeytypeEmbed,
+				SpecTaskID: "spt_1"},
+		},
+		"org-minted app key": {
+			key: &types.ApiKey{Key: "hl-orgapp", Owner: "user-1", Type: types.APIkeytypeApp,
+				OrganizationID: "org_1", AppID: &sql.NullString{String: "app_2", Valid: true}},
+			wantApp: "app_2",
+		},
+		"personal key keeps admin": {
+			key: &types.ApiKey{Key: "hl-personal", Owner: "user-1", Type: types.APIkeytypeAPI},
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			ctrl := gomock.NewController(t)
+			st := store.NewMockStore(ctrl)
+			st.EXPECT().GetAPIKey(gomock.Any(), &types.ApiKey{Key: tc.key.Key}).Return(tc.key, nil)
+			st.EXPECT().GetUser(gomock.Any(), &store.GetUserQuery{ID: "user-1"}).
+				Return(&types.User{ID: "user-1", Admin: true}, nil)
+			s := &GitHTTPServer{store: st}
+			user, _, err := s.validateAPIKeyAndGetUser(t.Context(), tc.key.Key)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if user.APIKeyType != tc.key.Type {
+				t.Fatalf("APIKeyType = %q, want %q", user.APIKeyType, tc.key.Type)
+			}
+			if user.AppID != tc.wantApp {
+				t.Fatalf("AppID = %q, want %q", user.AppID, tc.wantApp)
+			}
+			wantAdmin := tc.key.IsPersonal()
+			if user.Admin != wantAdmin {
+				t.Fatalf("Admin = %v, want %v", user.Admin, wantAdmin)
+			}
+		})
+	}
+}
+
+// Every git endpoint refuses an app key (including one minted under an org)
+// or a key carrying an app id before any repository is touched.
+func TestGitAuthRejectsAppAndUnknownKeysOnEveryEndpoint(t *testing.T) {
+	for name, key := range map[string]*types.ApiKey{
+		"app type":      {Key: "hl-key", Owner: "user-1", Type: types.APIkeytypeApp, OrganizationID: "org_1"},
+		"app id on api": {Key: "hl-key", Owner: "user-1", Type: types.APIkeytypeAPI, OrganizationID: "org_1", AppID: &sql.NullString{String: "app_1", Valid: true}},
+		"unknown type":  {Key: "hl-key", Owner: "user-1", Type: types.APIKeyType("mystery")},
+		"embed key":     {Key: "hl-key", Owner: "user-1", Type: types.APIkeytypeEmbed},
+	} {
+		t.Run(name, func(t *testing.T) {
+			for _, tc := range []struct{ method, target string }{
+				{http.MethodGet, "/git/repo_1/info/refs?service=git-upload-pack"},
+				{http.MethodPost, "/git/repo_1/git-upload-pack"},
+				{http.MethodPost, "/git/repo_1/git-receive-pack"},
+				{http.MethodGet, "/git/repo_1/info/refs?service=git-receive-pack"},
+				{http.MethodGet, "/git/repo_1/status"},
+				{http.MethodGet, "/git/repo_1/clone-info"},
+			} {
+				ctrl := gomock.NewController(t)
+				st := store.NewMockStore(ctrl)
+				st.EXPECT().GetAPIKey(gomock.Any(), &types.ApiKey{Key: "hl-key"}).Return(key, nil)
+				st.EXPECT().GetUser(gomock.Any(), &store.GetUserQuery{ID: "user-1"}).
+					Return(&types.User{ID: "user-1", Admin: true}, nil)
+				server := &GitHTTPServer{store: st, authTokenHeader: "X-API-Key"}
+				request := httptest.NewRequest(tc.method, tc.target, nil)
+				request.Header.Set("X-API-Key", "hl-key")
+				response := httptest.NewRecorder()
+				reached := false
+				server.authMiddleware(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+					reached = true
+					w.WriteHeader(http.StatusNoContent)
+				})).ServeHTTP(response, request)
+				if response.Code != http.StatusForbidden {
+					t.Fatalf("%s %s: got status %d, want 403", tc.method, tc.target, response.Code)
+				}
+				if reached {
+					t.Fatalf("%s %s: handler reached for refused key", tc.method, tc.target)
+				}
+			}
+		})
+	}
+}
+
+// Pass-the-hash defense: a stored sha256 digest presented as a git credential
+// must never reach the store or authenticate.
+func TestGitAuthRejectsHashedAPIKeyDigest(t *testing.T) {
+	ctrl := gomock.NewController(t)
+	st := store.NewMockStore(ctrl) // no GetAPIKey call allowed
+	server := &GitHTTPServer{store: st, authTokenHeader: "X-API-Key"}
+	digest := types.HashAPIKeySecret(types.APIKeyPrefix + "secret-value-for-git-hash-test")
+	request := httptest.NewRequest(http.MethodGet, "/git/repo_1/info/refs?service=git-upload-pack", nil)
+	request.Header.Set("X-API-Key", digest)
+	response := httptest.NewRecorder()
+	reached := false
+	server.authMiddleware(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		reached = true
+		w.WriteHeader(http.StatusNoContent)
+	})).ServeHTTP(response, request)
+	if response.Code != http.StatusUnauthorized {
+		t.Fatalf("got status %d, want 401", response.Code)
+	}
+	if reached {
+		t.Fatal("handler reached for hashed digest")
 	}
 }

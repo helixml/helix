@@ -223,7 +223,14 @@ func TestGetEvaluationRun_SnapshotMaskedAndScopedToAgent(t *testing.T) {
 	mockStore.EXPECT().GetOrganizationMembership(gomock.Any(), gomock.Any()).Return(
 		&types.OrganizationMembership{OrganizationID: "org_1", UserID: "usr_member", Role: types.OrganizationRoleMember}, nil).AnyTimes()
 	mockStore.EXPECT().ListTeams(gomock.Any(), gomock.Any()).Return(nil, nil).AnyTimes()
-	mockStore.EXPECT().ListAccessGrants(gomock.Any(), gomock.Any()).Return(nil, nil).AnyTimes()
+	mockStore.EXPECT().ListAccessGrants(gomock.Any(), gomock.Any()).Return([]*types.AccessGrant{{
+		ID: "grant_read", OrganizationID: "org_1", UserID: "usr_member", ResourceID: "app_shared",
+		Roles: []types.Role{{Config: types.Config{Rules: []types.Rule{{
+			Resources: []types.Resource{types.ResourceApplication},
+			Actions:   []types.Action{types.ActionGet},
+			Effect:    types.EffectAllow,
+		}}}}},
+	}}, nil).AnyTimes()
 	mockStore.EXPECT().ListProjects(gomock.Any(), gomock.Any()).Return(nil, nil).AnyTimes()
 	mockStore.EXPECT().GetEvaluationRun(gomock.Any(), "run_1").DoAndReturn(
 		func(context.Context, string) (*types.EvaluationRun, error) {
@@ -299,6 +306,15 @@ func TestStreamEvaluationRun_DoesNotSendConfigSnapshot(t *testing.T) {
 	mockStore.EXPECT().GetAppWithTools(gomock.Any(), "app_shared").Return(app, nil)
 	mockStore.EXPECT().GetOrganizationMembership(gomock.Any(), gomock.Any()).Return(
 		&types.OrganizationMembership{OrganizationID: "org_1", UserID: "usr_member", Role: types.OrganizationRoleMember}, nil).AnyTimes()
+	mockStore.EXPECT().ListTeams(gomock.Any(), gomock.Any()).Return(nil, nil).AnyTimes()
+	mockStore.EXPECT().ListAccessGrants(gomock.Any(), gomock.Any()).Return([]*types.AccessGrant{{
+		ID: "grant_read", OrganizationID: "org_1", UserID: "usr_member", ResourceID: "app_shared",
+		Roles: []types.Role{{Config: types.Config{Rules: []types.Rule{{
+			Resources: []types.Resource{types.ResourceApplication},
+			Actions:   []types.Action{types.ActionGet},
+			Effect:    types.EffectAllow,
+		}}}}},
+	}}, nil).AnyTimes()
 	mockStore.EXPECT().GetEvaluationRun(gomock.Any(), "run_1").Return(&types.EvaluationRun{
 		ID: "run_1", AppID: "app_shared", Status: types.EvaluationRunStatusCompleted,
 		AppConfigSnapshot: secretBearingApp().Config,

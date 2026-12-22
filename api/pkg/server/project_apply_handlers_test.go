@@ -740,6 +740,7 @@ func (s *ApplyProjectSuite) TestApply_LinkedAgentPreservesCanonicalConfig() {
 	}
 	existingApp := &types.App{
 		ID:        appID,
+		Owner:     s.userID,
 		AgentKind: types.AgentKindCoding,
 		Config: types.AppConfig{Helix: types.AppHelixConfig{
 			Name:                 "Canonical",
@@ -814,7 +815,8 @@ func (s *ApplyProjectSuite) TestApply_ToolsFromSpecOverrideSkills() {
 		DefaultHelixAppID: appID,
 	}
 	existingApp := &types.App{
-		ID: appID,
+		ID:    appID,
+		Owner: s.userID,
 		Config: types.AppConfig{
 			Helix: types.AppHelixConfig{
 				Assistants: []types.AssistantConfig{{

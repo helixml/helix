@@ -500,7 +500,7 @@ func newBotsApplyConfigCmd() *cobra.Command {
 func newBotsAppKeyCmd() *cobra.Command {
 	var orgFlag string
 	cmd := &cobra.Command{
-		Use:   "appkey <bot-id> [create <name> | list | delete <key>]",
+		Use:   "appkey <bot-id> [create <name> | list | delete <key-id-or-key>]",
 		Short: "Manage app API keys bound to a bot (the end-customer gateway)",
 		Long: `App keys let a backend chat with a bot as end customers do:
   helix session send - "hi" --key <app-key>      # creates a new bot instance
@@ -538,7 +538,7 @@ only tenant boundary. App keys reach only /sessions/chat and /v1/chat/completion
 				fmt.Println(key)
 			case "delete":
 				if len(args) < 3 {
-					return fmt.Errorf("delete needs the key")
+					return fmt.Errorf("delete needs the key ID (key_...) or key")
 				}
 				if err := c.DeleteAPIKey(ctx, args[2]); err != nil {
 					return err
@@ -550,7 +550,15 @@ only tenant boundary. App keys reach only /sessions/chat and /v1/chat/completion
 					return err
 				}
 				for _, k := range keys {
-					fmt.Printf("%s…  %-30s %s\n", truncate(k.Key, 10), k.Name, k.Created.Format("2006-01-02T15:04:05"))
+					id := k.ID
+					if id == "" {
+						id = k.Key
+					}
+					prefix := k.KeyPrefix
+					if prefix == "" {
+						prefix = truncate(k.Key, 10)
+					}
+					fmt.Printf("%s  %s…  %-30s %s\n", id, prefix, k.Name, k.Created.Format("2006-01-02T15:04:05"))
 				}
 			}
 			return nil

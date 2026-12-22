@@ -336,6 +336,9 @@ func (s *PostgresStore) runMigrations() error {
 	if err != nil {
 		return err
 	}
+	if err := s.migrateHashShowOnceAPIKeys(context.Background()); err != nil {
+		return fmt.Errorf("failed to hash show-once API keys: %w", err)
+	}
 	if err := s.gdb.Set("gorm:table_options", "PARTITION BY RANGE (created)").AutoMigrate(&llmCallPayload{}); err != nil {
 		return err
 	}

@@ -50,7 +50,7 @@ export interface IAccountContext {
   onLogin: () => void,
   onLogout: () => void,
   loadApiKeys: (queryParams?: Record<string, string>) => void,
-  addAppAPIKey: (appId: string) => Promise<void>,
+  addAppAPIKey: (appId: string) => Promise<string | undefined>,
   loadAppApiKeys: (appId: string) => Promise<void>,
   models: IHelixModel[],
   hasImageModels: boolean,
@@ -80,7 +80,7 @@ export const AccountContext = createContext<IAccountContext>({
   onLogin: () => { },
   onLogout: () => { },
   loadApiKeys: () => { },
-  addAppAPIKey: async () => { },
+  addAppAPIKey: async () => undefined,
   loadAppApiKeys: async () => { },
   models: [],
   hasImageModels: false,
@@ -126,7 +126,6 @@ export const useAccountContext = (): IAccountContext => {
   const { data: configData } = useGetConfig()
   const serverConfig: TypesServerConfigForFrontend = configData ?? {}
 
-  const [apiKeys, setApiKeys] = useState<IApiKey[]>([])
   const [appApiKeys, setAppApiKeys] = useState<IApiKey[]>([])
   const [models, setModels] = useState<IHelixModel[]>([])
   const [providerEndpoints, setProviderEndpoints] = useState<IProviderEndpoint[]>([])
@@ -175,29 +174,32 @@ export const useAccountContext = (): IAccountContext => {
   /**
    * Adds a new API key for the app
    */
-  const addAppAPIKey = useCallback(async (appId: string) => {
+  const appApiKeyCount = appApiKeys.length
+  const addAppAPIKey = useCallback(async (appId: string): Promise<string | undefined> => {
     try {
-      const res = await api.post('/api/v1/api_keys', {
-        name: `api key ${apiKeys.length + 1}`,
+      const res = await api.post<any, string>('/api/v1/api_keys', {
+        name: `api key ${appApiKeyCount + 1}`,
         type: 'app',
         app_id: appId,
       }, {}, {
         snackbar: true,
       })
 
-      if (!res) return
+      if (!res) return undefined
 
       snackbar.success('API Key added')
 
       await loadAppApiKeys(appId)
+      return res
     } catch (error) {
       console.error('Error adding API key:', error)
       snackbar.error('Failed to add API key')
+      return undefined
     }
   }, [
     api,
     snackbar,
-    apiKeys,
+    appApiKeyCount,
     loadAppApiKeys,
   ])
 

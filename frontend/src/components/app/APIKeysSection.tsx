@@ -10,10 +10,11 @@ import TableHead from '@mui/material/TableHead';
 import TableRow from '@mui/material/TableRow';
 import IconButton from '@mui/material/IconButton';
 import Tooltip from '@mui/material/Tooltip';
+import Chip from '@mui/material/Chip';
 import { Trash2, Plus } from 'lucide-react';
 
-import MaskedSecret from '../widgets/MaskedSecret';
 import { IApiKey } from '../../types';
+import { APP_MONO_FONT_FAMILY } from '../../styles/typography';
 
 interface APIKeysSectionProps {
   apiKeys: IApiKey[];
@@ -71,26 +72,38 @@ const APIKeysSection: React.FC<APIKeysSectionProps> = ({
                 </TableCell>
               </TableRow>
             ) : (
-              apiKeys.map((apiKey) => (
-                <TableRow key={apiKey.key} hover>
-                  <TableCell>
-                    <MaskedSecret value={apiKey.key} ariaLabel="API key" />
-                  </TableCell>
-                  <TableCell align="right">
-                    <Tooltip title="Delete API Key">
-                      <span>
-                        <IconButton
-                          size="small"
-                          onClick={() => onDeleteKey(apiKey.key)}
-                          disabled={isReadOnly}
-                        >
-                          <Trash2 size={16} />
-                        </IconButton>
-                      </span>
-                    </Tooltip>
-                  </TableCell>
-                </TableRow>
-              ))
+              apiKeys.map((apiKey) => {
+                const keyLabel = apiKey.key_prefix
+                  ? `${apiKey.key_prefix}...`
+                  : (apiKey.key ? `${apiKey.key}...` : '••••••••')
+                const keyId = apiKey.id || apiKey.key
+                return (
+                  <TableRow key={keyId} hover>
+                    <TableCell>
+                      <Chip
+                        label={keyLabel}
+                        size="small"
+                        variant="outlined"
+                        sx={{ fontFamily: APP_MONO_FONT_FAMILY, fontSize: '0.8rem' }}
+                      />
+                    </TableCell>
+                    <TableCell align="right">
+                      <Tooltip title="Delete API Key">
+                        <span>
+                          <IconButton
+                            size="small"
+                            aria-label="Delete API Key"
+                            onClick={() => onDeleteKey(keyId)}
+                            disabled={isReadOnly}
+                          >
+                            <Trash2 size={16} />
+                          </IconButton>
+                        </span>
+                      </Tooltip>
+                    </TableCell>
+                  </TableRow>
+                )
+              })
             )}
           </TableBody>
         </Table>

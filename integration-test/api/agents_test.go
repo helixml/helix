@@ -176,12 +176,18 @@ func (suite *AgentTestSuite) TestAgent_CurrencyExchange() {
 	suite.Require().NoError(err)
 	suite.Require().NotNil(app)
 
-	// Get API key for the app
+	// Mint a show-once app API key and verify the listing returns only its prefix.
+	appAPIKey, err := apiCLient.CreateAppAPIKey(suite.ctx, createdApp.ID, "test-currency-key")
+	suite.Require().NoError(err)
+	suite.Require().NotEmpty(appAPIKey)
+
 	apiKeys, err := apiCLient.GetAppAPIKeys(suite.ctx, createdApp.ID)
 	suite.Require().NoError(err)
-	suite.Require().Equal(1, len(apiKeys))
+	suite.Require().Len(apiKeys, 1)
+	suite.Require().NotEqual(appAPIKey, apiKeys[0].Key)
+	suite.Require().NotContains(apiKeys[0].Key, types.HashedAPIKeyPrefix)
 
-	resp, err := chatCompletions(suite.T(), apiKeys[0].Key, &openai.ChatCompletionRequest{
+	resp, err := chatCompletions(suite.T(), appAPIKey, &openai.ChatCompletionRequest{
 		// Model must be set explicitly: empty model on the helix default
 		// provider gets resolved to "llama3:instruct" by ProcessModelName,
 		// which then fails the assertProviderServesModel fence in
@@ -267,12 +273,18 @@ func (suite *AgentTestSuite) TestAgent_BasicKnowledge() {
 	suite.Require().NoError(err)
 	suite.Require().NotNil(app)
 
-	// Get API key for the app
+	// Mint a show-once app API key and verify the listing returns only its prefix.
+	appAPIKey, err := apiCLient.CreateAppAPIKey(suite.ctx, createdApp.ID, "test-knowledge-key")
+	suite.Require().NoError(err)
+	suite.Require().NotEmpty(appAPIKey)
+
 	apiKeys, err := apiCLient.GetAppAPIKeys(suite.ctx, createdApp.ID)
 	suite.Require().NoError(err)
-	suite.Require().Equal(1, len(apiKeys))
+	suite.Require().Len(apiKeys, 1)
+	suite.Require().NotEqual(appAPIKey, apiKeys[0].Key)
+	suite.Require().NotContains(apiKeys[0].Key, types.HashedAPIKeyPrefix)
 
-	resp, err := chatCompletions(suite.T(), apiKeys[0].Key, &openai.ChatCompletionRequest{
+	resp, err := chatCompletions(suite.T(), appAPIKey, &openai.ChatCompletionRequest{
 		// See note in TestAgent_CurrencyExchange about why Model must be set.
 		Model: fmt.Sprintf("%s/%s", suite.agentConfig.GenerationModelProvider, suite.agentConfig.GenerationModel),
 		Messages: []openai.ChatCompletionMessage{
