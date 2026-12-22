@@ -75,13 +75,8 @@ type SettingsDaemon struct {
 	lastCodexCredWrite time.Time
 	lastCodexRefresh   time.Time
 	// antigravityMu serializes Antigravity syncs (poll ticker, config_changed,
-	// force reload) with pushes from the file watcher, and guards the fields
-	// below.
+	// force reload) and guards antigravityReconnectReported.
 	antigravityMu sync.Mutex
-	// Token last written to or pushed from this container; anything else on
-	// disk is an update antigravity-acp made since.
-	lastAntigravityToken     *antigravityToken
-	lastAntigravityCredWrite time.Time
 	// antigravityReconnectReported keeps each revoked Google sign-in from being
 	// reported on every 30s poll.
 	antigravityReconnectReported bool
@@ -2275,15 +2270,10 @@ func (d *SettingsDaemon) startWatcher() error {
 		}
 	}
 
-	if d.antigravitySubscriptionAvailable {
-		d.watchAntigravityCredentials(watcher.Add)
-	}
-
 	go func() {
 		var settingsDebounce *time.Timer
 		var credsDebounce *time.Timer
 		var codexCredsDebounce *time.Timer
-		var antigravityCredsDebounce *time.Timer
 		credFilename := filepath.Base(ClaudeCredentialsPath)
 		codexCredFilename := filepath.Base(CodexCredentialsPath)
 
@@ -2304,11 +2294,6 @@ func (d *SettingsDaemon) startWatcher() error {
 							codexCredsDebounce.Stop()
 						}
 						codexCredsDebounce = time.AfterFunc(DebounceTime, d.onCodexCredentialsChanged)
-					} else if filepath.Base(event.Name) == "acp_token.json" && isAntigravityCredentialDir(filepath.Dir(event.Name)) {
-						if antigravityCredsDebounce != nil {
-							antigravityCredsDebounce.Stop()
-						}
-						antigravityCredsDebounce = time.AfterFunc(DebounceTime, d.onAntigravityCredentialsChanged)
 					} else if filepath.Base(event.Name) == filepath.Base(SettingsPath) {
 						// Zed settings file changed
 						if settingsDebounce != nil {

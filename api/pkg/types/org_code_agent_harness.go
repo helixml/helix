@@ -76,6 +76,10 @@ func (r CodeAgentRuntime) SupportsSubscriptionCredentials() bool {
 	return SubscriptionCodeAgentRuntimes[r]
 }
 
+func (r CodeAgentRuntime) SupportsAPIProviders() bool {
+	return r != CodeAgentRuntimeAntigravityCLI
+}
+
 // SelectableCodeAgentRuntimes is the canonical ordered list exposed by the
 // settings API and task picker.
 var SelectableCodeAgentRuntimes = []CodeAgentRuntime{

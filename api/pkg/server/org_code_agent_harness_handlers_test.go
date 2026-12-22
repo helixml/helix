@@ -167,6 +167,28 @@ func TestNormalizeHarnessCredentialSources(t *testing.T) {
 		}
 		require.ErrorContains(t, normalizeHarnessCredentialSources(&update), "does not support")
 	})
+
+	t.Run("rejects API providers for subscription-only harness", func(t *testing.T) {
+		update := types.OrgCodeAgentHarnessUpdate{
+			Runtime:      types.CodeAgentRuntimeAntigravityCLI,
+			ProviderRefs: []string{"helix"},
+		}
+		require.ErrorContains(t, normalizeHarnessCredentialSources(&update), "does not support API-provider mode")
+	})
+}
+
+func TestValidateOrgCodeAgentHarnessRejectsAntigravityAPIKey(t *testing.T) {
+	ctrl := gomock.NewController(t)
+	mockStore := store.NewMockStore(ctrl)
+	server := &HelixAPIServer{Store: mockStore}
+	mockStore.EXPECT().GetOrgCodeAgentHarness(
+		gomock.Any(), "org_1", types.CodeAgentRuntimeAntigravityCLI,
+	).Return(&types.OrgCodeAgentHarness{Enabled: true}, nil)
+
+	err := server.validateOrgCodeAgentHarness(
+		context.Background(), "org_1", types.CodeAgentRuntimeAntigravityCLI, types.CodeAgentCredentialTypeAPIKey, "",
+	)
+	require.ErrorContains(t, err, "requires subscription credentials")
 }
 
 func TestClaudeHarnessUsesAPIProviderMode(t *testing.T) {
