@@ -27,6 +27,12 @@ func TestHashAPIKeySecretAndHelpers(t *testing.T) {
 	if IsHashedAPIKey(HashedAPIKeyPrefix + strings.Repeat("a", 63)) {
 		t.Fatal("short hash reported as hashed")
 	}
+	if IsHashedAPIKey(HashedAPIKeyPrefix + strings.Repeat("Z", 64)) {
+		t.Fatal("non-hex hash reported as hashed")
+	}
+	if HashAPIKeySecret(HashedAPIKeyPrefix+"not-a-digest") == HashedAPIKeyPrefix+"not-a-digest" {
+		t.Fatal("non-digest sha256-prefixed string bypassed hashing")
+	}
 	if HashAPIKeySecret(secret) != HashAPIKeySecret(secret) {
 		t.Fatal("hash is not deterministic")
 	}
@@ -95,8 +101,10 @@ func TestShouldHashAtRest(t *testing.T) {
 	}{
 		"app type":             {ApiKey{Type: APIkeytypeApp}, true},
 		"app id on api":        {ApiKey{Type: APIkeytypeAPI, AppID: appID}, true},
-		"org user-managed":     {ApiKey{Type: APIkeytypeAPI, OrganizationID: "org_1"}, true},
-		"project user-managed": {ApiKey{Type: APIkeytypeAPI, ProjectID: "prj_1"}, true},
+		"org user-managed":          {ApiKey{Type: APIkeytypeAPI, OrganizationID: "org_1"}, true},
+		"org user-managed default":  {ApiKey{Type: APIkeytypeNone, OrganizationID: "org_1"}, true},
+		"project user-managed":      {ApiKey{Type: APIkeytypeAPI, ProjectID: "prj_1"}, true},
+		"project user-managed none": {ApiKey{Type: APIkeytypeNone, ProjectID: "prj_1"}, true},
 		"org session key":      {ApiKey{Type: APIkeytypeAPI, OrganizationID: "org_1", SessionID: "ses_1"}, false},
 		"org spec task key":    {ApiKey{Type: APIkeytypeAPI, OrganizationID: "org_1", SpecTaskID: "spt_1"}, false},
 		"project session key":  {ApiKey{Type: APIkeytypeAPI, ProjectID: "prj_1", SessionID: "ses_1"}, false},
@@ -128,8 +136,9 @@ func TestIsPersonal(t *testing.T) {
 		"project":  {Type: APIkeytypeAPI, ProjectID: "prj_1"},
 		"spec":     {Type: APIkeytypeAPI, SpecTaskID: "spt_1"},
 		"session":  {Type: APIkeytypeAPI, SessionID: "ses_1"},
-		"embed":    {Type: APIkeytypeEmbed},
-		"bot":      {Type: APIkeytypeBotInstance},
+		"embed":         {Type: APIkeytypeEmbed},
+		"bot":           {Type: APIkeytypeBotInstance},
+		"task confined": {Type: APIkeytypeAPI, TaskConfined: true},
 	} {
 		if key.IsPersonal() {
 			t.Errorf("%s: IsPersonal = true, want false", name)

@@ -2245,6 +2245,15 @@ func (s *HelixAPIServer) getProjectStartupScriptHistory(_ http.ResponseWriter, r
 	if err != nil {
 		return nil, system.NewHTTPError404("primary repository not found")
 	}
+	if primaryRepo.OrganizationID != project.OrganizationID {
+		return nil, system.NewHTTPError404("primary repository not found")
+	}
+	if authErr := s.authorizeUserToRepository(r.Context(), user, primaryRepo, types.ActionGet); authErr != nil {
+		if isOutsideTenant(authErr) {
+			return nil, system.NewHTTPError404("primary repository not found")
+		}
+		return nil, system.NewHTTPError403("not authorized to access this repository")
+	}
 
 	if primaryRepo.LocalPath == "" {
 		return nil, system.NewHTTPError400("primary repository is external - history not available")
@@ -3199,7 +3208,10 @@ func (s *HelixAPIServer) applyProject(_ http.ResponseWriter, r *http.Request) (*
 				}
 				return nil, system.NewHTTPError500(fmt.Sprintf("failed to get linked agent app: %v", getErr))
 			}
-			if authErr := s.authorizeUserToApp(r.Context(), user, linkedAgentApp, types.ActionGet); authErr != nil {
+			// Linking an app as a project's DefaultHelixAppID grants project
+			// editors ActionUpdate/ActionDelete on that app via
+			// authorizeUserToApp, so linking requires ActionUpdate on the app.
+			if authErr := s.authorizeUserToApp(r.Context(), user, linkedAgentApp, types.ActionUpdate); authErr != nil {
 				if isOutsideTenant(authErr) {
 					return nil, system.NewHTTPError404("linked agent app not found")
 				}

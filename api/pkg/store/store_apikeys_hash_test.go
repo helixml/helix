@@ -68,9 +68,9 @@ func TestCreateGetDeleteHashedAPIKeyRoundtrip(t *testing.T) {
 	require.Equal(t, types.HashAPIKeySecret(secret), got.Key)
 	require.Equal(t, "hl-appa", got.KeyPrefix)
 
-	byHash, err := db.GetAPIKey(ctx, &types.ApiKey{Key: types.HashAPIKeySecret(secret)})
-	require.NoError(t, err)
-	require.Equal(t, got.Key, byHash.Key)
+	// Pass-the-hash must fail: GetAPIKey never authenticates a stored digest.
+	_, err = db.GetAPIKey(ctx, &types.ApiKey{Key: types.HashAPIKeySecret(secret)})
+	require.ErrorIs(t, err, ErrNotFound)
 
 	// A wrong owner filter does not match.
 	_, err = db.GetAPIKey(ctx, &types.ApiKey{Key: secret, Owner: "user_2"})

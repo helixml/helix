@@ -446,7 +446,7 @@ const App: FC = () => {
                         </Box>
                       </Grid>
                       {tabValue === 'apikeys' ? (
-                        <CodeExamples apiKey={createdAPIKey || '<YOUR_API_KEY>'} />
+                        <CodeExamples apiKey="<YOUR_API_KEY>" />
                       ) : appTools.flatApp?.default_agent_type === AGENT_TYPE_ZED_EXTERNAL ? null : (
                         <PreviewPanel
                           appId={appTools.id}

@@ -102,7 +102,7 @@ func (apiServer *HelixAPIServer) authorizeUserToApp(ctx context.Context, user *t
 		}
 
 		// Otherwise the user is not allowed to access the app
-		return fmt.Errorf("user is not the owner of the app")
+		return errNotAppOwner
 	}
 
 	// If organization ID is set, authorize the user against the organization
@@ -526,6 +526,9 @@ func (apiServer *HelixAPIServer) authorizeUserToProject(ctx context.Context, use
 	return apiServer.authorizeUserToResource(ctx, user, project.OrganizationID, project.ID, types.ResourceProject, action)
 }
 
+// errNotAppOwner refuses a personal (org-less) app to anyone but its owner.
+var errNotAppOwner = errors.New("user is not the owner of the app")
+
 // errNotProjectOwner refuses a personal (org-less) project to anyone but its
 // owner.
 var errNotProjectOwner = errors.New("user is not the owner of the project")
@@ -538,8 +541,9 @@ var errNotProjectOwner = errors.New("user is not the owner of the project")
 // real. Members refused by role or grant are inside the tenant and get 403.
 func isOutsideTenant(err error) bool {
 	return errors.Is(err, store.ErrNotFound) || errors.Is(err, orgstore.ErrKeyOrgScope) ||
-		errors.Is(err, errProjectScopedKey) || errors.Is(err, errNotProjectOwner) ||
-		errors.Is(err, errNotRepositoryOwner) || errors.Is(err, errTaskConfinedKey)
+		errors.Is(err, errProjectScopedKey) || errors.Is(err, errNotAppOwner) ||
+		errors.Is(err, errNotProjectOwner) || errors.Is(err, errNotRepositoryOwner) ||
+		errors.Is(err, errTaskConfinedKey)
 }
 
 // writeSpecTaskAuthzError answers a failed project authorization for a spec
@@ -691,7 +695,7 @@ func (apiServer *HelixAPIServer) authorizeUserToSession(ctx context.Context, use
 		}
 
 		// Otherwise the user is not allowed to access the app
-		return fmt.Errorf("user is not the owner of the app")
+		return errNotAppOwner
 	}
 
 	// If organization ID is set, authorize the user against the organization

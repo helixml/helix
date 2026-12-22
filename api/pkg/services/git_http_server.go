@@ -313,6 +313,9 @@ func (s *GitHTTPServer) extractAPIKey(r *http.Request) string {
 
 func (s *GitHTTPServer) validateAPIKeyAndGetUser(ctx context.Context, apiKey string) (*types.User, *types.ApiKey, error) {
 	rawKey := s.extractRawAPIKey(apiKey)
+	if rawKey == "" || strings.HasPrefix(rawKey, types.HashedAPIKeyPrefix) {
+		return nil, nil, fmt.Errorf("invalid API key")
+	}
 
 	// Use the correct query type for GetAPIKey
 	apiKeyRecord, err := s.store.GetAPIKey(ctx, &types.ApiKey{Key: rawKey})

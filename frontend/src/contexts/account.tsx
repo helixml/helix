@@ -174,10 +174,11 @@ export const useAccountContext = (): IAccountContext => {
   /**
    * Adds a new API key for the app
    */
+  const appApiKeyCount = appApiKeys.length
   const addAppAPIKey = useCallback(async (appId: string): Promise<string | undefined> => {
     try {
       const res = await api.post<any, string>('/api/v1/api_keys', {
-        name: `api key ${appApiKeys.length + 1}`,
+        name: `api key ${appApiKeyCount + 1}`,
         type: 'app',
         app_id: appId,
       }, {}, {
@@ -198,7 +199,7 @@ export const useAccountContext = (): IAccountContext => {
   }, [
     api,
     snackbar,
-    appApiKeys,
+    appApiKeyCount,
     loadAppApiKeys,
   ])
 

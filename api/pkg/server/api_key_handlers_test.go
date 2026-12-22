@@ -451,3 +451,29 @@ func TestDeleteAPIKey_PersonalByRawSecret(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, secret, deleted)
 }
+
+func TestCreateAPIKey_RejectsInvalidTypeAndNonAppAppID(t *testing.T) {
+	session := types.User{ID: "user_1", Type: types.OwnerTypeUser, TokenType: types.TokenTypeSession}
+	for name, body := range map[string]string{
+		"embed type":         `{"name":"x","type":"embed","app_id":""}`,
+		"bot_instance type":  `{"name":"x","type":"bot_instance","app_id":""}`,
+		"unknown type":       `{"name":"x","type":"admin","app_id":""}`,
+		"api key with appid": `{"name":"x","type":"api","app_id":"app_victim"}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			ctrl := gomock.NewController(t)
+			mockStore := store.NewMockStore(ctrl) // no DB calls allowed
+			server := &HelixAPIServer{
+				Store:      mockStore,
+				Controller: &controller.Controller{Options: controller.Options{Store: mockStore}},
+			}
+			req := httptest.NewRequest(http.MethodPost, "/api/v1/api_keys", strings.NewReader(body))
+			req = req.WithContext(setRequestUser(context.Background(), session))
+			key, err := server.createAPIKey(nil, req)
+			require.Empty(t, key)
+			var httpErr *system.HTTPError
+			require.ErrorAs(t, err, &httpErr)
+			require.Equal(t, http.StatusBadRequest, httpErr.StatusCode)
+		})
+	}
+}

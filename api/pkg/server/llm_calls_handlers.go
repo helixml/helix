@@ -87,11 +87,14 @@ func (s *HelixAPIServer) listAppLLMCalls(_ http.ResponseWriter, r *http.Request)
 	app, err := s.Store.GetApp(r.Context(), appID)
 	if err != nil {
 		if errors.Is(err, store.ErrNotFound) {
-			return nil, system.NewHTTPError404(store.ErrNotFound.Error())
+			return nil, system.NewHTTPError404("app not found")
 		}
 		return nil, system.NewHTTPError500(err.Error())
 	}
-	if authErr := s.authorizeUserToApp(r.Context(), user, app, types.ActionGet); authErr != nil {
+	// LLM calls are not scoped by caller user_id and include full prompts and
+	// responses, so reading them requires editor access on the app (and
+	// restricts global apps to owner/admin).
+	if authErr := s.authorizeUserToApp(r.Context(), user, app, types.ActionUpdate); authErr != nil {
 		if isOutsideTenant(authErr) {
 			return nil, system.NewHTTPError404("app not found")
 		}
@@ -160,7 +163,7 @@ func (s *HelixAPIServer) listAppInteractions(_ http.ResponseWriter, r *http.Requ
 	app, err := s.Store.GetApp(r.Context(), appID)
 	if err != nil {
 		if errors.Is(err, store.ErrNotFound) {
-			return nil, system.NewHTTPError404(store.ErrNotFound.Error())
+			return nil, system.NewHTTPError404("app not found")
 		}
 		return nil, system.NewHTTPError500(err.Error())
 	}
@@ -254,11 +257,13 @@ func (s *HelixAPIServer) listAppStepInfo(_ http.ResponseWriter, r *http.Request)
 	app, err := s.Store.GetApp(r.Context(), appID)
 	if err != nil {
 		if errors.Is(err, store.ErrNotFound) {
-			return nil, system.NewHTTPError404(store.ErrNotFound.Error())
+			return nil, system.NewHTTPError404("app not found")
 		}
 		return nil, system.NewHTTPError500(err.Error())
 	}
-	if authErr := s.authorizeUserToApp(r.Context(), user, app, types.ActionGet); authErr != nil {
+	// Step info is not scoped by caller user_id and exposes tool/step
+	// timelines across users of the app, so require editor access.
+	if authErr := s.authorizeUserToApp(r.Context(), user, app, types.ActionUpdate); authErr != nil {
 		if isOutsideTenant(authErr) {
 			return nil, system.NewHTTPError404("app not found")
 		}

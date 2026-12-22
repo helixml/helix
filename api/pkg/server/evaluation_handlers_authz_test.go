@@ -96,9 +96,8 @@ func TestEvaluationSuiteHandlersRequireAppAccess(t *testing.T) {
 				server := &HelixAPIServer{Store: mockStore}
 				user := &types.User{ID: "usr_member", Type: types.OwnerTypeUser, TokenType: types.TokenTypeOIDC}
 
-				mockStore.EXPECT().GetEvaluationSuite(gomock.Any(), "suite_1").Return(&types.EvaluationSuite{
-					ID: "suite_1", AppID: "app_1", OrganizationID: "org_1", UserID: "usr_victim",
-				}, nil)
+				// App authorization runs before loading the suite, so a caller
+				// cannot probe suite IDs on an inaccessible app.
 				expectEvaluationAppAuth(mockStore, tc.membership, tc.membershipErr, nil)
 
 				req := evaluationAuthzRequest(http.MethodGet, "app_1", "suite_1", user)
@@ -136,7 +135,10 @@ func TestEvaluationSuiteHandlersRejectAgentMismatch(t *testing.T) {
 				ctrl := gomock.NewController(t)
 				mockStore := store.NewMockStore(ctrl)
 				server := &HelixAPIServer{Store: mockStore}
-				user := &types.User{ID: "usr_member", Type: types.OwnerTypeUser, TokenType: types.TokenTypeOIDC}
+				user := &types.User{ID: "usr_owner", Type: types.OwnerTypeUser, TokenType: types.TokenTypeOIDC}
+				mockStore.EXPECT().GetAppWithTools(gomock.Any(), "app_1").Return(&types.App{
+					ID: "app_1", Owner: user.ID,
+				}, nil)
 				mockStore.EXPECT().GetEvaluationSuite(gomock.Any(), "suite_1").Return(&types.EvaluationSuite{
 					ID: "suite_1", AppID: "app_other", OrganizationID: "org_1",
 				}, nil)
@@ -204,6 +206,22 @@ func TestEvaluationRunStartRequiresUpdateAccess(t *testing.T) {
 
 	_, httpErr := server.startEvaluationRun(httptest.NewRecorder(),
 		evaluationAuthzRequest(http.MethodPost, "app_1", "suite_1", user))
+	require.NotNil(t, httpErr)
+	require.Equal(t, http.StatusForbidden, httpErr.StatusCode)
+}
+
+// Non-admin users cannot read evaluation suites of a global app they do not own.
+func TestEvaluationGlobalAppSuitesDeniedToNonAdmin(t *testing.T) {
+	ctrl := gomock.NewController(t)
+	mockStore := store.NewMockStore(ctrl)
+	server := &HelixAPIServer{Store: mockStore}
+	user := &types.User{ID: "usr_other", Type: types.OwnerTypeUser, TokenType: types.TokenTypeOIDC}
+	mockStore.EXPECT().GetAppWithTools(gomock.Any(), "app_global").Return(&types.App{
+		ID: "app_global", Owner: "usr_admin", Global: true,
+	}, nil)
+
+	_, httpErr := server.listEvaluationSuites(httptest.NewRecorder(),
+		evaluationAuthzRequest(http.MethodGet, "app_global", "", user))
 	require.NotNil(t, httpErr)
 	require.Equal(t, http.StatusForbidden, httpErr.StatusCode)
 }

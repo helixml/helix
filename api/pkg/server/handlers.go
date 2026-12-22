@@ -965,7 +965,9 @@ func (apiServer *HelixAPIServer) adminMintUserAPIKey(_ http.ResponseWriter, req 
 	for _, key := range existing {
 		if key.Name == name && !types.IsHashedAPIKey(key.Key) &&
 			key.Type == keyType && key.SpecTaskID == specTaskID && key.SessionID == sessionID &&
-			key.EmbedInteractive == interactive && key.OrganizationID == "" && key.ProjectID == "" {
+			key.EmbedInteractive == interactive && !key.TaskConfined &&
+			key.OrganizationID == "" && key.ProjectID == "" &&
+			(key.AppID == nil || !key.AppID.Valid || key.AppID.String == "") {
 			return sanitizeAPIKeyForResponse(key, false), nil
 		}
 	}
@@ -988,7 +990,7 @@ func (apiServer *HelixAPIServer) adminMintUserAPIKey(_ http.ResponseWriter, req 
 		Str("key_name", name).
 		Msg("admin minted an API key on behalf of a user")
 
-	return created, nil
+	return sanitizeAPIKeyForResponse(created, false), nil
 }
 
 // adminDeleteUser godoc
@@ -1152,6 +1154,9 @@ func (apiServer *HelixAPIServer) createAPIKey(_ http.ResponseWriter, req *http.R
 	if isAgentScopedAPIKeyCaller(user) {
 		return "", system.NewHTTPError403("a project- or session-scoped API key cannot manage API keys; use a personal API key or sign in")
 	}
+	if isScopedAPIKeyCaller(user) && !isOrgScopedAPIKey(user) {
+		return "", system.NewHTTPError403("this scoped API key cannot create API keys; use a personal API key or sign in")
+	}
 
 	body, err := io.ReadAll(req.Body)
 	if err != nil {
@@ -1200,6 +1205,13 @@ func (apiServer *HelixAPIServer) createAPIKey(_ http.ResponseWriter, req *http.R
 		if apiKeyStr != "" {
 			newAPIKey.AppID = &sql.NullString{String: apiKeyStr, Valid: true}
 		}
+	}
+
+	if newAPIKey.Type != types.APIkeytypeAPI && newAPIKey.Type != types.APIkeytypeApp {
+		return "", system.NewHTTPError400(`invalid API key type: expected "api" or "app"`)
+	}
+	if newAPIKey.Type != types.APIkeytypeApp && newAPIKey.AppID != nil && newAPIKey.AppID.Valid && newAPIKey.AppID.String != "" {
+		return "", system.NewHTTPError400("app_id is only valid for app keys")
 	}
 
 	// A scoped key must not mint an unscoped one: the new key would drop the

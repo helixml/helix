@@ -80,6 +80,38 @@ func TestApplyProjectCannotLinkInaccessibleApp(t *testing.T) {
 		require.Equal(t, http.StatusNotFound, httpErr.StatusCode)
 	})
 
+	t.Run("same-org member with read-only app grant cannot link app", func(t *testing.T) {
+		server, mockStore := newProjectApplyAuthzServer(t)
+		user := &types.User{ID: "usr_reader", Type: types.OwnerTypeUser, TokenType: types.TokenTypeOIDC}
+		existing := &types.Project{ID: "prj_reader", Name: "proj", UserID: user.ID, OrganizationID: "org_1"}
+		app := &types.App{ID: "app_target", Owner: "usr_victim", OrganizationID: "org_1"}
+
+		mockStore.EXPECT().GetOrganizationMembership(gomock.Any(), gomock.Any()).Return(
+			&types.OrganizationMembership{OrganizationID: "org_1", UserID: user.ID, Role: types.OrganizationRoleMember}, nil).AnyTimes()
+		mockStore.EXPECT().ListProjects(gomock.Any(), gomock.Any()).Return([]*types.Project{existing}, nil).AnyTimes()
+		mockStore.EXPECT().GetApp(gomock.Any(), "app_target").Return(app, nil)
+		mockStore.EXPECT().ListTeams(gomock.Any(), gomock.Any()).Return(nil, nil).AnyTimes()
+		mockStore.EXPECT().ListAccessGrants(gomock.Any(), gomock.Any()).Return([]*types.AccessGrant{{
+			ResourceID: "app_target", OrganizationID: "org_1", UserID: user.ID,
+			Roles: []types.Role{{
+				Name: "reader",
+				Config: types.Config{Rules: []types.Rule{{
+					Effect: types.EffectAllow, Resources: []types.Resource{types.ResourceApplication},
+					Actions: []types.Action{types.ActionGet},
+				}}},
+			}},
+		}}, nil).AnyTimes()
+
+		req := httptest.NewRequest(http.MethodPut, "/api/v1/projects/apply", strings.NewReader(
+			`{"organization_id":"org_1","name":"proj","agent_app_id":"app_target","spec":{"agent":{"name":"agent"}}}`))
+		req = req.WithContext(setTestRequestUser(req.Context(), user))
+
+		rr := httptest.NewRecorder()
+		_, httpErr := server.applyProject(rr, req)
+		require.NotNil(t, httpErr)
+		require.Equal(t, http.StatusForbidden, httpErr.StatusCode)
+	})
+
 	t.Run("personal project cannot link another users app", func(t *testing.T) {
 		server, mockStore := newProjectApplyAuthzServer(t)
 		user := &types.User{ID: "usr_attacker", Type: types.OwnerTypeUser, TokenType: types.TokenTypeOIDC}
@@ -93,7 +125,7 @@ func TestApplyProjectCannotLinkInaccessibleApp(t *testing.T) {
 		rr := httptest.NewRecorder()
 		_, httpErr := server.applyProject(rr, applyProjectAuthzRequest(user))
 		require.NotNil(t, httpErr)
-		require.Equal(t, http.StatusForbidden, httpErr.StatusCode)
+		require.Equal(t, http.StatusNotFound, httpErr.StatusCode)
 	})
 }
 
@@ -118,5 +150,5 @@ func TestApplyProjectCannotOverwriteInaccessibleApp(t *testing.T) {
 	rr := httptest.NewRecorder()
 	_, httpErr := server.applyProject(rr, req)
 	require.NotNil(t, httpErr)
-	require.Equal(t, http.StatusForbidden, httpErr.StatusCode)
+	require.Equal(t, http.StatusNotFound, httpErr.StatusCode)
 }

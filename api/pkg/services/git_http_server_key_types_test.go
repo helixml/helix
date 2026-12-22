@@ -236,3 +236,26 @@ func TestGitAuthRejectsAppAndUnknownKeysOnEveryEndpoint(t *testing.T) {
 		})
 	}
 }
+
+// Pass-the-hash defense: a stored sha256 digest presented as a git credential
+// must never reach the store or authenticate.
+func TestGitAuthRejectsHashedAPIKeyDigest(t *testing.T) {
+	ctrl := gomock.NewController(t)
+	st := store.NewMockStore(ctrl) // no GetAPIKey call allowed
+	server := &GitHTTPServer{store: st, authTokenHeader: "X-API-Key"}
+	digest := types.HashAPIKeySecret(types.APIKeyPrefix + "secret-value-for-git-hash-test")
+	request := httptest.NewRequest(http.MethodGet, "/git/repo_1/info/refs?service=git-upload-pack", nil)
+	request.Header.Set("X-API-Key", digest)
+	response := httptest.NewRecorder()
+	reached := false
+	server.authMiddleware(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		reached = true
+		w.WriteHeader(http.StatusNoContent)
+	})).ServeHTTP(response, request)
+	if response.Code != http.StatusUnauthorized {
+		t.Fatalf("got status %d, want 401", response.Code)
+	}
+	if reached {
+		t.Fatal("handler reached for hashed digest")
+	}
+}

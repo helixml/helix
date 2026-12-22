@@ -143,7 +143,7 @@ func (suite *ListAppInteractionsSuite) TestListAppInteractions_InvalidFeedback()
 	suite.Equal(http.StatusBadRequest, httpErr.StatusCode)
 }
 
-// Non-owner without admin or org membership must be rejected before any
+// Non-owner of a personal app is outside its tenant and gets 404 before any
 // ListInteractions call happens.
 func (suite *ListAppInteractionsSuite) TestListAppInteractions_Forbidden() {
 	rec := httptest.NewRecorder()
@@ -156,7 +156,7 @@ func (suite *ListAppInteractionsSuite) TestListAppInteractions_Forbidden() {
 
 	_, httpErr := suite.server.listAppInteractions(rec, req)
 	suite.Require().NotNil(httpErr)
-	suite.Equal(http.StatusForbidden, httpErr.StatusCode)
+	suite.Equal(http.StatusNotFound, httpErr.StatusCode)
 }
 
 // TotalPages must be computed from totalCount and pageSize, and the response

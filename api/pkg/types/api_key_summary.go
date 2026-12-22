@@ -41,7 +41,7 @@ type APIKeySummary struct {
 // HashAPIKeySecret returns the at-rest representation of a show-once API key
 // secret. It is idempotent: an already hashed value is returned unchanged.
 func HashAPIKeySecret(secret string) string {
-	if strings.HasPrefix(secret, HashedAPIKeyPrefix) {
+	if IsHashedAPIKey(secret) {
 		return secret
 	}
 	sum := sha256.Sum256([]byte(secret))
@@ -50,7 +50,16 @@ func HashAPIKeySecret(secret string) string {
 
 // IsHashedAPIKey reports whether k is a stored SHA-256 key hash.
 func IsHashedAPIKey(k string) bool {
-	return strings.HasPrefix(k, HashedAPIKeyPrefix) && len(k) == len(HashedAPIKeyPrefix)+64
+	if !strings.HasPrefix(k, HashedAPIKeyPrefix) || len(k) != len(HashedAPIKeyPrefix)+64 {
+		return false
+	}
+	for i := len(HashedAPIKeyPrefix); i < len(k); i++ {
+		c := k[i]
+		if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')) {
+			return false
+		}
+	}
+	return true
 }
 
 // APIKeyVisiblePrefix returns the non-secret prefix shown for a key secret.

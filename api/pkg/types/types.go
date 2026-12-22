@@ -1138,7 +1138,7 @@ func (k *ApiKey) IsPersonal() bool {
 	if k == nil || (k.Type != APIkeytypeAPI && k.Type != APIkeytypeNone) {
 		return false
 	}
-	if k.OrganizationID != "" || k.ProjectID != "" || k.SpecTaskID != "" || k.SessionID != "" {
+	if k.OrganizationID != "" || k.ProjectID != "" || k.SpecTaskID != "" || k.SessionID != "" || k.TaskConfined {
 		return false
 	}
 	return k.AppID == nil || !k.AppID.Valid || k.AppID.String == ""
@@ -1154,7 +1154,7 @@ func (k *ApiKey) ShouldHashAtRest() bool {
 	if k.Type == APIkeytypeApp || (k.AppID != nil && k.AppID.Valid && k.AppID.String != "") {
 		return true
 	}
-	if k.Type == APIkeytypeAPI && k.SessionID == "" && k.SpecTaskID == "" &&
+	if (k.Type == APIkeytypeAPI || k.Type == APIkeytypeNone) && k.SessionID == "" && k.SpecTaskID == "" &&
 		(k.OrganizationID != "" || k.ProjectID != "") {
 		return true
 	}

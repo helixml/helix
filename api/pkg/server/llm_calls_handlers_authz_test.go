@@ -167,3 +167,55 @@ func TestListAppStepInfoMissingAppReturns404(t *testing.T) {
 	require.NotNil(t, httpErr)
 	require.Equal(t, http.StatusNotFound, httpErr.StatusCode)
 }
+
+// Non-admin users cannot read LLM calls or step info on a global app, nor can
+// read-only org members dump other users' LLM calls or step info.
+func TestAppTelemetryBlocksGlobalAppAndReadOnlyMembers(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		call func(*HelixAPIServer, *http.Request) *system.HTTPError
+	}{
+		{"llm-calls", func(s *HelixAPIServer, req *http.Request) *system.HTTPError {
+			_, e := s.listAppLLMCalls(httptest.NewRecorder(), req)
+			return e
+		}},
+		{"step-info", func(s *HelixAPIServer, req *http.Request) *system.HTTPError {
+			_, e := s.listAppStepInfo(httptest.NewRecorder(), req)
+			return e
+		}},
+	} {
+		t.Run(tc.name+"/global app non-admin", func(t *testing.T) {
+			ctrl := gomock.NewController(t)
+			mockStore := store.NewMockStore(ctrl)
+			server := &HelixAPIServer{Store: mockStore}
+			user := &types.User{ID: "usr_other", Type: types.OwnerTypeUser, TokenType: types.TokenTypeOIDC}
+			mockStore.EXPECT().GetApp(gomock.Any(), "app_global").Return(&types.App{
+				ID: "app_global", Owner: "usr_admin", Global: true,
+			}, nil)
+
+			httpErr := tc.call(server, llmCallsAuthzRequest(user, "/api/v1/agents/app_global/x", "app_global"))
+			require.NotNil(t, httpErr)
+			require.Equal(t, http.StatusForbidden, httpErr.StatusCode)
+		})
+
+		t.Run(tc.name+"/org app read-only grant", func(t *testing.T) {
+			ctrl := gomock.NewController(t)
+			mockStore := store.NewMockStore(ctrl)
+			server := &HelixAPIServer{Store: mockStore}
+			user := &types.User{ID: "usr_reader", Type: types.OwnerTypeUser, TokenType: types.TokenTypeOIDC}
+			mockStore.EXPECT().GetApp(gomock.Any(), "app_1").Return(&types.App{
+				ID: "app_1", Owner: "usr_victim", OrganizationID: "org_1",
+			}, nil)
+			mockStore.EXPECT().GetOrganizationMembership(gomock.Any(), gomock.Any()).Return(
+				&types.OrganizationMembership{OrganizationID: "org_1", UserID: user.ID, Role: types.OrganizationRoleMember}, nil).AnyTimes()
+			mockStore.EXPECT().ListTeams(gomock.Any(), gomock.Any()).Return(nil, nil).AnyTimes()
+			mockStore.EXPECT().ListAccessGrants(gomock.Any(), gomock.Any()).Return(
+				[]*types.AccessGrant{appReadGrant("app_1", user.ID, types.ActionGet)}, nil).AnyTimes()
+			mockStore.EXPECT().ListProjects(gomock.Any(), gomock.Any()).Return(nil, nil).AnyTimes()
+
+			httpErr := tc.call(server, llmCallsAuthzRequest(user, "/api/v1/agents/app_1/x", "app_1"))
+			require.NotNil(t, httpErr)
+			require.Equal(t, http.StatusForbidden, httpErr.StatusCode)
+		})
+	}
+}

@@ -88,6 +88,10 @@ func (s *HelixAPIServer) getEvaluationSuite(_ http.ResponseWriter, req *http.Req
 	agentID := mux.Vars(req)["agent_id"]
 	id := mux.Vars(req)["id"]
 
+	if _, httpErr := s.getAppForEvaluation(ctx, user, agentID, types.ActionGet); httpErr != nil {
+		return nil, httpErr
+	}
+
 	suite, err := s.Store.GetEvaluationSuite(ctx, id)
 	if err != nil {
 		if errors.Is(err, store.ErrNotFound) {
@@ -97,9 +101,6 @@ func (s *HelixAPIServer) getEvaluationSuite(_ http.ResponseWriter, req *http.Req
 	}
 	if suite.AppID != agentID {
 		return nil, system.NewHTTPError404("evaluation suite not found")
-	}
-	if _, httpErr := s.getAppForEvaluation(ctx, user, agentID, types.ActionGet); httpErr != nil {
-		return nil, httpErr
 	}
 
 	return suite, nil
@@ -126,6 +127,10 @@ func (s *HelixAPIServer) updateEvaluationSuite(_ http.ResponseWriter, req *http.
 	agentID := mux.Vars(req)["agent_id"]
 	id := mux.Vars(req)["id"]
 
+	if _, httpErr := s.getAppForEvaluation(ctx, user, agentID, types.ActionUpdate); httpErr != nil {
+		return nil, httpErr
+	}
+
 	existing, err := s.Store.GetEvaluationSuite(ctx, id)
 	if err != nil {
 		if errors.Is(err, store.ErrNotFound) {
@@ -135,9 +140,6 @@ func (s *HelixAPIServer) updateEvaluationSuite(_ http.ResponseWriter, req *http.
 	}
 	if existing.AppID != agentID {
 		return nil, system.NewHTTPError404("evaluation suite not found")
-	}
-	if _, httpErr := s.getAppForEvaluation(ctx, user, agentID, types.ActionUpdate); httpErr != nil {
-		return nil, httpErr
 	}
 
 	var suite types.EvaluationSuite
@@ -182,6 +184,10 @@ func (s *HelixAPIServer) deleteEvaluationSuite(_ http.ResponseWriter, req *http.
 	agentID := mux.Vars(req)["agent_id"]
 	id := mux.Vars(req)["id"]
 
+	if _, httpErr := s.getAppForEvaluation(ctx, user, agentID, types.ActionUpdate); httpErr != nil {
+		return nil, httpErr
+	}
+
 	suite, err := s.Store.GetEvaluationSuite(ctx, id)
 	if err != nil {
 		if errors.Is(err, store.ErrNotFound) {
@@ -191,9 +197,6 @@ func (s *HelixAPIServer) deleteEvaluationSuite(_ http.ResponseWriter, req *http.
 	}
 	if suite.AppID != agentID {
 		return nil, system.NewHTTPError404("evaluation suite not found")
-	}
-	if _, httpErr := s.getAppForEvaluation(ctx, user, agentID, types.ActionUpdate); httpErr != nil {
-		return nil, httpErr
 	}
 
 	if err := s.Store.DeleteEvaluationSuite(ctx, id); err != nil {
@@ -595,7 +598,14 @@ func (s *HelixAPIServer) getAppForEvaluation(ctx context.Context, user *types.Us
 		return nil, system.NewHTTPError500(err.Error())
 	}
 
-	if err := s.authorizeUserToApp(ctx, user, app, action); err != nil {
+	// Global apps are readable by every authenticated user for inference, but
+	// their evaluation suites and runs belong to the app owner / deployment
+	// admins — never expose them to arbitrary users via ActionGet.
+	effectiveAction := action
+	if app.OrganizationID == "" && app.Global {
+		effectiveAction = types.ActionUpdate
+	}
+	if err := s.authorizeUserToApp(ctx, user, app, effectiveAction); err != nil {
 		if isOutsideTenant(err) {
 			return nil, system.NewHTTPError404("app not found")
 		}

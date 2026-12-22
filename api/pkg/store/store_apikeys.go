@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/helixml/helix/api/pkg/types"
@@ -40,16 +41,17 @@ func (s *PostgresStore) CreateAPIKey(ctx context.Context, apiKey *types.ApiKey) 
 	if err != nil {
 		return nil, err
 	}
-	created, err := s.GetAPIKey(ctx, &types.ApiKey{Key: row.Key})
-	if err != nil {
+	var created types.ApiKey
+	if err := s.gdb.WithContext(ctx).Where("key = ?", row.Key).First(&created).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, ErrNotFound
+		}
 		return nil, err
 	}
 	if hashed {
-		out := *created
-		out.Key = plaintext
-		return &out, nil
+		created.Key = plaintext
 	}
-	return created, nil
+	return &created, nil
 }
 
 func (s *PostgresStore) GetAPIKey(ctx context.Context, query *types.ApiKey) (*types.ApiKey, error) {
@@ -59,7 +61,12 @@ func (s *PostgresStore) GetAPIKey(ctx context.Context, query *types.ApiKey) (*ty
 
 	queryCopy := *query
 	db := s.gdb.WithContext(ctx)
-	if queryCopy.Key != "" && !types.IsHashedAPIKey(queryCopy.Key) {
+	if queryCopy.Key != "" {
+		// Never accept a stored digest as a credential: GetAPIKey is an
+		// authentication lookup and must require the plaintext secret.
+		if strings.HasPrefix(queryCopy.Key, types.HashedAPIKeyPrefix) {
+			return nil, ErrNotFound
+		}
 		rawKey := queryCopy.Key
 		queryCopy.Key = ""
 		db = db.Where("key IN ?", []string{types.HashAPIKeySecret(rawKey), rawKey})
