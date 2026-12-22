@@ -13,8 +13,8 @@ LOG_TAG=publish-image
 require_images publish-image.sh "$@"
 
 for IMAGE in "$@"; do
-  if ! retry 4 20 docker push "$IMAGE"; then
-    echo "[publish-image] ERROR: docker push failed after 4 attempts for $IMAGE" >&2
+  if ! retry 6 20 docker push "$IMAGE"; then
+    echo "[publish-image] ERROR: docker push failed after 6 attempts for $IMAGE" >&2
     exit 1
   fi
 done

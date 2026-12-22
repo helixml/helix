@@ -54,7 +54,7 @@ FAKE_DOCKER_FAIL="login" FAKE_LOGIN_OUTPUT='net/http: TLS handshake timeout' \
 FAKE_DOCKER_FAIL="" expect "publish pushes to both registries" 0 1 "$ROOT/scripts/publish-image.sh" "$IMG"
 [ "$pushes" -eq 2 ] || { echo "FAIL: publish made $pushes pushes, want 2"; failures=$((failures + 1)); }
 FAKE_DOCKER_FAIL="push" expect "publish: primary push failure fails before mirroring" 1 0 "$ROOT/scripts/publish-image.sh" "$IMG"
-[ "$pushes" -eq 4 ] || { echo "FAIL: publish retried $pushes pushes, want 4"; failures=$((failures + 1)); }
+[ "$pushes" -eq 6 ] || { echo "FAIL: publish retried $pushes pushes, want 6"; failures=$((failures + 1)); }
 FAKE_DOCKER_FAIL="" expect "publish without images is an error" 1 0 "$ROOT/scripts/publish-image.sh"
 FAKE_DOCKER_FAIL="" expect "mirror without images is an error" 1 0 "$ROOT/scripts/ghcr-push.sh"
 FAKE_DOCKER_FAIL="" expect "manifest succeeds" 0 1 "$ROOT/scripts/ghcr-manifest.sh" "$REPO" abc
@@ -63,6 +63,15 @@ FAKE_DOCKER_FAIL="login" FAKE_LOGIN_OUTPUT='unauthorized: authentication require
   expect "manifest: rejected token fails without retrying" 1 1 "$ROOT/scripts/ghcr-manifest.sh" "$REPO" abc
 GITHUB_TOKEN="" FAKE_DOCKER_FAIL="" expect "push without GITHUB_TOKEN is an error" 1 0 "$ROOT/scripts/ghcr-push.sh" "$IMG"
 GITHUB_TOKEN="" FAKE_DOCKER_FAIL="" expect "manifest without GITHUB_TOKEN is an error" 1 0 "$ROOT/scripts/ghcr-manifest.sh" "$REPO" abc
+
+REGISTRY_PASSWORD=p FAKE_DOCKER_FAIL="" expect "registry login succeeds" 0 1 "$ROOT/scripts/registry-login.sh"
+REGISTRY_PASSWORD="" FAKE_DOCKER_FAIL="" expect "registry login without password is an error" 1 0 "$ROOT/scripts/registry-login.sh"
+REGISTRY_PASSWORD=p FAKE_DOCKER_FAIL="login" FAKE_LOGIN_OUTPUT='Error response from daemon: Get "https://registry.helixml.tech/v2/": unauthorized: authentication required' \
+  expect "registry login: rejected password fails without retrying" 1 1 "$ROOT/scripts/registry-login.sh"
+REGISTRY_PASSWORD=p FAKE_DOCKER_FAIL="login" FAKE_LOGIN_OUTPUT='net/http: request canceled while waiting for connection' \
+  expect "registry login: transient timeout is retried" 1 6 "$ROOT/scripts/registry-login.sh"
+REGISTRY_PASSWORD=p FAKE_DOCKER_FAIL="" expect "publish-manifest succeeds for both registries" 0 2 "$ROOT/scripts/publish-manifest.sh" "$REPO" abc
+REGISTRY_PASSWORD=p FAKE_DOCKER_FAIL="manifest" expect "publish-manifest retries primary manifest failure" 1 1 "$ROOT/scripts/publish-manifest.sh" "$REPO" abc
 
 [ "$failures" -eq 0 ] || { echo "$failures test(s) failed"; exit 1; }
 echo "all image publish script tests passed"
