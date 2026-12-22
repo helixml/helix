@@ -219,6 +219,10 @@ const DefaultAgentConfigPanel: FC<{ disabled?: boolean }> = ({ disabled = false 
       && harness.enabled
       && harness.subscription_enabled === true
       && harness.viewer_has_subscription),
+    antigravity: harnesses.some((harness) => harness.runtime === 'antigravity_cli'
+      && harness.enabled
+      && harness.subscription_enabled === true
+      && harness.viewer_has_subscription),
   }
 
   return (

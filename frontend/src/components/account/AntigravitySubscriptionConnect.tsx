@@ -8,10 +8,11 @@ import DialogActions from '@mui/material/DialogActions'
 import DialogContent from '@mui/material/DialogContent'
 import DialogContentText from '@mui/material/DialogContentText'
 import DialogTitle from '@mui/material/DialogTitle'
+import IconButton from '@mui/material/IconButton'
 import Stack from '@mui/material/Stack'
 import TextField from '@mui/material/TextField'
 import Typography from '@mui/material/Typography'
-import { CircleCheck, ExternalLink } from 'lucide-react'
+import { CircleCheck, ExternalLink, X } from 'lucide-react'
 import { useQueryClient } from '@tanstack/react-query'
 import {
   useAntigravitySubscriptions,
@@ -27,6 +28,31 @@ interface Props {
 }
 
 const actionSx = { textTransform: 'none' } as const
+const primaryCtaSx = {
+  textTransform: 'none',
+  bgcolor: '#2563eb',
+  color: '#ffffff',
+  height: 36,
+  minHeight: 36,
+  px: 2,
+  py: 0,
+  boxShadow: 'none',
+  '&:hover': { bgcolor: '#1d4ed8', boxShadow: 'none' },
+  '&.Mui-disabled': {
+    bgcolor: 'rgba(37, 99, 235, 0.24)',
+    color: 'rgba(255, 255, 255, 0.48)',
+  },
+} as const
+const quietDisconnectSx = {
+  textTransform: 'none',
+  color: 'text.secondary',
+  borderColor: 'divider',
+  '&:hover': {
+    color: 'error.main',
+    borderColor: 'error.main',
+    bgcolor: 'rgba(239, 68, 68, 0.08)',
+  },
+} as const
 
 interface SignIn {
   loginId: string
@@ -51,6 +77,7 @@ export default function AntigravitySubscriptionConnect({ enableForOrgId }: Props
   const [done, setDone] = useState(false)
   const [disconnectOpen, setDisconnectOpen] = useState(false)
   const [signIn, setSignIn] = useState<SignIn | null>(null)
+  const [openedGoogle, setOpenedGoogle] = useState(false)
   const [code, setCode] = useState('')
   const [error, setError] = useState('')
   const dialogOpenRef = useRef(false)
@@ -58,6 +85,7 @@ export default function AntigravitySubscriptionConnect({ enableForOrgId }: Props
 
   const begin = () => {
     setSignIn(null)
+    setOpenedGoogle(false)
     setCode('')
     setError('')
     startLogin.mutate({ organization_id: enableForOrgId }, {
@@ -117,7 +145,12 @@ export default function AntigravitySubscriptionConnect({ enableForOrgId }: Props
           onClick={() => {
             if (!subscription?.id) return
             deleteSubscription.mutate(subscription.id, {
-              onSuccess: () => setDisconnectOpen(false),
+              onSuccess: () => {
+                if (enableForOrgId) {
+                  queryClient.invalidateQueries({ queryKey: codeAgentHarnessesQueryKey(enableForOrgId) })
+                }
+                setDisconnectOpen(false)
+              },
             })
           }}
           sx={actionSx}
@@ -140,11 +173,10 @@ export default function AntigravitySubscriptionConnect({ enableForOrgId }: Props
         )}
         <Button
           size="small"
-          color="error"
           variant="outlined"
           disabled={deleteSubscription.isPending}
           onClick={() => setDisconnectOpen(true)}
-          sx={actionSx}
+          sx={quietDisconnectSx}
         >
           Disconnect
         </Button>
@@ -155,49 +187,124 @@ export default function AntigravitySubscriptionConnect({ enableForOrgId }: Props
 
   return (
     <>
-      <Button size="small" variant="outlined" disabled={open} onClick={openDialog} sx={actionSx}>
+      <Button
+        size="small"
+        variant="outlined"
+        disabled={open}
+        onClick={openDialog}
+        sx={{
+          ...actionSx,
+          color: 'text.primary',
+          bgcolor: (theme) => theme.palette.mode === 'dark' ? 'rgba(255,255,255,0.07)' : 'transparent',
+          borderColor: (theme) => theme.palette.mode === 'dark' ? 'rgba(255,255,255,0.18)' : 'divider',
+          '&:hover': {
+            bgcolor: (theme) => theme.palette.mode === 'dark' ? 'rgba(255,255,255,0.12)' : 'action.hover',
+            borderColor: 'text.secondary',
+          },
+        }}
+      >
         Connect
       </Button>
-      <Dialog open={open} onClose={closeDialog} maxWidth="sm" fullWidth>
-        <DialogTitle sx={{ pb: 0.5 }}>
-          {done ? 'Google Account Connected' : 'Connect Google Account'}
+      <Dialog
+        open={open}
+        onClose={closeDialog}
+        maxWidth="sm"
+        fullWidth
+        PaperProps={{
+          sx: {
+            m: { xs: 1.5, sm: 4 },
+            width: { xs: 'calc(100% - 24px)', sm: '100%' },
+            maxWidth: { xs: '100%', sm: 480 },
+            borderRadius: 2,
+          },
+        }}
+      >
+        <DialogTitle
+          sx={{
+            m: 0,
+            px: { xs: 2, sm: 2.5 },
+            py: 1.75,
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: 1,
+          }}
+        >
+          <Typography variant="subtitle1" component="div" sx={{ fontWeight: 600 }}>
+            {done ? 'Google account connected' : 'Connect Google account'}
+          </Typography>
+          <IconButton aria-label="close" size="small" onClick={closeDialog} sx={{ color: 'text.secondary', mr: -0.5 }}>
+            <X size={18} />
+          </IconButton>
         </DialogTitle>
-        <DialogContent sx={{ pt: 1, display: 'flex', flexDirection: 'column', gap: 2 }}>
+        <DialogContent dividers sx={{ px: { xs: 2, sm: 2.5 }, py: 2.25, display: 'flex', flexDirection: 'column', gap: 2.5 }}>
           {!done && (
             <>
-              <Typography variant="body2" color="text.secondary">
-                Antigravity signs in with your Google account. Google AI Pro, Ultra and free
+              <Typography variant="body2" color="text.secondary" sx={{ fontSize: '0.825rem', lineHeight: 1.5 }}>
+                Antigravity signs in with your Google account. Google AI Pro, Ultra, and free
                 personal accounts all work.
               </Typography>
               {signIn ? (
-                <Stack spacing={2} alignItems="flex-start">
-                  <Button
-                    href={signIn.url}
-                    target="_blank"
-                    rel="noreferrer"
-                    variant="contained"
-                    color="secondary"
-                    startIcon={<ExternalLink size={16} />}
-                    sx={actionSx}
-                  >
-                    Sign in with Google
-                  </Button>
-                  <Typography variant="body2" color="text.secondary">
-                    After you approve access, paste the authorization code Google shows you
-                    (or the full address of the page you land on).
-                  </Typography>
-                  <TextField
-                    fullWidth
-                    size="small"
-                    label="Authorization code"
-                    value={code}
-                    autoComplete="off"
-                    disabled={completeLogin.isPending}
-                    onChange={(event) => setCode(event.target.value)}
-                    onKeyDown={(event) => {
-                      if (event.key === 'Enter') submit()
-                    }}
-                  />
+                <Stack spacing={2.75}>
+                  <Stack spacing={1} alignItems="flex-start">
+                    <Typography variant="body2" sx={{ fontWeight: 600, color: 'text.primary' }}>
+                      1. Authorize your Google account
+                    </Typography>
+                    <Button
+                      href={signIn.url}
+                      target="_blank"
+                      rel="noreferrer"
+                      variant={openedGoogle ? 'outlined' : 'contained'}
+                      startIcon={<ExternalLink size={15} />}
+                      onClick={() => setOpenedGoogle(true)}
+                      sx={{
+                        ...(openedGoogle
+                          ? { ...actionSx, height: 36, minHeight: 36, px: 2, py: 0, borderColor: 'divider', color: 'text.primary' }
+                          : primaryCtaSx),
+                        width: { xs: '100%', sm: 'auto' },
+                      }}
+                    >
+                      Sign in with Google
+                    </Button>
+                  </Stack>
+
+                  <Stack spacing={1.25}>
+                    <Typography variant="body2" sx={{ fontWeight: 600, color: 'text.primary' }}>
+                      2. Paste authorization code
+                    </Typography>
+                    <Typography variant="caption" color="text.secondary" sx={{ lineHeight: 1.45 }}>
+                      After approving access, copy the authorization code Google shows you — or
+                      paste the full callback page URL.
+                    </Typography>
+                    <TextField
+                      fullWidth
+                      size="small"
+                      placeholder="Paste code or full callback URL"
+                      InputProps={{
+                        sx: {
+                          bgcolor: (theme) => theme.palette.mode === 'dark' ? 'rgba(255,255,255,0.03)' : 'transparent',
+                          '& .MuiOutlinedInput-notchedOutline': {
+                            borderColor: (theme) => theme.palette.mode === 'dark' ? 'rgba(255,255,255,0.14)' : 'rgba(0,0,0,0.2)',
+                          },
+                          '&.Mui-focused .MuiOutlinedInput-notchedOutline': {
+                            borderColor: '#3b82f6',
+                            borderWidth: '1px',
+                          },
+                        },
+                      }}
+                      inputProps={{
+                        'aria-label': 'Authorization code',
+                        style: { fontFamily: 'monospace', fontSize: '0.84rem' },
+                      }}
+                      value={code}
+                      autoComplete="off"
+                      disabled={completeLogin.isPending}
+                      onChange={(event) => setCode(event.target.value)}
+                      onKeyDown={(event) => {
+                        if (event.key === 'Enter') submit()
+                      }}
+                    />
+                  </Stack>
                 </Stack>
               ) : !error && (
                 <Stack direction="row" alignItems="center" spacing={1} sx={{ minHeight: 48 }}>
@@ -223,22 +330,34 @@ export default function AntigravitySubscriptionConnect({ enableForOrgId }: Props
             </Stack>
           )}
         </DialogContent>
-        <DialogActions sx={{ px: 3, py: 2 }}>
+        <DialogActions sx={{ px: { xs: 2, sm: 2.5 }, py: 1.75, gap: 1 }}>
           {!done && error && (
             <Button onClick={begin} disabled={startLogin.isPending} sx={{ ...actionSx, mr: 'auto' }}>
               Start over
             </Button>
           )}
-          <Button onClick={closeDialog} sx={actionSx}>
+          <Button
+            variant="outlined"
+            color="inherit"
+            onClick={closeDialog}
+            sx={{
+              ...actionSx,
+              height: 36,
+              minHeight: 36,
+              px: 2,
+              py: 0,
+              borderColor: 'divider',
+              color: 'text.secondary',
+            }}
+          >
             {done ? 'Done' : 'Cancel'}
           </Button>
           {!done && signIn && (
             <Button
               variant="contained"
-              color="secondary"
               disabled={!code.trim() || completeLogin.isPending}
               onClick={submit}
-              sx={actionSx}
+              sx={primaryCtaSx}
             >
               {completeLogin.isPending ? 'Connecting…' : 'Submit code'}
             </Button>

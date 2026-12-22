@@ -201,11 +201,19 @@ export default function CodexSubscriptionConnect({ orgId, enableForOrgId }: Prop
       <>
         <Button
           size="small"
-          color="error"
           variant="outlined"
           disabled={deleteSubscription.isPending}
           onClick={() => setDisconnectOpen(true)}
-          sx={actionSx}
+          sx={{
+            ...actionSx,
+            color: 'text.secondary',
+            borderColor: 'divider',
+            '&:hover': {
+              color: 'error.main',
+              borderColor: 'error.main',
+              bgcolor: 'rgba(239, 68, 68, 0.08)',
+            },
+          }}
         >
           Disconnect
         </Button>

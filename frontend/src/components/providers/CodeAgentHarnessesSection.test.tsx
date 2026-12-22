@@ -377,4 +377,53 @@ describe('CodeAgentHarnessesSection', () => {
     expect(subscriptionSwitch).not.toBeChecked()
     expect(subscriptionSwitch).toBeDisabled()
   })
+
+  it('labels Antigravity as Google subscription and hides API providers', () => {
+    render(
+      <CodeAgentHarnessesSection
+        harnesses={[{
+          runtime: TypesCodeAgentRuntime.CodeAgentRuntimeAntigravityCLI,
+          enabled: true,
+          supports_subscription: true,
+          viewer_has_subscription: true,
+          subscription_enabled: false,
+        }]}
+        endpoints={[{
+          id: 'provider-1',
+          name: 'helix',
+          status: TypesProviderEndpointStatus.ProviderEndpointStatusOK,
+          available_models: [{ id: 'model-1', enabled: true, type: 'chat' }],
+        }]}
+        subscriptionAction={() => <button type="button">Disconnect</button>}
+        onChange={vi.fn()}
+      />,
+    )
+
+    expect(screen.getByText('Subscription disabled')).toBeInTheDocument()
+    expect(screen.queryByText('Ready')).not.toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Show Antigravity settings' }))
+    expect(screen.getByText('Google subscription')).toBeInTheDocument()
+    expect(screen.queryByText('ChatGPT subscription')).not.toBeInTheDocument()
+    expect(screen.queryByText('API providers')).not.toBeInTheDocument()
+    expect(screen.queryByText('Helix')).not.toBeInTheDocument()
+  })
+
+  it('marks Antigravity ready only when Google subscription is enabled and connected', () => {
+    render(
+      <CodeAgentHarnessesSection
+        harnesses={[{
+          runtime: TypesCodeAgentRuntime.CodeAgentRuntimeAntigravityCLI,
+          enabled: true,
+          supports_subscription: true,
+          viewer_has_subscription: true,
+          subscription_enabled: true,
+        }]}
+        endpoints={[]}
+        onChange={vi.fn()}
+      />,
+    )
+
+    expect(screen.getByText('Ready')).toBeInTheDocument()
+  })
 })

@@ -49,6 +49,7 @@ import {
   providersForCodeAgentHarness,
   providerSupportsCodeAgentRuntime,
   providersForCodeAgentRuntime,
+  subscriptionLabelForRuntime,
 } from '../../utils/codeAgentProviders'
 import { CodeAgentConfigChangeSource } from '../../utils/codeAgentExecutionConfig'
 import { parseOrgDefaultRuntime } from '../../pages/newChatLogic'
@@ -143,13 +144,22 @@ function providersAllowedForHarness(
 
 function subscriptionModelOptions(runtime: Runtime, catalogue: CodeAgentModelCatalogue): ModelOption[] {
   if (runtime === TypesCodeAgentRuntime.CodeAgentRuntimeAntigravityCLI) {
-    return [{
-      key: ANTIGRAVITY_DEFAULT_MODEL,
-      id: ANTIGRAVITY_DEFAULT_MODEL,
-      label: 'Antigravity default',
-      providerLabel: 'Google subscription',
+    if (catalogue.antigravityModels.length === 0) {
+      return [{
+        key: ANTIGRAVITY_DEFAULT_MODEL,
+        id: ANTIGRAVITY_DEFAULT_MODEL,
+        label: 'Antigravity default',
+        providerLabel: subscriptionLabelForRuntime(runtime),
+        credentialType: TypesCodeAgentCredentialType.CodeAgentCredentialTypeSubscription,
+      }]
+    }
+    return catalogue.antigravityModels.map((model) => ({
+      key: model.id,
+      id: model.id,
+      label: model.label,
+      providerLabel: subscriptionLabelForRuntime(runtime),
       credentialType: TypesCodeAgentCredentialType.CodeAgentCredentialTypeSubscription,
-    }]
+    }))
   }
   const models = runtime === TypesCodeAgentRuntime.CodeAgentRuntimeClaudeCode
     ? catalogue.claudeModels
@@ -158,9 +168,7 @@ function subscriptionModelOptions(runtime: Runtime, catalogue: CodeAgentModelCat
     key: model.id,
     id: model.id,
     label: model.label,
-    providerLabel: runtime === TypesCodeAgentRuntime.CodeAgentRuntimeClaudeCode
-      ? 'Claude subscription'
-      : 'ChatGPT subscription',
+    providerLabel: subscriptionLabelForRuntime(runtime),
     credentialType: TypesCodeAgentCredentialType.CodeAgentCredentialTypeSubscription,
   }))
 }
@@ -568,9 +576,7 @@ const CodeAgentConfigPicker: FC<CodeAgentConfigPickerProps> = ({
   const configProviderLabel = (config?: TypesCodeAgentExecutionConfig) => {
     if (!config) return ''
     if (config.credential_type === TypesCodeAgentCredentialType.CodeAgentCredentialTypeSubscription) {
-      return config.runtime === TypesCodeAgentRuntime.CodeAgentRuntimeClaudeCode
-        ? 'Claude subscription'
-        : 'ChatGPT subscription'
+      return subscriptionLabelForRuntime(config.runtime)
     }
     const provider = resolveProviderEndpointRef(
       providersForCodeAgentRuntime(providers, config.runtime),

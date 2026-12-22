@@ -48,7 +48,18 @@ const SubscriptionIdentity: FC<Props> = ({
   if (!lead && !detail) return null
 
   return (
-    <Box component="span" sx={{ display: 'inline-flex', alignItems: 'center', gap: 0.5, minWidth: 0 }}>
+    <Box
+      component="span"
+      sx={{
+        display: 'inline-flex',
+        flexWrap: 'wrap',
+        alignItems: 'center',
+        columnGap: 0.5,
+        rowGap: 0.25,
+        minWidth: 0,
+        maxWidth: '100%',
+      }}
+    >
       {showPrefix && lead ? <Box component="span">Authenticated as</Box> : null}
       {lead}
       {lead && detail ? <Box component="span">·</Box> : null}

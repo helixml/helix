@@ -24,6 +24,7 @@ vi.mock('./useCodingAgentProviderState', () => ({
     hasAnthropicProvider: false,
     hasClaudeSubscription: true,
     hasCodexSubscription: false,
+    hasAntigravitySubscription: true,
   }),
 }))
 

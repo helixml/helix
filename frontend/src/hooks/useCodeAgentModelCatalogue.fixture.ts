@@ -26,4 +26,14 @@ export const testCodeAgentModels = {
     { id: 'gpt-5.4-mini', name: 'GPT-5.4 Mini', current: false },
     { id: 'gpt-5.3-codex-spark', name: 'GPT-5.3 Codex Spark', current: false },
   ],
+  [TypesCodeAgentRuntime.CodeAgentRuntimeAntigravityCLI]: [
+    { id: 'gemini-4-neon', name: 'Gemini Neon', current: true },
+    { id: 'gemini-4-carbon', name: 'Gemini Carbon', current: true },
+    { id: 'gemini-helium', name: 'Gemini Helium', current: true },
+    { id: 'gemini-4-hydrogen', name: 'Gemini Hydrogen', current: true },
+    { id: 'gemini-pro-orchestrator-neon', name: 'Orchestrator (Neon)', current: true },
+    { id: 'gemini-pro-orchestrator', name: 'Orchestrator (Carbon)', current: true },
+    { id: 'claude-opus-5-5', name: 'Claude Opus 5.5', current: true },
+    { id: 'claude-sonnet-5-5', name: 'Claude Sonnet 5.5', current: true },
+  ],
 }

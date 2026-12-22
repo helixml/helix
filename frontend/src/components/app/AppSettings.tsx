@@ -50,6 +50,7 @@ import { useClaudeSubscriptions } from '../account/ClaudeSubscriptionConnect'
 import { formatClaudeAccountDetail } from '../account/claudeSubscriptionUtils'
 import SubscriptionIdentity from '../account/SubscriptionIdentity'
 import { useCodexSubscriptions } from '../../services/codexSubscriptionsService'
+import { useAntigravitySubscriptions } from '../../services/antigravitySubscriptionsService'
 import useRouter from '../../hooks/useRouter'
 import { useGetOrgByName } from '../../services/orgService'
 import MonacoEditor from '../widgets/MonacoEditor'
@@ -278,6 +279,8 @@ const AppSettings: FC<AppSettingsProps> = ({
   const { data: claudeSubscriptions } = useClaudeSubscriptions()
   const { data: codexSubscriptions } = useCodexSubscriptions()
   const hasCodexSubscription = (codexSubscriptions?.length ?? 0) > 0
+  const { data: antigravitySubscriptions } = useAntigravitySubscriptions()
+  const hasAntigravitySubscription = antigravitySubscriptions?.some((sub) => sub.status === 'active') ?? false
 
   // Whose Claude subscription actually authenticates this agent? Sessions use the
   // SESSION OWNER's subscription, not the editing user's. This endpoint resolves
@@ -720,6 +723,12 @@ const AppSettings: FC<AppSettingsProps> = ({
                     if (newRuntime === 'codex_cli' && !model) {
                       setModel(catalogue.defaultCodexModel)
                       onUpdate({ code_agent_runtime: newRuntime, model: catalogue.defaultCodexModel })
+                    } else if (newRuntime === 'antigravity_cli') {
+                      const nextModel = (!model || model === 'antigravity-default') ? catalogue.defaultAntigravityModel : model
+                      setClaudeCodeMode('subscription')
+                      setProvider('')
+                      setModel(nextModel)
+                      onUpdate({ code_agent_runtime: newRuntime, code_agent_credential_type: 'subscription', provider: '', model: nextModel })
                     } else {
                       onUpdate({ code_agent_runtime: newRuntime })
                     }
@@ -959,6 +968,62 @@ const AppSettings: FC<AppSettingsProps> = ({
                   </Stack>
                 )}
               </>
+            ) : code_agent_runtime === 'antigravity_cli' ? (
+              <Box>
+                <Typography variant="subtitle2" color="text.secondary" sx={{ mb: 1 }}>
+                  Credentials
+                </Typography>
+                <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
+                  <Typography variant="body2">Google Subscription</Typography>
+                  {hasAntigravitySubscription ? (
+                    <CheckCircleIcon sx={{ fontSize: 14, color: 'success.main' }} />
+                  ) : (
+                    <Typography variant="caption" color="text.secondary">(not connected)</Typography>
+                  )}
+                </Box>
+                {!hasAntigravitySubscription && (
+                  <Typography variant="caption" color="warning.main" sx={{ display: 'block', mt: 0.5 }}>
+                    Connect a Google subscription in Settings &gt; Providers.
+                  </Typography>
+                )}
+                {catalogue.antigravityModels.length > 0 && (
+                  <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2} sx={{ mt: 1.5 }} alignItems="flex-start">
+                    <Box sx={{ flex: 1, width: '100%' }}>
+                      <Typography variant="subtitle2" color="text.secondary" sx={{ mb: 1 }}>
+                        Model
+                      </Typography>
+                      <FormControl fullWidth>
+                        <Select
+                          size="small"
+                          value={(!model || model === 'antigravity-default') ? catalogue.defaultAntigravityModel : model}
+                          disabled={readOnly}
+                          onChange={(e) => {
+                            const nextModel = e.target.value
+                            setModel(nextModel)
+                            onUpdate({ code_agent_credential_type: 'subscription', provider: '', model: nextModel })
+                          }}
+                        >
+                          {catalogue.antigravityModels.map((supportedModel) => (
+                            <MenuItem key={supportedModel.id} value={supportedModel.id}>
+                              <Typography variant="body2">{supportedModel.label}</Typography>
+                            </MenuItem>
+                          ))}
+                        </Select>
+                      </FormControl>
+                    </Box>
+                    <CodeAgentEffortSelect
+                      options={codeAgentEffortOptions}
+                      value={codeAgentEffort}
+                      disabled={readOnly}
+                      onChange={(value) => {
+                        const nextEffort = value === 'default' ? 'none' : value
+                        setReasoningEffort(nextEffort)
+                        onUpdate({ reasoning_effort: nextEffort })
+                      }}
+                    />
+                  </Stack>
+                )}
+              </Box>
             ) : (
               <Box>
                 <Typography variant="subtitle2" color="text.secondary" sx={{ mb: 1 }}>

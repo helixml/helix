@@ -139,11 +139,14 @@ const CodingAgentForm = forwardRef<CodingAgentFormHandle, CodingAgentFormProps>(
   const catalogue = useCodeAgentModelCatalogue()
   const [claudeSubscriptionPick, setClaudeSubscriptionModel] = useState('')
   const [codexSubscriptionPick, setCodexSubscriptionModel] = useState('')
+  const [antigravitySubscriptionPick, setAntigravitySubscriptionModel] = useState('')
   const claudeSubscriptionModel = claudeSubscriptionPick || catalogue.defaultClaudeModel
   const codexSubscriptionModel = codexSubscriptionPick || catalogue.defaultCodexModel
-  const { hasAnthropicProvider, hasClaudeSubscription, hasCodexSubscription } = useCodingAgentProviderState(value, onChange, autoSelectRuntime)
+  const antigravitySubscriptionModel = antigravitySubscriptionPick || catalogue.defaultAntigravityModel
+  const { hasAnthropicProvider, hasClaudeSubscription, hasCodexSubscription, hasAntigravitySubscription } = useCodingAgentProviderState(value, onChange, autoSelectRuntime)
   const isRuntimeEnabled = useIsCodeAgentRuntimeEnabled()
-  const isSubscriptionRuntime = (value.codeAgentRuntime === 'claude_code' || value.codeAgentRuntime === 'codex_cli') && value.claudeCodeMode === 'subscription'
+  const isAntigravityRuntime = value.codeAgentRuntime === 'antigravity_cli'
+  const isSubscriptionRuntime = isAntigravityRuntime || ((value.codeAgentRuntime === 'claude_code' || value.codeAgentRuntime === 'codex_cli') && value.claudeCodeMode === 'subscription')
   const showModelPicker = !isSubscriptionRuntime
   const isClaudeCodeSubscription = value.codeAgentRuntime === 'claude_code' && value.claudeCodeMode === 'subscription'
 
@@ -160,7 +163,9 @@ const CodingAgentForm = forwardRef<CodingAgentFormHandle, CodingAgentFormProps>(
 
     const modelToUse = value.codeAgentRuntime === 'codex_cli' && value.claudeCodeMode === 'subscription'
       ? codexSubscriptionModel
-      : isSubscriptionRuntime ? '' : (value.selectedModel || '')
+      : isAntigravityRuntime
+        ? antigravitySubscriptionModel
+        : isSubscriptionRuntime ? '' : (value.selectedModel || '')
     const providerToUse = isSubscriptionRuntime ? '' : (value.selectedProvider || '')
 
     if (!deferModelSelection && !isSubscriptionRuntime && (!modelToUse || !providerToUse)) {
@@ -178,7 +183,7 @@ const CodingAgentForm = forwardRef<CodingAgentFormHandle, CodingAgentFormProps>(
         description: createAgentDescription,
         agentType: AGENT_TYPE_ZED_EXTERNAL,
         codeAgentRuntime: value.codeAgentRuntime,
-        codeAgentCredentialType: value.claudeCodeMode === 'subscription' ? 'subscription' : 'api_key',
+        codeAgentCredentialType: isAntigravityRuntime || value.claudeCodeMode === 'subscription' ? 'subscription' : 'api_key',
         deferModelSelection: deferModelSelection && !isSubscriptionRuntime,
         claudeSubscriptionModel: isClaudeCodeSubscription ? claudeSubscriptionModel : undefined,
         provider: providerToUse,
@@ -215,17 +220,20 @@ const CodingAgentForm = forwardRef<CodingAgentFormHandle, CodingAgentFormProps>(
   useImperativeHandle(ref, () => ({
     handleCreateAgent,
     handleGetConfig: (): TypesCodeAgentExecutionConfig => {
-      const isSub = (value.codeAgentRuntime === 'claude_code' || value.codeAgentRuntime === 'codex_cli')
-        && value.claudeCodeMode === 'subscription'
+      const isSub = isAntigravityRuntime
+        || ((value.codeAgentRuntime === 'claude_code' || value.codeAgentRuntime === 'codex_cli')
+          && value.claudeCodeMode === 'subscription')
       const modelToUse = isSub
         ? value.codeAgentRuntime === 'claude_code'
           ? claudeSubscriptionModel
-          : codexSubscriptionModel
+          : value.codeAgentRuntime === 'codex_cli'
+            ? codexSubscriptionModel
+            : antigravitySubscriptionModel
         : (value.selectedModel || '')
       const providerToUse = isSub ? '' : (value.selectedProvider || '')
       return {
         runtime: value.codeAgentRuntime as TypesCodeAgentExecutionConfig['runtime'],
-        credential_type: (value.claudeCodeMode === 'subscription' ? 'subscription' : 'api_key') as TypesCodeAgentExecutionConfig['credential_type'],
+        credential_type: (isSub ? 'subscription' : 'api_key') as TypesCodeAgentExecutionConfig['credential_type'],
         provider_ref: isSub ? undefined : providerToUse || undefined,
         model: modelToUse || undefined,
       }
@@ -381,6 +389,39 @@ const CodingAgentForm = forwardRef<CodingAgentFormHandle, CodingAgentFormProps>(
                   MenuProps={{ PaperProps: { sx: menuPaperSx } }}
                 >
                   {catalogue.codexModels.map((supportedModel) => (
+                    <MenuItem key={supportedModel.id} value={supportedModel.id}>
+                      <Typography variant="body2">{supportedModel.label}</Typography>
+                    </MenuItem>
+                  ))}
+                </Select>
+              </FormControl>
+            </Box>
+          )}
+        </Box>
+      )}
+
+      {showCredentialSelection && value.codeAgentRuntime === 'antigravity_cli' && (
+        <Box sx={{ p: 1.5, mb: 2, borderRadius: 1, border: '1px solid', borderColor: 'divider', ...claudeCredentialsBoxSx }}>
+          <Typography variant="body2" color="text.secondary" sx={{ mb: 0.5 }}>Credentials</Typography>
+          <Typography variant="body2">
+            Google Subscription{hasAntigravitySubscription ? ' (connected)' : ' (not connected)'}
+          </Typography>
+          {!hasAntigravitySubscription && (
+            <Alert severity="warning" sx={{ mt: 1 }}>Connect a Google subscription in Providers.</Alert>
+          )}
+          {catalogue.antigravityModels.length > 0 && (
+            <Box sx={{ mt: 1.5 }}>
+              <Typography variant="body2" color="text.secondary" sx={{ mb: 0.5, ...labelSx }}>Model</Typography>
+              <FormControl fullWidth>
+                <Select
+                  size="small"
+                  value={antigravitySubscriptionModel}
+                  disabled={disabled}
+                  onChange={(event) => setAntigravitySubscriptionModel(event.target.value)}
+                  sx={selectSx}
+                  MenuProps={{ PaperProps: { sx: menuPaperSx } }}
+                >
+                  {catalogue.antigravityModels.map((supportedModel) => (
                     <MenuItem key={supportedModel.id} value={supportedModel.id}>
                       <Typography variant="body2">{supportedModel.label}</Typography>
                     </MenuItem>
