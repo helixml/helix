@@ -355,21 +355,32 @@ func (s *HelixAPIServer) getProject(_ http.ResponseWriter, r *http.Request) (*ty
 	// bare repository without consulting the external VCS.
 	if project.DefaultRepoID != "" {
 		primaryRepo, err := s.Store.GetGitRepository(r.Context(), project.DefaultRepoID)
-		if err == nil && primaryRepo.LocalPath != "" {
-			loadErr := s.gitRepositoryService.WithRepoLock(primaryRepo.ID, func() error {
-				startupScript, loadErr := s.projectInternalRepoService.LoadStartupScriptFromHelixSpecs(primaryRepo.LocalPath)
-				if loadErr != nil {
-					return loadErr
+		if err == nil && primaryRepo != nil {
+			if primaryRepo.OrganizationID != project.OrganizationID {
+				return nil, system.NewHTTPError404("repository not found")
+			}
+			if authErr := s.authorizeUserToRepository(r.Context(), user, primaryRepo, types.ActionGet); authErr != nil {
+				if isOutsideTenant(authErr) {
+					return nil, system.NewHTTPError404("repository not found")
 				}
-				project.StartupScript = startupScript
-				return nil
-			})
-			if loadErr != nil {
-				log.Warn().
-					Err(loadErr).
-					Str("project_id", projectID).
-					Str("primary_repo_id", project.DefaultRepoID).
-					Msg("failed to load startup script from helix-specs branch")
+				return nil, system.NewHTTPError403("not authorized to access this repository")
+			}
+			if primaryRepo.LocalPath != "" {
+				loadErr := s.gitRepositoryService.WithRepoLock(primaryRepo.ID, func() error {
+					startupScript, loadErr := s.projectInternalRepoService.LoadStartupScriptFromHelixSpecs(primaryRepo.LocalPath)
+					if loadErr != nil {
+						return loadErr
+					}
+					project.StartupScript = startupScript
+					return nil
+				})
+				if loadErr != nil {
+					log.Warn().
+						Err(loadErr).
+						Str("project_id", projectID).
+						Str("primary_repo_id", project.DefaultRepoID).
+						Msg("failed to load startup script from helix-specs branch")
+				}
 			}
 		}
 	}
@@ -823,6 +834,75 @@ func (s *HelixAPIServer) updateProject(_ http.ResponseWriter, r *http.Request) (
 			return nil, system.NewHTTPError400(appErr.Error())
 		}
 	}
+	// A primary repository must belong to the project's tenant and be attached
+	// to this project. Authorize both reading its startup script and, when the
+	// request writes one, updating the repository.
+	var validatedDefaultRepo *types.GitRepository
+	if req.DefaultRepoID != nil && *req.DefaultRepoID != "" {
+		repo, repoErr := s.Store.GetGitRepository(r.Context(), *req.DefaultRepoID)
+		if repoErr != nil {
+			if errors.Is(repoErr, store.ErrNotFound) {
+				return nil, system.NewHTTPError404("repository not found")
+			}
+			return nil, system.NewHTTPError500(fmt.Sprintf("failed to load repository: %v", repoErr))
+		}
+		if repo.OrganizationID != project.OrganizationID {
+			return nil, system.NewHTTPError404("repository not found")
+		}
+		if authErr := s.authorizeUserToRepository(r.Context(), user, repo, types.ActionGet); authErr != nil {
+			if isOutsideTenant(authErr) {
+				return nil, system.NewHTTPError404("repository not found")
+			}
+			return nil, system.NewHTTPError403("not authorized to access this repository")
+		}
+		links, linkErr := s.Store.ListProjectRepositories(r.Context(), &types.ListProjectRepositoriesQuery{
+			ProjectID:    project.ID,
+			RepositoryID: repo.ID,
+		})
+		if linkErr != nil {
+			return nil, system.NewHTTPError500(fmt.Sprintf("failed to verify repository attachment: %v", linkErr))
+		}
+		attached := false
+		for _, link := range links {
+			if link != nil && link.ProjectID == project.ID && link.RepositoryID == repo.ID {
+				attached = true
+				break
+			}
+		}
+		if !attached {
+			return nil, system.NewHTTPError400("repository not attached to this project")
+		}
+		validatedDefaultRepo = repo
+	}
+
+	effectiveDefaultRepoID := project.DefaultRepoID
+	if req.DefaultRepoID != nil {
+		effectiveDefaultRepoID = *req.DefaultRepoID
+	}
+	var startupRepo *types.GitRepository
+	if req.StartupScript != nil && effectiveDefaultRepoID != "" {
+		if validatedDefaultRepo != nil && validatedDefaultRepo.ID == effectiveDefaultRepoID {
+			startupRepo = validatedDefaultRepo
+		} else {
+			repo, repoErr := s.Store.GetGitRepository(r.Context(), effectiveDefaultRepoID)
+			if repoErr != nil && !errors.Is(repoErr, store.ErrNotFound) {
+				return nil, system.NewHTTPError500(fmt.Sprintf("failed to load repository: %v", repoErr))
+			}
+			startupRepo = repo
+		}
+		if startupRepo != nil {
+			if startupRepo.OrganizationID != project.OrganizationID {
+				return nil, system.NewHTTPError404("repository not found")
+			}
+			if authErr := s.authorizeUserToRepository(r.Context(), user, startupRepo, types.ActionUpdate); authErr != nil {
+				if isOutsideTenant(authErr) {
+					return nil, system.NewHTTPError404("repository not found")
+				}
+				return nil, system.NewHTTPError403("not authorized to update this repository")
+			}
+		}
+	}
+
 	if req.CodeAgentConfig != nil {
 		if err := s.validateProjectCodeAgentConfig(r.Context(), req.CodeAgentConfig, user.ID, project.UserID, project.OrganizationID); err != nil {
 			return nil, system.NewHTTPError400(err.Error())
@@ -967,52 +1047,50 @@ func (s *HelixAPIServer) updateProject(_ http.ResponseWriter, r *http.Request) (
 
 	// Save startup script to helix-specs branch in the primary repo
 	// Note: We save to helix-specs (not main) to avoid conflicts with protected branches on external repos
-	if req.StartupScript != nil && project.DefaultRepoID != "" {
-		primaryRepo, err := s.Store.GetGitRepository(r.Context(), project.DefaultRepoID)
-		if err == nil && primaryRepo.LocalPath != "" {
-			var changed bool
-			writeErr := s.gitRepositoryService.WithExternalRepoWrite(
-				r.Context(),
-				primaryRepo,
-				services.ExternalRepoWriteOptions{
-					Branch:          "helix-specs",
-					FailOnSyncError: true,
-					FailOnPushError: true,
-				},
-				func() error {
-					var saveErr error
-					changed, saveErr = s.projectInternalRepoService.SaveStartupScriptToHelixSpecs(
-						primaryRepo.LocalPath,
-						*req.StartupScript,
-						user.FullName,
-						user.Email,
-					)
-					if saveErr != nil {
-						return saveErr
-					}
-					if !changed {
-						log.Debug().
-							Str("project_id", projectID).
-							Str("primary_repo_id", project.DefaultRepoID).
-							Msg("Startup script unchanged")
-					}
-					return nil
-				},
-			)
-			if writeErr != nil {
-				log.Error().
-					Err(writeErr).
-					Str("project_id", projectID).
-					Str("primary_repo_id", project.DefaultRepoID).
-					Msg("Failed to save startup script")
-				return nil, system.NewHTTPError500(fmt.Sprintf("Failed to save startup script: %s", writeErr.Error()))
-			}
-			if changed {
-				log.Info().
-					Str("project_id", projectID).
-					Str("primary_repo_id", project.DefaultRepoID).
-					Msg("Startup script saved and pushed to upstream")
-			}
+	if req.StartupScript != nil && project.DefaultRepoID != "" && startupRepo != nil && startupRepo.LocalPath != "" {
+		primaryRepo := startupRepo
+		var changed bool
+		writeErr := s.gitRepositoryService.WithExternalRepoWrite(
+			r.Context(),
+			primaryRepo,
+			services.ExternalRepoWriteOptions{
+				Branch:          "helix-specs",
+				FailOnSyncError: true,
+				FailOnPushError: true,
+			},
+			func() error {
+				var saveErr error
+				changed, saveErr = s.projectInternalRepoService.SaveStartupScriptToHelixSpecs(
+					primaryRepo.LocalPath,
+					*req.StartupScript,
+					user.FullName,
+					user.Email,
+				)
+				if saveErr != nil {
+					return saveErr
+				}
+				if !changed {
+					log.Debug().
+						Str("project_id", projectID).
+						Str("primary_repo_id", project.DefaultRepoID).
+						Msg("Startup script unchanged")
+				}
+				return nil
+			},
+		)
+		if writeErr != nil {
+			log.Error().
+				Err(writeErr).
+				Str("project_id", projectID).
+				Str("primary_repo_id", project.DefaultRepoID).
+				Msg("Failed to save startup script")
+			return nil, system.NewHTTPError500(fmt.Sprintf("Failed to save startup script: %s", writeErr.Error()))
+		}
+		if changed {
+			log.Info().
+				Str("project_id", projectID).
+				Str("primary_repo_id", project.DefaultRepoID).
+				Msg("Startup script saved and pushed to upstream")
 		}
 	}
 
@@ -3108,6 +3186,49 @@ func (s *HelixAPIServer) applyProject(_ http.ResponseWriter, r *http.Request) (*
 		}
 	}
 
+	// Authorize the agent app the apply will link or overwrite before writing
+	// the project, so a refused app leaves no project or repository changes.
+	var prevalidatedLinkedApp *types.App
+	var prevalidatedExistingApp *types.App
+	if req.Spec.Agent != nil {
+		if req.AgentAppID != "" {
+			linkedAgentApp, getErr := s.Store.GetApp(r.Context(), req.AgentAppID)
+			if getErr != nil {
+				if errors.Is(getErr, store.ErrNotFound) {
+					return nil, system.NewHTTPError404("linked agent app not found")
+				}
+				return nil, system.NewHTTPError500(fmt.Sprintf("failed to get linked agent app: %v", getErr))
+			}
+			if authErr := s.authorizeUserToApp(r.Context(), user, linkedAgentApp, types.ActionGet); authErr != nil {
+				if isOutsideTenant(authErr) {
+					return nil, system.NewHTTPError404("linked agent app not found")
+				}
+				return nil, system.NewHTTPError403(authErr.Error())
+			}
+			if linkedAgentApp.OrganizationID != orgID {
+				return nil, system.NewHTTPError400("linked agent app belongs to another organization")
+			}
+			prevalidatedLinkedApp = linkedAgentApp
+		} else if !wasCreated && project.DefaultHelixAppID != "" {
+			existingAgentApp, getErr := s.Store.GetApp(r.Context(), project.DefaultHelixAppID)
+			if getErr != nil && !errors.Is(getErr, store.ErrNotFound) {
+				return nil, system.NewHTTPError500(fmt.Sprintf("failed to get agent app: %v", getErr))
+			}
+			if existingAgentApp != nil {
+				if authErr := s.authorizeUserToApp(r.Context(), user, existingAgentApp, types.ActionUpdate); authErr != nil {
+					if isOutsideTenant(authErr) {
+						return nil, system.NewHTTPError404("agent app not found")
+					}
+					return nil, system.NewHTTPError403(authErr.Error())
+				}
+				if existingAgentApp.OrganizationID != orgID {
+					return nil, system.NewHTTPError400("linked agent app belongs to another organization")
+				}
+				prevalidatedExistingApp = existingAgentApp
+			}
+		}
+	}
+
 	// Resolve every repository before the project is written, so a rejected
 	// repository never leaves a created or half-updated project behind.
 	resolvedRepos := req.Spec.ResolvedRepositories()
@@ -3400,14 +3521,7 @@ func (s *HelixAPIServer) applyProject(_ http.ResponseWriter, r *http.Request) (*
 
 		var agentApp *types.App
 		if req.AgentAppID != "" {
-			linkedAgentApp, getErr := s.Store.GetApp(r.Context(), req.AgentAppID)
-			if getErr != nil {
-				return nil, system.NewHTTPError400(fmt.Sprintf("failed to get linked agent app: %v", getErr))
-			}
-			agentApp = linkedAgentApp
-			if agentApp.OrganizationID != orgID {
-				return nil, system.NewHTTPError400("linked agent app belongs to another organization")
-			}
+			agentApp = prevalidatedLinkedApp
 			if len(agentApp.Config.Helix.Assistants) != 1 {
 				return nil, system.NewHTTPError400("org-linked agent app must contain exactly one assistant")
 			}
@@ -3416,12 +3530,21 @@ func (s *HelixAPIServer) applyProject(_ http.ResponseWriter, r *http.Request) (*
 				return nil, system.NewHTTPError500(fmt.Sprintf("failed to link agent app to project: %v", err))
 			}
 		} else if project.DefaultHelixAppID != "" {
-			agentApp, _ = s.Store.GetApp(r.Context(), project.DefaultHelixAppID)
+			agentApp = prevalidatedExistingApp
 		}
 
 		if req.AgentAppID != "" {
 			agentAppID = agentApp.ID
 		} else if agentApp != nil {
+			if authErr := s.authorizeUserToApp(r.Context(), user, agentApp, types.ActionUpdate); authErr != nil {
+				if isOutsideTenant(authErr) {
+					return nil, system.NewHTTPError404("agent app not found")
+				}
+				return nil, system.NewHTTPError403(authErr.Error())
+			}
+			if agentApp.OrganizationID != orgID {
+				return nil, system.NewHTTPError400("linked agent app belongs to another organization")
+			}
 			previousApp := *agentApp
 			// Apply only owns name/runtime/provider/model/credentials/tools/
 			// display/goose. User-edited skill config (MCPs, APIs, Zapier, …)

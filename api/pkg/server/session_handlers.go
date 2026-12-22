@@ -972,6 +972,42 @@ If the user asks for information about Helix or installing Helix, refer them to 
 	} else {
 		// Create session
 		newSession = true
+
+		// A new chat can bind itself to a project, which gives its desktop
+		// access to the project's repositories and dev secrets. Authorize that
+		// project rather than trusting the request body. An app key speaks for
+		// one app and must never bind a session to a project.
+		if startReq.ProjectID != "" {
+			if user.APIKeyType == types.APIkeytypeApp || user.AppID != "" {
+				http.Error(rw, "an app API key cannot create a session bound to a project", http.StatusForbidden)
+				return
+			}
+			project, projectErr := s.Store.GetProject(ctx, startReq.ProjectID)
+			if projectErr != nil {
+				if errors.Is(projectErr, store.ErrNotFound) {
+					http.Error(rw, "project not found", http.StatusNotFound)
+				} else {
+					http.Error(rw, "failed to load project", http.StatusInternalServerError)
+				}
+				return
+			}
+			if authErr := s.authorizeUserToProject(ctx, user, project, types.ActionGet); authErr != nil {
+				if isOutsideTenant(authErr) {
+					http.Error(rw, "project not found", http.StatusNotFound)
+				} else {
+					http.Error(rw, "not authorized to access project", http.StatusForbidden)
+				}
+				return
+			}
+			if startReq.OrganizationID != "" && project.OrganizationID != startReq.OrganizationID {
+				http.Error(rw, "project does not belong to the specified organization", http.StatusBadRequest)
+				return
+			}
+			if startReq.OrganizationID == "" && project.OrganizationID != "" {
+				startReq.OrganizationID = project.OrganizationID
+			}
+		}
+
 		if startReq.AppID != "" {
 			app, appErr := s.Store.GetApp(ctx, startReq.AppID)
 			if appErr != nil {

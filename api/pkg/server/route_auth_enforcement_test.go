@@ -226,7 +226,7 @@ func victimObject(t reflect.Type, asOwner bool) reflect.Value {
 			f.SetString(ownerID)
 		case "OrganizationID", "OrgID":
 			f.SetString(victimOrgID)
-		case "ProjectID", "SpecTaskID", "ReviewID": // children name the probed parent, as real rows do
+		case "ProjectID", "SpecTaskID", "ReviewID", "AppID", "SuiteID": // children name the probed parent, as real rows do
 			f.SetString("obj_route_victim")
 		case "OwnerType":
 			f.SetString(string(types.OwnerTypeUser))

@@ -4,7 +4,7 @@ package server
 // for the classes; routePolicyFile says which file a new route belongs in.
 func init() {
 	declareRoutePolicies(map[string]routePolicy{
-		"POST /api/v1/sessions/chat":                                                    object("authorizeOrgMember", "authorizeUserToApp", "authorizeUserToSession"),
+		"POST /api/v1/sessions/chat":                                                    object("authorizeOrgMember", "authorizeUserToApp", "authorizeUserToProject", "authorizeUserToSession"),
 		"GET /api/v1/sessions":                                                          object("authorizeOrgMember", "authorizeUserToProjectByID"),
 		"DELETE /api/v1/sessions/{id}":                                                  object("authorizeUserToSession"),
 		"PUT /api/v1/sessions/{id}":                                                     object("authorizeUserToSession"),

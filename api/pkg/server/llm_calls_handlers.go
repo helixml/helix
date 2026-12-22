@@ -91,16 +91,11 @@ func (s *HelixAPIServer) listAppLLMCalls(_ http.ResponseWriter, r *http.Request)
 		}
 		return nil, system.NewHTTPError500(err.Error())
 	}
-
-	if app.OrganizationID != "" {
-		_, err := s.authorizeOrgMember(r.Context(), user, app.OrganizationID)
-		if err != nil {
-			return nil, system.NewHTTPError403(err.Error())
+	if authErr := s.authorizeUserToApp(r.Context(), user, app, types.ActionGet); authErr != nil {
+		if isOutsideTenant(authErr) {
+			return nil, system.NewHTTPError404("app not found")
 		}
-	} else {
-		if app.Owner != user.ID && !isAdmin(user) {
-			return nil, system.NewHTTPError403("you do not have permission to view this app's LLM calls")
-		}
+		return nil, system.NewHTTPError403("access denied")
 	}
 
 	// Parse query parameters
@@ -169,16 +164,11 @@ func (s *HelixAPIServer) listAppInteractions(_ http.ResponseWriter, r *http.Requ
 		}
 		return nil, system.NewHTTPError500(err.Error())
 	}
-
-	if app.OrganizationID != "" {
-		_, err := s.authorizeOrgMember(r.Context(), user, app.OrganizationID)
-		if err != nil {
-			return nil, system.NewHTTPError403(err.Error())
+	if authErr := s.authorizeUserToApp(r.Context(), user, app, types.ActionGet); authErr != nil {
+		if isOutsideTenant(authErr) {
+			return nil, system.NewHTTPError404("app not found")
 		}
-	} else {
-		if app.Owner != user.ID && !isAdmin(user) {
-			return nil, system.NewHTTPError403("you do not have permission to view this app's LLM calls")
-		}
+		return nil, system.NewHTTPError403("access denied")
 	}
 
 	// Parse query parameters. Page is 0-indexed (matches the store's offset = Page * PerPage).
@@ -218,7 +208,11 @@ func (s *HelixAPIServer) listAppInteractions(_ http.ResponseWriter, r *http.Requ
 	}
 
 	if query.Feedback != "" {
-		query.UserID = "" // When Feedback, we will ignore user IDs (it will load for anyone who used the app, not just the caller)
+		// Feedback across all users is an editor view. A reader must not be
+		// able to dump other users' interactions by adding ?feedback=like.
+		if authErr := s.authorizeUserToApp(r.Context(), user, app, types.ActionUpdate); authErr == nil {
+			query.UserID = ""
+		}
 	}
 
 	// Call the ListLLMCalls function from the store with the session filter
@@ -259,18 +253,16 @@ func (s *HelixAPIServer) listAppStepInfo(_ http.ResponseWriter, r *http.Request)
 
 	app, err := s.Store.GetApp(r.Context(), appID)
 	if err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			return nil, system.NewHTTPError404(store.ErrNotFound.Error())
+		}
 		return nil, system.NewHTTPError500(err.Error())
 	}
-
-	if app.OrganizationID != "" {
-		_, err := s.authorizeOrgMember(r.Context(), user, app.OrganizationID)
-		if err != nil {
-			return nil, system.NewHTTPError403(err.Error())
+	if authErr := s.authorizeUserToApp(r.Context(), user, app, types.ActionGet); authErr != nil {
+		if isOutsideTenant(authErr) {
+			return nil, system.NewHTTPError404("app not found")
 		}
-	} else {
-		if app.Owner != user.ID && !isAdmin(user) {
-			return nil, system.NewHTTPError403("you do not have permission to view this app's step info")
-		}
+		return nil, system.NewHTTPError403("access denied")
 	}
 
 	stepInfos, err := s.Store.ListStepInfos(r.Context(), &store.ListStepInfosQuery{
