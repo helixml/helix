@@ -472,8 +472,8 @@ func TestAdminMintUserAPIKey(t *testing.T) {
 				mockStore.EXPECT().
 					ListAPIKeys(gomock.Any(), gomock.Any()).
 					Return([]*types.ApiKey{
-						{Key: "hl-existing", Name: "helixos", Owner: "user-456"},
-						{Key: "hl-other", Name: "cli", Owner: "user-456"},
+						{Key: "hl-existing", Name: "helixos", Owner: "user-456", Type: types.APIkeytypeAPI},
+						{Key: "hl-other", Name: "cli", Owner: "user-456", Type: types.APIkeytypeAPI},
 					}, nil)
 				// No CreateAPIKey: minting on every login must not pile up live
 				// credentials.

@@ -3,7 +3,6 @@ package server
 import (
 	"archive/zip"
 	"context"
-	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -665,15 +664,6 @@ func (s *HelixAPIServer) createAgent(_ http.ResponseWriter, r *http.Request) (*A
 	}
 
 	err = s.ensureTriggerConfigurations(ctx, created)
-	if err != nil {
-		return nil, system.NewHTTPError500(err.Error())
-	}
-
-	_, err = s.Controller.CreateAPIKey(ctx, user, &types.ApiKey{
-		Name:  "api key 1",
-		Type:  types.APIkeytypeApp,
-		AppID: &sql.NullString{String: created.ID, Valid: true},
-	})
 	if err != nil {
 		return nil, system.NewHTTPError500(err.Error())
 	}

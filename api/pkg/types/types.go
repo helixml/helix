@@ -563,21 +563,21 @@ type SessionMetadata struct {
 	CredentialOwnerID string `json:"credential_owner_id,omitempty"`
 
 	// Multi-session SpecTask context
-	SpecTaskID              string               `json:"spec_task_id,omitempty"`              // ID of associated SpecTask
-	ProjectID               string               `json:"project_id,omitempty"`                // ID of associated Project (for exploratory sessions)
-	WorkSessionID           string               `json:"work_session_id,omitempty"`           // ID of associated WorkSession
-	SessionRole             string               `json:"session_role,omitempty"`              // "planning", "implementation", "coordination", "exploratory"
-	ImplementationTaskIndex int                  `json:"implementation_task_index,omitempty"` // Index of implementation task this session handles
-	ZedThreadID             string               `json:"zed_thread_id,omitempty"`             // Associated Zed thread ID
+	SpecTaskID              string `json:"spec_task_id,omitempty"`              // ID of associated SpecTask
+	ProjectID               string `json:"project_id,omitempty"`                // ID of associated Project (for exploratory sessions)
+	WorkSessionID           string `json:"work_session_id,omitempty"`           // ID of associated WorkSession
+	SessionRole             string `json:"session_role,omitempty"`              // "planning", "implementation", "coordination", "exploratory"
+	ImplementationTaskIndex int    `json:"implementation_task_index,omitempty"` // Index of implementation task this session handles
+	ZedThreadID             string `json:"zed_thread_id,omitempty"`             // Associated Zed thread ID
 	// AgentSteeringSupported is reported by Zed for the session's thread: true
 	// when the agent can take a message into its running turn. Without it a
 	// steer prompt waits for the turn to finish.
-	AgentSteeringSupported bool `json:"agent_steering_supported,omitempty"`
-	ZedAgentName            string               `json:"zed_agent_name,omitempty"`            // Agent name used when thread was created (e.g., "zed-agent", "claude", "qwen")
-	ZedInstanceID           string               `json:"zed_instance_id,omitempty"`           // Associated Zed instance ID
-	ExternalAgentConfig     *ExternalAgentConfig `json:"external_agent_config,omitempty"`     // Configuration for external agents
-	ExternalAgentID         string               `json:"external_agent_id,omitempty"`         // NEW: External agent ID for this session
-	ExternalAgentStatus     string               `json:"external_agent_status,omitempty"`     // NEW: External agent status (running, stopped, terminated_idle)
+	AgentSteeringSupported bool                 `json:"agent_steering_supported,omitempty"`
+	ZedAgentName           string               `json:"zed_agent_name,omitempty"`        // Agent name used when thread was created (e.g., "zed-agent", "claude", "qwen")
+	ZedInstanceID          string               `json:"zed_instance_id,omitempty"`       // Associated Zed instance ID
+	ExternalAgentConfig    *ExternalAgentConfig `json:"external_agent_config,omitempty"` // Configuration for external agents
+	ExternalAgentID        string               `json:"external_agent_id,omitempty"`     // NEW: External agent ID for this session
+	ExternalAgentStatus    string               `json:"external_agent_status,omitempty"` // NEW: External agent status (running, stopped, terminated_idle)
 	// ExternalAgentConnected reports whether the agent currently holds a live
 	// sync WebSocket — i.e. whether a message sent now would actually reach it.
 	//
@@ -1109,10 +1109,12 @@ type InferenceRequestFilter struct {
 }
 
 type ApiKey struct { //nolint:revive
+	ID             string          `json:"id,omitempty" gorm:"-"`
 	Created        time.Time       `json:"created"`
 	Owner          string          `json:"owner"`
 	OwnerType      OwnerType       `json:"owner_type"`
 	Key            string          `json:"key" gorm:"primaryKey"`
+	KeyPrefix      string          `json:"key_prefix,omitempty"`
 	Name           string          `json:"name"`
 	Type           APIKeyType      `json:"type" gorm:"default:api"`
 	AppID          *sql.NullString `json:"app_id"`
@@ -1127,6 +1129,36 @@ type ApiKey struct { //nolint:revive
 	// TaskConfined confines a session key of a spec task created with
 	// confine_agent_key to that task (SpecTask.ConfineAgentKey).
 	TaskConfined bool `json:"task_confined,omitempty" gorm:"not null;default:false"`
+}
+
+// IsPersonal reports whether the key is an unscoped personal credential that
+// acts as its owner with the owner's full authority. Any key type other than
+// api/none, and any scope binding, makes it non-personal.
+func (k *ApiKey) IsPersonal() bool {
+	if k == nil || (k.Type != APIkeytypeAPI && k.Type != APIkeytypeNone) {
+		return false
+	}
+	if k.OrganizationID != "" || k.ProjectID != "" || k.SpecTaskID != "" || k.SessionID != "" {
+		return false
+	}
+	return k.AppID == nil || !k.AppID.Valid || k.AppID.String == ""
+}
+
+// ShouldHashAtRest reports whether the key's secret must be stored as a
+// SHA-256 digest. Personal keys, ephemeral session/sandbox/bot_instance keys
+// and embed keys stay readable because server code reads them back.
+func (k *ApiKey) ShouldHashAtRest() bool {
+	if k == nil {
+		return false
+	}
+	if k.Type == APIkeytypeApp || (k.AppID != nil && k.AppID.Valid && k.AppID.String != "") {
+		return true
+	}
+	if k.Type == APIkeytypeAPI && k.SessionID == "" && k.SpecTaskID == "" &&
+		(k.OrganizationID != "" || k.ProjectID != "") {
+		return true
+	}
+	return false
 }
 
 // IsAgentBound reports whether the key acts for an agent rather than a person:

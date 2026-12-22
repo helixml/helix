@@ -160,12 +160,15 @@ export type IOwnerType = 'user' | 'system' | 'org'
 export type IApiKeyType = 'api' | 'app'
 
 export interface IApiKey {
+  id?: string,
   owner: string,
   owner_type: string,
   key: string,
+  key_prefix?: string,
   name: string,
   app_id: string,
   type: IApiKeyType,
+  created?: string,
 }
 
 export interface IFileStoreBreadcrumb {

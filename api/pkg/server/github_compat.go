@@ -181,7 +181,7 @@ func compatCredentialRejection(user *types.User, desktop *desktopKey) string {
 	switch {
 	case isRunner(user):
 		return errRunnerTokenNotAccepted
-	case user.AppID != "":
+	case user.APIKeyType == types.APIkeytypeApp || user.AppID != "":
 		return "App API keys cannot use the GitHub API"
 	case user.APIKeyType == types.APIkeytypeEmbed, user.APIKeyType == types.APIkeytypeBotInstance:
 		return "This API key type cannot use the GitHub API"

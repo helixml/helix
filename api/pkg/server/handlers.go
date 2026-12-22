@@ -912,21 +912,6 @@ func (apiServer *HelixAPIServer) adminMintUserAPIKey(_ http.ResponseWriter, req 
 		return nil, system.NewHTTPError500("failed to get user: " + err.Error())
 	}
 
-	// Idempotent per (user, name): an orchestrator mints on every login, and a
-	// fresh key each time would leave a pile of live credentials behind.
-	existing, err := apiServer.Store.ListAPIKeys(ctx, &store.ListAPIKeysQuery{
-		Owner:     targetUserID,
-		OwnerType: types.OwnerTypeUser,
-	})
-	if err != nil {
-		return nil, system.NewHTTPError500("failed to list API keys: " + err.Error())
-	}
-	for _, key := range existing {
-		if key.Name == name {
-			return key, nil
-		}
-	}
-
 	// Via the controller, not the store: it generates the key material and stamps
 	// the owner from the user passed in. Going straight to the store leaves Key
 	// empty, which it rejects with "key not specified".
@@ -937,7 +922,7 @@ func (apiServer *HelixAPIServer) adminMintUserAPIKey(_ http.ResponseWriter, req 
 	// untrusted public page without shipping a real credential to the visitor.
 	//
 	// Callers make the key name scope-unique (it encodes the ids), so the
-	// idempotency check above already prevents a stale-scope key being reused.
+	// idempotency check below already prevents a stale-scope key being reused.
 	keyType := types.APIkeytypeAPI
 	specTaskID := req.URL.Query().Get("spec_task_id")
 	sessionID := req.URL.Query().Get("session_id")
@@ -959,11 +944,30 @@ func (apiServer *HelixAPIServer) adminMintUserAPIKey(_ http.ResponseWriter, req 
 	}
 	// interactive=true: the embed may also drive its session's desktop. Only for
 	// an embed key, and only with a session to drive. Callers put "interactive"
-	// in the key name so the (user, name) idempotency above never hands a
+	// in the key name so the (user, name) idempotency below never hands a
 	// read-only key back for an interactive request or the reverse.
 	interactive := req.URL.Query().Get("interactive") == "true"
 	if interactive && (keyType != types.APIkeytypeEmbed || sessionID == "") {
 		return nil, system.NewHTTPError400("interactive=true needs type=embed and a session_id: it lets the key drive that session's desktop")
+	}
+
+	// Idempotent per (user, name, scope): an orchestrator mints on every login,
+	// and a fresh key each time would leave a pile of live credentials behind.
+	// Only an unhashed key matches: a hashed row's secret is gone, so returning
+	// it would hand the caller a digest instead of a usable key.
+	existing, err := apiServer.Store.ListAPIKeys(ctx, &store.ListAPIKeysQuery{
+		Owner:     targetUserID,
+		OwnerType: types.OwnerTypeUser,
+	})
+	if err != nil {
+		return nil, system.NewHTTPError500("failed to list API keys: " + err.Error())
+	}
+	for _, key := range existing {
+		if key.Name == name && !types.IsHashedAPIKey(key.Key) &&
+			key.Type == keyType && key.SpecTaskID == specTaskID && key.SessionID == sessionID &&
+			key.EmbedInteractive == interactive && key.OrganizationID == "" && key.ProjectID == "" {
+			return sanitizeAPIKeyForResponse(key, false), nil
+		}
 	}
 
 	created, err := apiServer.Controller.CreateAPIKey(ctx, targetUser, &types.ApiKey{
@@ -1145,6 +1149,10 @@ func (apiServer *HelixAPIServer) createAPIKey(_ http.ResponseWriter, req *http.R
 	user := getRequestUser(req)
 	ctx := req.Context()
 
+	if isAgentScopedAPIKeyCaller(user) {
+		return "", system.NewHTTPError403("a project- or session-scoped API key cannot manage API keys; use a personal API key or sign in")
+	}
+
 	body, err := io.ReadAll(req.Body)
 	if err != nil {
 		return "", err
@@ -1245,23 +1253,43 @@ func isScopedAPIKeyCaller(user *types.User) bool {
 		(user.APIKeyType != types.APIkeytypeAPI && user.APIKeyType != types.APIkeytypeNone)
 }
 
-// redactAPIKeysForScopedCaller strips the secret from every key a scoped
-// caller could use to widen its access. App, embed and bot-instance keys are
-// confined by the auth middleware, so they are returned as they are; any
-// other key (personal, org, project or session) is reduced to its prefix,
-// except the key the caller is presenting.
-func redactAPIKeysForScopedCaller(user *types.User, keys []*types.ApiKey) []*types.ApiKey {
-	if !isScopedAPIKeyCaller(user) {
-		return keys
+// isAgentScopedAPIKeyCaller reports whether the caller's key belongs to an
+// agent (project, session, spec task or task-confined key). Such a key is
+// never allowed to manage API keys.
+func isAgentScopedAPIKeyCaller(user *types.User) bool {
+	if user == nil {
+		return false
 	}
+	return user.ProjectID != "" || user.SessionID != "" || user.SpecTaskID != "" || user.TaskConfined
+}
+
+// sanitizeAPIKeyForResponse returns a copy safe to send to a caller: it always
+// carries the derived ID and display prefix, never exposes a stored hash, and
+// with redactSecret replaces the secret with its prefix.
+func sanitizeAPIKeyForResponse(key *types.ApiKey, redactSecret bool) *types.ApiKey {
+	out := *key
+	prefix := key.KeyPrefix
+	if prefix == "" && !types.IsHashedAPIKey(key.Key) {
+		prefix = types.APIKeyVisiblePrefix(key.Key)
+	}
+	out.ID = types.APIKeyID(key.Key)
+	out.KeyPrefix = prefix
+	if types.IsHashedAPIKey(out.Key) || redactSecret {
+		out.Key = prefix
+	}
+	return &out
+}
+
+// redactAPIKeysForScopedCaller strips the secret from every key a scoped
+// caller could use to widen its access. Every key other than the one the
+// caller is presenting is reduced to its prefix, whatever its type, and a
+// stored hash is never returned to any caller.
+func redactAPIKeysForScopedCaller(user *types.User, keys []*types.ApiKey) []*types.ApiKey {
+	scoped := isScopedAPIKeyCaller(user)
 	out := make([]*types.ApiKey, 0, len(keys))
 	for _, key := range keys {
-		if key.Type == types.APIkeytypeAPI && key.Key != user.Token {
-			redacted := *key
-			redacted.Key = key.Summary().KeyPrefix
-			key = &redacted
-		}
-		out = append(out, key)
+		redact := scoped && (user == nil || key.Key != user.Token)
+		out = append(out, sanitizeAPIKeyForResponse(key, redact))
 	}
 	return out
 }
@@ -1281,13 +1309,44 @@ func containsType(keyType string, typesParam string) bool {
 }
 
 func isPersonalAPIKey(key *types.ApiKey) bool {
-	if key == nil || key.Type != types.APIkeytypeAPI {
+	return key.IsPersonal()
+}
+
+// orgScopedKeyKeyInScope reports whether key is within an org-scoped caller's
+// organization: either its own org label matches, or it is an app key whose
+// app is authorized in that organization. preauthorizedAppID is an app the
+// caller already authorized for this request.
+func (apiServer *HelixAPIServer) orgScopedKeyKeyInScope(ctx context.Context, user *types.User, key *types.ApiKey, apps map[string]*types.App, preauthorizedAppID string) bool {
+	if key == nil || user == nil {
 		return false
 	}
-	if key.AppID != nil && key.AppID.Valid && key.AppID.String != "" {
+	if key.OrganizationID != "" && key.OrganizationID == user.OrganizationID {
+		return true
+	}
+	if key.Type != types.APIkeytypeApp && (key.AppID == nil || !key.AppID.Valid || key.AppID.String == "") {
 		return false
 	}
-	return key.OrganizationID == "" && key.ProjectID == "" && key.SpecTaskID == "" && key.SessionID == ""
+	if key.AppID == nil || !key.AppID.Valid || key.AppID.String == "" {
+		return false
+	}
+	appID := key.AppID.String
+	app, ok := apps[appID]
+	if !ok {
+		loaded, err := apiServer.Store.GetApp(ctx, appID)
+		if err != nil || loaded == nil {
+			apps[appID] = nil
+			return false
+		}
+		app = loaded
+		apps[appID] = app
+	}
+	if app == nil || app.OrganizationID != user.OrganizationID {
+		return false
+	}
+	if preauthorizedAppID != "" && appID == preauthorizedAppID {
+		return true
+	}
+	return apiServer.authorizeUserToApp(ctx, user, app, types.ActionGet) == nil
 }
 
 // getAPIKeys godoc
@@ -1303,10 +1362,33 @@ func (apiServer *HelixAPIServer) getAPIKeys(_ http.ResponseWriter, req *http.Req
 	user := getRequestUser(req)
 	ctx := req.Context()
 
+	if isAgentScopedAPIKeyCaller(user) {
+		return nil, system.NewHTTPError403("a project- or session-scoped API key cannot list API keys; use a personal API key or sign in")
+	}
+
 	typesParam := req.URL.Query().Get("types")
 	appIDParam := req.URL.Query().Get("app_id")
 	if typesParam == "" && appIDParam == "" && isScopedAPIKeyCaller(user) {
 		return nil, system.NewHTTPError403("a scoped API key cannot read the personal API key; use a personal API key or sign in")
+	}
+
+	orgScoped := isOrgScopedAPIKey(user)
+	appCache := map[string]*types.App{}
+	if orgScoped && appIDParam != "" {
+		app, err := apiServer.Store.GetApp(ctx, appIDParam)
+		if err != nil {
+			if errors.Is(err, store.ErrNotFound) {
+				return nil, system.NewHTTPError404("app not found")
+			}
+			return nil, err
+		}
+		if app == nil || app.OrganizationID != user.OrganizationID {
+			return nil, system.NewHTTPError404("app not found")
+		}
+		if err := apiServer.authorizeUserToApp(ctx, user, app, types.ActionGet); err != nil {
+			return nil, system.NewHTTPError404("app not found")
+		}
+		appCache[appIDParam] = app
 	}
 
 	apiKeys, err := apiServer.Controller.GetAPIKeys(ctx, user)
@@ -1322,7 +1404,7 @@ func (apiServer *HelixAPIServer) getAPIKeys(_ http.ResponseWriter, req *http.Req
 			}
 		}
 		if latest != nil {
-			return []*types.ApiKey{latest}, nil
+			return redactAPIKeysForScopedCaller(user, []*types.ApiKey{latest}), nil
 		}
 
 		createdKey, err := apiServer.Controller.CreateAPIKey(ctx, user, &types.ApiKey{
@@ -1332,20 +1414,19 @@ func (apiServer *HelixAPIServer) getAPIKeys(_ http.ResponseWriter, req *http.Req
 		if err != nil {
 			return nil, err
 		}
-		return []*types.ApiKey{createdKey}, nil
+		return redactAPIKeysForScopedCaller(user, []*types.ApiKey{createdKey}), nil
 	}
 
-	includeAllTypes := false
-	if typesParam == "all" {
-		includeAllTypes = true
-	}
-
+	includeAllTypes := typesParam == "all"
 	filteredAPIKeys := []*types.ApiKey{}
 	for _, key := range apiKeys {
-		if !includeAllTypes && !containsType(string(key.Type), typesParam) {
+		if typesParam != "" && !includeAllTypes && !containsType(string(key.Type), typesParam) {
 			continue
 		}
-		if appIDParam != "" && (!key.AppID.Valid || key.AppID.String != appIDParam) {
+		if appIDParam != "" && (key.AppID == nil || !key.AppID.Valid || key.AppID.String != appIDParam) {
+			continue
+		}
+		if orgScoped && !apiServer.orgScopedKeyKeyInScope(ctx, user, key, appCache, appIDParam) {
 			continue
 		}
 		filteredAPIKeys = append(filteredAPIKeys, key)
@@ -1356,18 +1437,60 @@ func (apiServer *HelixAPIServer) getAPIKeys(_ http.ResponseWriter, req *http.Req
 
 // deleteAPIKey godoc
 // @Summary Delete an API key
-// @Description Delete an API key
+// @Description Delete an API key by its ID or secret
 // @Tags    api-keys
-// @Param key query string true "API key to delete"
+// @Param key query string true "API key ID or secret to delete"
 // @Success 200 {string} string "API key"
 // @Router /api/v1/api_keys [delete]
 func (apiServer *HelixAPIServer) deleteAPIKey(_ http.ResponseWriter, req *http.Request) (string, error) {
 	user := getRequestUser(req)
 	ctx := req.Context()
 
+	if user == nil || user.ID == "" {
+		return "", system.NewHTTPError401("unauthorized")
+	}
+	if isAgentScopedAPIKeyCaller(user) {
+		return "", system.NewHTTPError403("a project- or session-scoped API key cannot delete API keys; use a personal API key or sign in")
+	}
+	if isScopedAPIKeyCaller(user) && !isOrgScopedAPIKey(user) {
+		return "", system.NewHTTPError403("a scoped API key cannot delete API keys; use a personal or organization API key")
+	}
+
 	apiKey := req.URL.Query().Get("key")
-	err := apiServer.Controller.DeleteAPIKey(ctx, user, apiKey)
+	if apiKey == "" {
+		return "", system.NewHTTPError400("key is required")
+	}
+
+	// A caller can name a key by its non-secret ID or by its secret. Both resolve
+	// to the same ID, so lookup only ever walks the caller's own keys.
+	keyID := apiKey
+	if !types.IsAPIKeyID(keyID) {
+		keyID = types.APIKeyID(apiKey)
+	}
+	keys, err := apiServer.Store.ListAPIKeys(ctx, &store.ListAPIKeysQuery{
+		Owner:     user.ID,
+		OwnerType: user.Type,
+	})
 	if err != nil {
+		return "", err
+	}
+	var target *types.ApiKey
+	for _, key := range keys {
+		if types.APIKeyID(key.Key) == keyID {
+			target = key
+			break
+		}
+	}
+	if target == nil || target.Owner != user.ID || target.OwnerType != user.Type {
+		return "", system.NewHTTPError404("api key not found")
+	}
+
+	if isOrgScopedAPIKey(user) &&
+		!apiServer.orgScopedKeyKeyInScope(ctx, user, target, map[string]*types.App{}, "") {
+		return "", system.NewHTTPError403("this organization API key can only delete keys in its organization")
+	}
+
+	if err := apiServer.Store.DeleteAPIKey(ctx, target.Key); err != nil {
 		return "", err
 	}
 	return apiKey, nil
@@ -1392,7 +1515,16 @@ func (apiServer *HelixAPIServer) checkAPIKey(_ http.ResponseWriter, req *http.Re
 	if user == nil || (key.Owner != user.ID && !isAdmin(user)) {
 		return nil, system.NewHTTPError404("api key not found")
 	}
-	return key, nil
+	if isScopedAPIKeyCaller(user) {
+		if isOrgScopedAPIKey(user) {
+			if !apiServer.orgScopedKeyKeyInScope(ctx, user, key, map[string]*types.App{}, "") {
+				return nil, system.NewHTTPError404("api key not found")
+			}
+		} else if user.Token == "" || types.APIKeyID(key.Key) != types.APIKeyID(user.Token) {
+			return nil, system.NewHTTPError404("api key not found")
+		}
+	}
+	return sanitizeAPIKeyForResponse(key, false), nil
 }
 
 // frontendLicenseInfo is the licence block of /api/v1/status. Who holds the

@@ -234,15 +234,11 @@ func (auth *authMiddleware) getUserFromToken(ctx context.Context, token string) 
 		user.APIKeyName = apiKey.Name
 		user.ID = apiKey.Owner
 		user.Type = apiKey.OwnerType
-		// An org-labelled key is scoped to its organization: the bearer acts as
-		// the key owner within that org (membership rules apply) and must not
-		// inherit the owner's global admin — otherwise a global admin's org key
-		// would reach every organization and admin endpoint. dbUser carries the
-		// owner's Admin flag, so it must be cleared here, not just not set.
-		// Keys minted for a project or a session (sandbox agents) are
-		// confined the same way: admin would bypass that confinement.
-		user.Admin = apiKey.OrganizationID == "" && apiKey.ProjectID == "" && apiKey.SessionID == "" &&
-			auth.isAdminWithContext(ctx, user.ID)
+		// Only a personal key carries its owner's global admin. Any scoped key
+		// (org, project, spec task, session, app or non-api type) must not
+		// inherit it — admin would bypass the key's confinement. dbUser carries
+		// the owner's Admin flag, so it must be cleared here, not just not set.
+		user.Admin = apiKey.IsPersonal() && auth.isAdminWithContext(ctx, user.ID)
 		if apiKey.AppID != nil && apiKey.AppID.Valid {
 			user.AppID = apiKey.AppID.String
 		}
@@ -418,7 +414,7 @@ func (auth *authMiddleware) extractMiddleware(next http.Handler) http.Handler {
 		}
 
 		// If app API key, check if the path is in the allowed list
-		if user.AppID != "" {
+		if user.APIKeyType == types.APIkeytypeApp || user.AppID != "" {
 			if _, ok := AppAPIKeyPaths[r.URL.Path]; !ok {
 				http.Error(w, ErrAppAPIKeyPathNotAllowed.Error(), http.StatusForbidden)
 				return
@@ -524,7 +520,7 @@ func (auth *authMiddleware) auth(f http.HandlerFunc) http.HandlerFunc {
 			return
 		}
 
-		if user.AppID != "" {
+		if user.APIKeyType == types.APIkeytypeApp || user.AppID != "" {
 			if _, ok := AppAPIKeyPaths[r.URL.Path]; !ok {
 				http.Error(w, ErrAppAPIKeyPathNotAllowed.Error(), http.StatusForbidden)
 				return

@@ -463,9 +463,9 @@ func callerOwns(user *types.User, ownerID, orgID string) bool {
 }
 
 // isAgentScopedKey reports whether the caller authenticated with a key minted
-// for a project or a session, as handed to sandbox agents.
+// for a project, session or spec task, as handed to sandbox agents.
 func isAgentScopedKey(user *types.User) bool {
-	return user != nil && (user.ProjectID != "" || user.SessionID != "")
+	return user != nil && (user.ProjectID != "" || user.SessionID != "" || user.SpecTaskID != "" || user.TaskConfined)
 }
 
 // errAgentKeyDecision is returned when a project- or session-scoped key tries

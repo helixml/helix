@@ -6,6 +6,11 @@ import Grid from '@mui/material/Grid'
 import ChatOutlinedIcon from '@mui/icons-material/ChatOutlined'
 
 import Typography from '@mui/material/Typography'
+import Alert from '@mui/material/Alert'
+import Dialog from '@mui/material/Dialog'
+import DialogActions from '@mui/material/DialogActions'
+import DialogContent from '@mui/material/DialogContent'
+import DialogTitle from '@mui/material/DialogTitle'
 
 
 import AppSettings from '../components/app/AppSettings'
@@ -14,6 +19,7 @@ import AppearanceSettings from '../components/app/AppearanceSettings'
 import Page from '../components/system/Page'
 import AccessDenied from '../components/system/AccessDenied'
 import DeleteConfirmWindow from '../components/widgets/DeleteConfirmWindow'
+import MarkdownCodeBlock from '../components/session/MarkdownCodeBlock'
 import SavingToast from '../components/widgets/SavingToast'
 import useAccount from '../hooks/useAccount'
 import useApi from '../hooks/useApi'
@@ -83,6 +89,7 @@ const App: FC = () => {
   const lightTheme = useLightTheme()
 
   const [deletingAPIKey, setDeletingAPIKey] = useState('')
+  const [createdAPIKey, setCreatedAPIKey] = useState('')
   const [isAccessDenied, setIsAccessDenied] = useState(false)
 
   const [searchParams, setSearchParams] = useState(() => new URLSearchParams(window.location.search));
@@ -128,6 +135,13 @@ const App: FC = () => {
 
   const isReadOnly = appTools.isReadOnly || !appTools.isSafeToSave
   const appIsFocusedAgent = usesFocusedAgentDetails(appTools.app)
+
+  const handleAddAPIKey = async () => {
+    const created = await account.addAppAPIKey(appTools.id)
+    if (created) {
+      setCreatedAPIKey(created)
+    }
+  }
 
   const openChat = () => {
     if (!linkedOrgAgent?.id) {
@@ -422,7 +436,7 @@ const App: FC = () => {
                           <Box sx={{ display: tabValue === 'apikeys' ? 'block' : 'none' }}>
                             <APIKeysSection
                               apiKeys={account.appApiKeys}
-                              onAddAPIKey={() => account.addAppAPIKey(appTools.id)}
+                              onAddAPIKey={handleAddAPIKey}
                               onDeleteKey={(key) => setDeletingAPIKey(key)}
                               allowedDomains={appTools.flatApp?.allowedDomains || []}
                               setAllowedDomains={(allowedDomains) => appTools.saveFlatApp({ allowedDomains })}
@@ -432,7 +446,7 @@ const App: FC = () => {
                         </Box>
                       </Grid>
                       {tabValue === 'apikeys' ? (
-                        <CodeExamples apiKey={account.appApiKeys[0]?.key || ''} />
+                        <CodeExamples apiKey={createdAPIKey || '<YOUR_API_KEY>'} />
                       ) : appTools.flatApp?.default_agent_type === AGENT_TYPE_ZED_EXTERNAL ? null : (
                         <PreviewPanel
                           appId={appTools.id}
@@ -468,6 +482,34 @@ const App: FC = () => {
 
       {/* Toast notification for app saving */}
       <SavingToast isSaving={appTools.isAppSaving} />
+
+      <Dialog
+        open={Boolean(createdAPIKey)}
+        onClose={() => setCreatedAPIKey('')}
+        maxWidth="md"
+        fullWidth
+      >
+        <DialogTitle>API key created</DialogTitle>
+        <DialogContent>
+          <Alert severity="success" sx={{ mb: 2 }}>
+            Your app API key is ready. Copy it now: it will not be shown again. Treat it like a password and store it securely.
+          </Alert>
+          <Typography variant="subtitle1" fontWeight={600}>
+            Copy your API key
+          </Typography>
+          <Typography variant="body2" color="text.secondary">
+            Use the copy button in this code block, then paste the key into your application or secret manager.
+          </Typography>
+          <MarkdownCodeBlock language="text" defaultWrapped>
+            {createdAPIKey}
+          </MarkdownCodeBlock>
+        </DialogContent>
+        <DialogActions>
+          <Button onClick={() => setCreatedAPIKey('')} variant="contained">
+            Done
+          </Button>
+        </DialogActions>
+      </Dialog>
 
       {
         deletingAPIKey && (
