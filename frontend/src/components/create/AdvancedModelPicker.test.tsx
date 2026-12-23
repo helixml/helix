@@ -87,7 +87,7 @@ describe('AdvancedModelPicker', () => {
     expect(dialog.getByText('claude-opus-4-1')).toBeInTheDocument()
     fireEvent.click(dialog.getByRole('button', { name: 'Hide Legacy models' }))
 
-    fireEvent.change(dialog.getByPlaceholderText('Search models...'), { target: { value: 'gpt-4o' } })
+    fireEvent.change(dialog.getByPlaceholderText('Search models or providers...'), { target: { value: 'gpt-4o' } })
     expect(dialog.getByText('gpt-4o')).toBeInTheDocument()
   })
 

@@ -101,15 +101,17 @@ func (apiServer *HelixAPIServer) switchAgent(_ http.ResponseWriter, req *http.Re
 			fmt.Sprintf("session is paused (reason: %s); switch on its active descendant instead", session.Metadata.PausedReason))
 	}
 
-	// Reuse the fork target resolver — same (runtime, app) resolution logic.
-	targetRuntime, targetAppID, err := apiServer.resolveForkTarget(ctx, session, ForkSessionRequest{
+	// Reuse the fork target resolver — same (runtime, app, credentials) resolution logic.
+	target, httpErr := apiServer.resolveForkTarget(ctx, user, session, ForkSessionRequest{
 		HelixAppID:       body.HelixAppID,
 		CodeAgentRuntime: body.CodeAgentRuntime,
 	})
-	if err != nil {
-		return nil, system.NewHTTPError400(err.Error())
+	if httpErr != nil {
+		return nil, httpErr
 	}
-	if err := apiServer.validateOrgCodeAgentHarness(ctx, session.OrganizationID, targetRuntime, "", ""); err != nil {
+	targetRuntime := target.Runtime
+	targetAppID := target.AppID
+	if err := apiServer.validateOrgCodeAgentHarness(ctx, session.OrganizationID, target.Runtime, target.CredentialType, target.ProviderRef); err != nil {
 		return nil, system.NewHTTPError422(err.Error())
 	}
 

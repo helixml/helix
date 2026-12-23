@@ -14,8 +14,10 @@ export interface CodeAgentModelChoice {
 export interface CodeAgentModelCatalogue {
   claudeModels: CodeAgentModelChoice[]
   codexModels: CodeAgentModelChoice[]
+  antigravityModels: CodeAgentModelChoice[]
   defaultClaudeModel: string
   defaultCodexModel: string
+  defaultAntigravityModel: string
   /** Current-generation model ids per harness, best first. */
   currentModels: (runtime: TypesCodeAgentRuntime) => string[]
   /** Changes only when the served list does; use it in dependency arrays. */
@@ -52,12 +54,15 @@ export function codeAgentModelCatalogue(
 ): CodeAgentModelCatalogue {
   const claude = options(config, TypesCodeAgentRuntime.CodeAgentRuntimeClaudeCode)
   const codex = options(config, TypesCodeAgentRuntime.CodeAgentRuntimeCodexCLI)
+  const antigravity = options(config, TypesCodeAgentRuntime.CodeAgentRuntimeAntigravityCLI)
   return {
     version: JSON.stringify(config?.code_agent_models ?? {}),
     claudeModels: choices(claude),
     codexModels: choices(codex),
+    antigravityModels: choices(antigravity),
     defaultClaudeModel: claude[0]?.id || '',
     defaultCodexModel: codex[0]?.id || '',
+    defaultAntigravityModel: antigravity[0]?.id || '',
     currentModels: (runtime) =>
       options(config, runtime).filter((m) => m.current).map((m) => m.id || ''),
   }

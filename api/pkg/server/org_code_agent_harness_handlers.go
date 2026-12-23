@@ -209,6 +209,9 @@ func normalizeHarnessCredentialSources(update *types.OrgCodeAgentHarnessUpdate) 
 	}
 
 	if len(update.ProviderRefs) > 0 {
+		if !update.Runtime.SupportsAPIProviders() {
+			return fmt.Errorf("coding-agent runtime %q does not support API-provider mode", update.Runtime)
+		}
 		subscriptionEnabled := false
 		update.SubscriptionEnabled = &subscriptionEnabled
 	}
@@ -284,6 +287,9 @@ func (apiServer *HelixAPIServer) validateOrgCodeAgentHarness(
 			return fmt.Errorf("subscription credentials are not enabled for coding-agent runtime %q in this organization", runtime)
 		}
 		return nil
+	}
+	if !runtime.SupportsAPIProviders() {
+		return fmt.Errorf("coding-agent runtime %q requires subscription credentials", runtime)
 	}
 	if providerRef == "" {
 		return nil

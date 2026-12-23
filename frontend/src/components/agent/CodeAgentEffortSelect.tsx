@@ -4,6 +4,15 @@ import FormControl from '@mui/material/FormControl'
 import MenuItem from '@mui/material/MenuItem'
 import Select from '@mui/material/Select'
 import Typography from '@mui/material/Typography'
+import { ChevronDown } from 'lucide-react'
+
+const EffortChevron = (props: { className?: string }) => (
+  <ChevronDown
+    size={16}
+    className={props.className}
+    style={{ right: 10, opacity: 0.65, pointerEvents: 'none' }}
+  />
+)
 
 export type CodeAgentEffort = 'default' | 'low' | 'medium' | 'high' | 'xhigh' | 'max' | 'ultra'
 
@@ -32,6 +41,14 @@ export const CODEX_EFFORT_OPTIONS: ReadonlyArray<CodeAgentEffortOption> = [
   { value: 'ultra', label: 'Ultra', description: 'Deepest reasoning for supported models' },
 ]
 
+export const ANTIGRAVITY_EFFORT_OPTIONS: ReadonlyArray<CodeAgentEffortOption> = [
+  { value: 'default', label: 'Default', description: 'Use the model/runtime default' },
+  { value: 'low', label: 'Low', description: 'Faster responses with less reasoning' },
+  { value: 'medium', label: 'Medium', description: 'Balanced reasoning effort' },
+  { value: 'high', label: 'High', description: 'More thorough reasoning, usually slower' },
+  { value: 'xhigh', label: 'Extra High', description: 'Extra high reasoning depth for supported models' },
+]
+
 /**
  * Effort options for a code agent.
  *
@@ -51,7 +68,11 @@ export const getCodeAgentEffortOptions = (
   runtime: string,
   supportedEfforts?: readonly string[],
 ): ReadonlyArray<CodeAgentEffortOption> => {
-  const runtimeOptions = runtime === 'claude_code' ? CLAUDE_CODE_EFFORT_OPTIONS : CODEX_EFFORT_OPTIONS
+  const runtimeOptions = runtime === 'claude_code'
+    ? CLAUDE_CODE_EFFORT_OPTIONS
+    : runtime === 'antigravity_cli'
+      ? ANTIGRAVITY_EFFORT_OPTIONS
+      : CODEX_EFFORT_OPTIONS
   if (!supportedEfforts || supportedEfforts.length === 0) return runtimeOptions
 
   const supported = new Set(supportedEfforts.map((effort) => effort.toLowerCase()))
@@ -68,16 +89,48 @@ export const CodeAgentEffortSelect: FC<{
   value: string
   onChange: (value: CodeAgentEffort) => void
   disabled?: boolean
-}> = ({ options, value, onChange, disabled }) => (
-  <Box sx={{ minWidth: 170 }}>
-    <Typography variant="subtitle2" color="text.secondary" sx={{ mb: 1 }}>
+  fullWidth?: boolean
+}> = ({ options, value, onChange, disabled, fullWidth = false }) => (
+  <Box sx={{ minWidth: fullWidth ? 0 : 170, width: fullWidth ? '100%' : undefined }}>
+    <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mb: 0.75, fontWeight: 500 }}>
       Effort
     </Typography>
-    <FormControl fullWidth size="small">
+    <FormControl fullWidth size="small" variant="outlined">
       <Select
+        variant="outlined"
+        IconComponent={EffortChevron}
         value={value}
         disabled={disabled}
         onChange={(e) => onChange(e.target.value as CodeAgentEffort)}
+        sx={{
+          height: 40,
+          boxSizing: 'border-box',
+          fontSize: '0.875rem',
+          borderRadius: 1,
+          border: '1px solid',
+          borderColor: (theme) =>
+            theme.palette.mode === 'dark' ? 'rgba(255,255,255,0.16)' : 'rgba(0,0,0,0.2)',
+          '&:hover': {
+            borderColor: (theme) =>
+              theme.palette.mode === 'dark' ? 'rgba(255,255,255,0.28)' : 'rgba(0,0,0,0.38)',
+          },
+          '&.Mui-focused': {
+            borderColor: '#3b82f6',
+          },
+          '& fieldset': { border: 'none' },
+          '& .MuiSelect-select': {
+            display: 'flex',
+            alignItems: 'center',
+            height: '40px !important',
+            minHeight: 'unset !important',
+            boxSizing: 'border-box',
+            py: '0 !important',
+            pl: '12px !important',
+            pr: '34px !important',
+            color: 'text.primary',
+            lineHeight: 1.25,
+          },
+        }}
         renderValue={(selected) => options.find((option) => option.value === selected)?.label ?? selected}
       >
         {options.map((option) => (

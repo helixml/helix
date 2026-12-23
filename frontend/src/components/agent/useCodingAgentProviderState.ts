@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef } from 'react'
 import { useClaudeSubscriptions } from '../account/ClaudeSubscriptionConnect'
 import { useCodexSubscriptions } from '../../services/codexSubscriptionsService'
+import { useAntigravitySubscriptions } from '../../services/antigravitySubscriptionsService'
 import { useListProviders } from '../../services/providersService'
 import { CodingAgentFormValue } from './CodingAgentForm'
 
@@ -19,6 +20,7 @@ export function useCodingAgentProviderState(
   const { data: providerEndpoints } = useListProviders({ loadModels: false })
   const { data: claudeSubscriptions } = useClaudeSubscriptions()
   const { data: codexSubscriptions } = useCodexSubscriptions()
+  const { data: antigravitySubscriptions } = useAntigravitySubscriptions()
 
   const hasAnthropicProvider = useMemo(() => {
     if (!providerEndpoints) return false
@@ -27,6 +29,7 @@ export function useCodingAgentProviderState(
 
   const hasClaudeSubscription = (claudeSubscriptions?.length ?? 0) > 0
   const hasCodexSubscription = (codexSubscriptions?.length ?? 0) > 0
+  const hasAntigravitySubscription = antigravitySubscriptions?.some((sub) => sub.status === 'active') ?? false
 
   // Use a primitive so we stay within the "only primitives in deps" rule.
   const providerEndpointsLoaded = providerEndpoints !== undefined
@@ -46,5 +49,5 @@ export function useCodingAgentProviderState(
     }
   }, [autoSelectRuntime, hasAnthropicProvider, hasClaudeSubscription, providerEndpointsLoaded])
 
-  return { hasAnthropicProvider, hasClaudeSubscription, hasCodexSubscription }
+  return { hasAnthropicProvider, hasClaudeSubscription, hasCodexSubscription, hasAntigravitySubscription }
 }

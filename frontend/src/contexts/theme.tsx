@@ -329,6 +329,23 @@ export const ThemeProviderWrapper = ({ children }: { children: ReactNode }) => {
               display: 'flex',
               overflow: 'visible',
             },
+            sizeSmall: {
+              width: 32,
+              height: 18,
+              '& .MuiSwitch-switchBase': {
+                padding: 2,
+                '&.Mui-checked': {
+                  transform: 'translateX(14px)',
+                },
+              },
+              '& .MuiSwitch-thumb': {
+                width: 14,
+                height: 14,
+              },
+              '& .MuiSwitch-track': {
+                borderRadius: 9,
+              },
+            },
             switchBase: {
               padding: 3,
               color: '#fff',

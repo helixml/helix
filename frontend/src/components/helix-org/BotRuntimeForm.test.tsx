@@ -9,12 +9,21 @@ vi.mock('../account/ClaudeSubscriptionConnect', () => ({
 vi.mock('../../services/codexSubscriptionsService', () => ({
   useCodexSubscriptions: () => ({ data: [] }),
 }))
+vi.mock('../../services/antigravitySubscriptionsService', () => ({
+  useAntigravitySubscriptions: () => ({ data: [{ id: 'gsub_1', status: 'active' }] }),
+}))
+vi.mock('../../hooks/useCodeAgentModelCatalogue', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../hooks/useCodeAgentModelCatalogue')>()
+  const { testCodeAgentModels } = await import('../../hooks/useCodeAgentModelCatalogue.fixture')
+  const catalogue = actual.codeAgentModelCatalogue({ code_agent_models: testCodeAgentModels })
+  return { ...actual, useCodeAgentModelCatalogue: () => catalogue }
+})
 vi.mock('../../services/helixOrgService', () => ({
   useHelixModelsForProvider: vi.fn(),
   useHelixProviders: () => ({ data: [] }),
 }))
 vi.mock('../create/AdvancedModelPicker', () => ({
-  AdvancedModelPicker: () => null,
+  AdvancedModelPicker: () => <div data-testid="advanced-model-picker" />,
 }))
 vi.mock('../agent/CodeAgentEffortSelect', () => ({
   default: () => null,
@@ -48,5 +57,24 @@ describe('AgentConfigForm', () => {
       'Enable it under Organization Settings > Providers.',
     )
     expect(screen.getByRole('radio', { name: /Claude Subscription/ })).toBeDisabled()
+  })
+
+  it('shows Google Subscription and Antigravity models instead of API key picker', () => {
+    render(
+      <AgentConfigForm
+        value={{
+          runtime: 'antigravity_cli',
+          credentials: 'subscription',
+          provider: '',
+          model: 'antigravity-default',
+        }}
+        onChange={vi.fn()}
+      />,
+    )
+
+    expect(screen.getByText('Google subscription')).toBeInTheDocument()
+    expect(screen.queryByText(/API Key/)).not.toBeInTheDocument()
+    expect(screen.queryByTestId('advanced-model-picker')).not.toBeInTheDocument()
+    expect(screen.getByText('Gemini Neon (recommended)')).toBeInTheDocument()
   })
 })

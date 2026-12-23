@@ -6,24 +6,19 @@ import Typography from '@mui/material/Typography';
 import TextField from '@mui/material/TextField';
 import List from '@mui/material/List';
 import ListItem from '@mui/material/ListItem';
-import ListItemText from '@mui/material/ListItemText';
+import Stack from '@mui/material/Stack';
 import IconButton from '@mui/material/IconButton';
 import Avatar from '@mui/material/Avatar';
 import InputAdornment from '@mui/material/InputAdornment';
 import CircularProgress from '@mui/material/CircularProgress';
 import Button from '@mui/material/Button';
 import Tooltip from '@mui/material/Tooltip';
-import Chip from '@mui/material/Chip';
 import Switch from '@mui/material/Switch';
 import FormControlLabel from '@mui/material/FormControlLabel';
 import type { ButtonProps } from '@mui/material';
 import CloseIcon from '@mui/icons-material/Close';
-import SearchIcon from '@mui/icons-material/Search';
-import ArrowDropDownIcon from '@mui/icons-material/ArrowDropDown';
-import MemoryIcon from '@mui/icons-material/Memory';
 import StarIcon from '@mui/icons-material/Star';
-// import ImageIcon from '@mui/icons-material/Image';
-import { Image, Cog, Bot } from 'lucide-react';
+import { Image, Wrench, Bot, Search, Check, ChevronDown } from 'lucide-react';
 
 import { useListProviders } from '../../services/providersService';
 import { useGetUserTokenUsage } from '../../services/userService';
@@ -164,11 +159,33 @@ function fuzzySearch(query: string, models: ModelWithProvider[], modelType: stri
 // Helper function to format context length
 const formatContextLength = (length: number | undefined): string | null => {
   if (!length || length <= 0) return null;
+  if (length >= 1000000) {
+    const millions = Math.round((length / 1000000) * 10) / 10;
+    return `${millions}M`;
+  }
   if (length >= 1000) {
-    // Round up to the nearest thousand before dividing
-    return `${Math.ceil(length / 1000)}k`; 
+    return `${Math.ceil(length / 1000)}k`;
   }
   return length.toString();
+};
+
+const formatModelPricing = (pricing: TypesOpenAIModel['model_info'] extends infer M ? M extends { pricing?: infer P } ? P : never : never): string[] => {
+  if (!pricing) return [];
+  const fmt = (rate: string) => {
+    const val = parseFloat(rate) * 1_000_000;
+    if (!Number.isFinite(val)) return '';
+    return `$${val.toFixed(2)}`;
+  };
+  const parts: string[] = [];
+  if (pricing.prompt && pricing.completion) {
+    parts.push(`${fmt(pricing.prompt)} in / ${fmt(pricing.completion)} out per 1M`);
+  } else {
+    if (pricing.prompt) parts.push(`${fmt(pricing.prompt)}/M in`);
+    if (pricing.completion) parts.push(`${fmt(pricing.completion)}/M out`);
+  }
+  if (pricing.input_cache_read) parts.push(`${fmt(pricing.input_cache_read)} cache read`);
+  if (pricing.input_cache_write) parts.push(`${fmt(pricing.input_cache_write)} cache write`);
+  return parts;
 };
 
 const getShortModelName = (name: string, displayMode: 'full' | 'short'): string => {
@@ -432,13 +449,13 @@ export const AdvancedModelPicker: React.FC<AdvancedModelPickerProps> = ({
               variant="text"
               onClick={handleOpenDialog}
               disabled={disabled} // Disable button if picker is disabled
-              endIcon={<ArrowDropDownIcon />}
+              endIcon={<ChevronDown size={15} style={{ opacity: 0.72 }} />}
               sx={{
                 borderRadius: '8px',
                 color: lightTheme.textColor,
                 textTransform: 'none',
                 fontSize: '0.875rem',
-                padding: '4px 8px',
+                padding: '4px 10px',
                 height: '32px',
                 minWidth: 'auto',
                 maxWidth: buttonProps?.fullWidth ? 'none' : '200px',
@@ -446,11 +463,11 @@ export const AdvancedModelPicker: React.FC<AdvancedModelPickerProps> = ({
                 alignItems: 'center',
                 justifyContent: buttonProps?.fullWidth ? 'space-between' : undefined,
                 border: buttonVariant === 'outlined'
-                  ? `1px solid ${lightTheme.isLight ? 'rgba(0,0,0,0.2)' : '#353945'}`
+                  ? `1px solid ${lightTheme.isLight ? 'rgba(0,0,0,0.2)' : 'rgba(255,255,255,0.16)'}`
                   : 'none',
                 '&:hover': {
-                  backgroundColor: lightTheme.isLight ? 'rgba(0,0,0,0.04)' : '#23262F',
-                  borderColor: '#6366F1',
+                  backgroundColor: lightTheme.isLight ? 'rgba(0,0,0,0.04)' : 'rgba(255,255,255,0.04)',
+                  borderColor: lightTheme.isLight ? 'rgba(0,0,0,0.38)' : 'rgba(255,255,255,0.3)',
                 },
                 // More explicit styling for disabled state if needed
                 ...(disabled && {
@@ -480,96 +497,166 @@ export const AdvancedModelPicker: React.FC<AdvancedModelPickerProps> = ({
         </Tooltip>
       )}
 
-      <DarkDialog 
-        open={dialogOpen} 
+      <DarkDialog
+        open={dialogOpen}
         onClose={handleCloseDialog}
         maxWidth="sm"
         fullWidth
         PaperProps={{
           sx: {
-            height: '60vh',
-            maxHeight: 600,
-          }
+            m: { xs: 1.5, sm: 4 },
+            width: { xs: 'calc(100% - 24px)', sm: '100%' },
+            maxWidth: { xs: '100%', sm: 660 },
+            height: 'auto',
+            maxHeight: { xs: '82vh', sm: 620 },
+            borderRadius: 2,
+          },
         }}
       >
-        <DialogTitle sx={{ m: 0, p: 2, display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-          <Typography variant="h6" component="div" sx={{ color: lightTheme.textColor }}>Select Model</Typography>
+        <DialogTitle
+          sx={{
+            m: 0,
+            px: { xs: 2, sm: 2.5 },
+            py: 1.75,
+            display: 'flex',
+            justifyContent: 'space-between',
+            alignItems: 'flex-start',
+            gap: 1.5,
+          }}
+        >
+          <Box sx={{ minWidth: 0 }}>
+            <Typography
+              variant="subtitle1"
+              component="div"
+              sx={{ color: lightTheme.textColor, fontWeight: 600, lineHeight: 1.3 }}
+            >
+              Select model
+            </Typography>
+            {hint && (
+              <Typography
+                variant="caption"
+                sx={{ display: 'block', mt: 0.25, color: lightTheme.textColorFaded, fontSize: '0.8125rem' }}
+              >
+                {hint}
+              </Typography>
+            )}
+          </Box>
           <IconButton
             aria-label="close"
+            size="small"
             onClick={handleCloseDialog}
-            sx={{ color: lightTheme.textColorFaded }}
+            sx={{ color: lightTheme.textColorFaded, mt: -0.25, mr: -0.5 }}
           >
-            <CloseIcon />
+            <CloseIcon fontSize="small" />
           </IconButton>
         </DialogTitle>
 
-        <DialogContent 
-          dividers 
-          sx={{ 
-            p: 2, 
+        <DialogContent
+          dividers
+          sx={{
+            px: { xs: 2, sm: 2.5 },
+            py: 1.5,
             overflow: 'hidden',
-            display: 'flex', 
+            display: 'flex',
             flexDirection: 'column',
             ...lightTheme.scrollbar,
           }}
         >
-          {hint && (
-            <Typography
-              variant="body2"
-              sx={{ mb: 2, fontStyle: 'italic', color: lightTheme.textColorFaded }}
+          <Stack
+            direction={{ xs: 'column', sm: 'row' }}
+            spacing={1}
+            alignItems={{ xs: 'stretch', sm: 'center' }}
+            sx={{ mb: 1.5 }}
+          >
+            <TextField
+              fullWidth
+              size="small"
+              placeholder="Search models or providers..."
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              autoFocus
+              InputProps={{
+                sx: {
+                  height: 40,
+                  fontSize: '0.875rem',
+                  '& .MuiOutlinedInput-notchedOutline': {
+                    borderColor: lightTheme.isLight ? 'rgba(0,0,0,0.2)' : 'rgba(255,255,255,0.16)',
+                  },
+                  '&.Mui-focused .MuiOutlinedInput-notchedOutline': {
+                    borderColor: '#3b82f6',
+                    borderWidth: '1px',
+                  },
+                },
+                startAdornment: (
+                  <InputAdornment position="start">
+                    <Search size={16} style={{ opacity: 0.65 }} />
+                  </InputAdornment>
+                ),
+                endAdornment: isLoading ? (
+                  <InputAdornment position="end">
+                    <CircularProgress size={16} />
+                  </InputAdornment>
+                ) : null,
+              }}
+            />
+
+            <Box
+              sx={{
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: { xs: 'space-between', sm: 'flex-end' },
+                flexShrink: 0,
+              }}
             >
-              {hint}
-            </Typography>
-          )}
-          <TextField
-            fullWidth
-            placeholder="Search models..."
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            sx={{ mb: 1 }}
-            autoFocus
-            InputProps={{
-              startAdornment: (
-                <InputAdornment position="start">
-                  <SearchIcon color="action" />
-                </InputAdornment>
-              ),
-              endAdornment: isLoading ? (
-                <InputAdornment position="end">
-                  <CircularProgress size={20} />
-                </InputAdornment>
-              ) : null,
+              <Typography
+                variant="caption"
+                sx={{
+                  display: { xs: 'inline', sm: 'none' },
+                  color: lightTheme.textColorFaded,
+                  fontVariantNumeric: 'tabular-nums',
+                }}
+              >
+                {filteredModels.length} {filteredModels.length === 1 ? 'model' : 'models'}
+              </Typography>
+              <Tooltip title="Show only enabled models" placement="left">
+                <FormControlLabel
+                  control={
+                    <Switch
+                      checked={showOnlyEnabled}
+                      onChange={(e) => setShowOnlyEnabled(e.target.checked)}
+                      size="small"
+                    />
+                  }
+                  label={
+                    <Typography variant="caption" sx={{ whiteSpace: 'nowrap', color: lightTheme.textColorFaded }}>
+                      Enabled only
+                    </Typography>
+                  }
+                  sx={{
+                    m: 0,
+                    gap: 0.75,
+                    flexShrink: 0,
+                  }}
+                />
+              </Tooltip>
+            </Box>
+          </Stack>
+
+          <List
+            disablePadding
+            sx={{
+              ...lightTheme.scrollbar,
+              overflow: 'auto',
+              flexGrow: 1,
+              pr: 0,
+              overscrollBehavior: 'contain',
+              pb: 0.5,
             }}
-          />
-
-          <Box sx={{ display: 'flex', justifyContent: 'flex-end', mb: 1 }}>
-            <Tooltip title="Show only enabled models" placement="left">
-              <FormControlLabel
-                control={
-                  <Switch
-                    checked={showOnlyEnabled}
-                    onChange={(e) => setShowOnlyEnabled(e.target.checked)}
-                    size="small"
-                  />
-                }
-                label={<Typography variant="caption">Enabled models only</Typography>}
-                sx={{ mr: 0 }}
-              />
-            </Tooltip>
-          </Box>
-
-          <List sx={{ 
-            ...lightTheme.scrollbar,
-            overflow: 'auto',
-            flexGrow: 1,
-            paddingRight: '8px',
-            overscrollBehavior: 'contain',
-            paddingBottom: '8px',
-          }}>
+          >
             {isLoading && filteredModels.length === 0 && (
-               <Box sx={{ display: 'flex', justifyContent: 'center', p: 2 }}>
-                 <CircularProgress />
-               </Box>
+              <Box sx={{ display: 'flex', justifyContent: 'center', p: 3 }}>
+                <CircularProgress size={24} />
+              </Box>
             )}
             {!isLoading && displayedModels.map((model) => {
               if (!model) {
@@ -581,11 +668,27 @@ export const AdvancedModelPicker: React.FC<AdvancedModelPickerProps> = ({
                     aria-label={`${legacyModelsOpen ? 'Hide' : 'Show'} Legacy models`}
                     onClick={() => setLegacyModelsOpen((open) => !open)}
                     endIcon={(
-                      <ArrowDropDownIcon
-                        sx={{ transform: legacyModelsOpen ? 'rotate(180deg)' : undefined }}
+                      <ChevronDown
+                        size={16}
+                        style={{
+                          transform: legacyModelsOpen ? 'rotate(180deg)' : undefined,
+                          transition: 'transform 120ms ease',
+                        }}
                       />
                     )}
-                    sx={{ justifyContent: 'space-between', color: 'text.secondary', textTransform: 'none' }}
+                    sx={{
+                      justifyContent: 'space-between',
+                      color: 'text.secondary',
+                      textTransform: 'none',
+                      fontSize: '0.8125rem',
+                      px: 1.5,
+                      py: 1,
+                      mt: 1,
+                      pt: 1.25,
+                      borderTop: '1px solid',
+                      borderColor: lightTheme.isLight ? 'rgba(0,0,0,0.08)' : 'rgba(255,255,255,0.08)',
+                      borderRadius: 0,
+                    }}
                   >
                     Legacy models ({legacyModels.length})
                   </Button>
@@ -594,12 +697,20 @@ export const AdvancedModelPicker: React.FC<AdvancedModelPickerProps> = ({
               const formattedContextLength = formatContextLength(model.context_length);
               const isDisabled = !model.enabled;
               const isRecommended = recommendedModels.includes(model.id || '');
-
-              // Check if this is a global provider and monthly limit is reached
+              const isSelected = model.id === selectedModelId && !isModelDisabledForSelected(model);
               const isGlobalProvider = model.provider?.endpoint_type === 'global';
               const isGlobalProviderDisabled = isGlobalProvider && isMonthlyLimitReached;
               const isModelDisabled = Boolean(isDisabled || isGlobalProviderDisabled);
               const providerLabel = getProviderEndpointLabel(model.provider, org?.display_name || org?.name);
+              const hasVision = Boolean(model.model_info?.input_modalities?.includes(TypesModality.ModalityImage));
+              const hasTools = Boolean(model.model_info?.supported_parameters?.includes('tools'));
+              const pricingParts = !isModelDisabled && model.provider.billing_enabled
+                ? formatModelPricing(model.model_info?.pricing)
+                : [];
+
+              function isModelDisabledForSelected(candidate: ModelWithProvider) {
+                return Boolean(!candidate.enabled || (candidate.provider?.endpoint_type === 'global' && isMonthlyLimitReached));
+              }
 
               const listItemContent = (
                 <ListItem
@@ -607,162 +718,236 @@ export const AdvancedModelPicker: React.FC<AdvancedModelPickerProps> = ({
                   onClick={() => !isModelDisabled && model.id && handleSelectModel(providerRef(model.provider), model.id)}
                   disabled={isModelDisabled}
                   sx={{
+                    px: { xs: 1.25, sm: 1.5 },
+                    py: 1.25,
+                    borderRadius: 1.5,
+                    mb: 0.5,
+                    border: '1px solid',
+                    borderColor: isSelected
+                      ? (lightTheme.isLight ? 'rgba(14,116,144,0.35)' : 'rgba(255,255,255,0.16)')
+                      : 'transparent',
+                    backgroundColor: isSelected
+                      ? (lightTheme.isLight ? 'rgba(14,116,144,0.08)' : 'rgba(255,255,255,0.06)')
+                      : 'transparent',
                     '&:hover': {
                       backgroundColor: isModelDisabled
                         ? 'transparent'
-                        : (lightTheme.isLight ? 'rgba(0,0,0,0.04)' : '#23262F'),
+                        : isSelected
+                          ? (lightTheme.isLight ? 'rgba(14,116,144,0.12)' : 'rgba(255,255,255,0.08)')
+                          : (lightTheme.isLight ? 'rgba(0,0,0,0.04)' : 'rgba(255,255,255,0.04)'),
                     },
-                    borderRadius: 1,
-                    mb: 0.5,
-                    ...(model.id === selectedModelId && !isModelDisabled && {
-                      backgroundColor: lightTheme.isLight ? 'rgba(14,116,144,0.10)' : '#353945',
-                    }),
-                    display: 'flex',
-                    justifyContent: 'space-between',
-                    alignItems: 'center',
+                    display: { xs: 'flex', sm: 'grid' },
+                    flexDirection: { xs: 'column', sm: undefined },
+                    gridTemplateColumns: { sm: '28px minmax(0, 1fr) auto' },
+                    alignItems: { xs: 'stretch', sm: 'center' },
+                    columnGap: { sm: 1.5 },
+                    rowGap: { xs: 0.5, sm: 0 },
                     opacity: isModelDisabled ? 0.5 : 1,
                     cursor: isModelDisabled ? 'not-allowed' : 'pointer',
                   }}
                 >
-                  <Box sx={{ display: 'flex', alignItems: 'center', flexGrow: 1, overflow: 'hidden' }}>
-                    <Box sx={{ display: 'flex', flexDirection: 'column', alignItems: 'center', minWidth: 56, mr: 1 }}>
-                      <ProviderIcon provider={model.provider} />
-                      <Typography variant="caption" sx={{ color: lightTheme.textColorFaded, fontSize: '0.6rem', mt: 0.5, textAlign: 'center', lineHeight: 1.1 }}>
-                        {providerLabel}
-                      </Typography>
-                    </Box>
-                    <ListItemText
-                      primary={
-                        <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
-                          <Typography variant="body1" component="span" sx={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                            {model.id || 'Unnamed Model'}
+                  {/* Desktop Col 1: Uniform rounded provider tile */}
+                  <Box
+                    sx={{
+                      display: { xs: 'none', sm: 'flex' },
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      width: 28,
+                      height: 28,
+                      p: 0.6,
+                      borderRadius: 1,
+                      bgcolor: lightTheme.isLight ? 'rgba(0,0,0,0.04)' : 'rgba(255,255,255,0.06)',
+                      border: '1px solid',
+                      borderColor: lightTheme.isLight ? 'rgba(0,0,0,0.08)' : 'rgba(255,255,255,0.08)',
+                      overflow: 'hidden',
+                      flexShrink: 0,
+                    }}
+                  >
+                    <ProviderIcon provider={model.provider} size={16} />
+                  </Box>
+
+                  {/* Primary content (full width on phone, Col 2 on desktop) */}
+                  <Box sx={{ minWidth: 0, flex: 1 }}>
+                    <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 1 }}>
+                      <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, minWidth: 0, flex: 1 }}>
+                        <Box
+                          sx={{
+                            display: { xs: 'flex', sm: 'none' },
+                            alignItems: 'center',
+                            justifyContent: 'center',
+                            width: 22,
+                            height: 22,
+                            p: 0.45,
+                            borderRadius: 0.75,
+                            bgcolor: lightTheme.isLight ? 'rgba(0,0,0,0.04)' : 'rgba(255,255,255,0.06)',
+                            border: '1px solid',
+                            borderColor: lightTheme.isLight ? 'rgba(0,0,0,0.08)' : 'rgba(255,255,255,0.08)',
+                            overflow: 'hidden',
+                            flexShrink: 0,
+                          }}
+                        >
+                          <ProviderIcon provider={model.provider} size={13} />
+                        </Box>
+                        <Typography
+                          variant="body2"
+                          component="span"
+                          sx={{
+                            fontWeight: 600,
+                            fontSize: '0.875rem',
+                            color: isModelDisabled ? lightTheme.textColorFaded : lightTheme.textColor,
+                            overflow: 'hidden',
+                            textOverflow: 'ellipsis',
+                            whiteSpace: 'nowrap',
+                          }}
+                        >
+                          {model.id || 'Unnamed Model'}
+                        </Typography>
+                        {isRecommended && (
+                          <Tooltip title="Recommended model">
+                            <StarIcon sx={{ fontSize: 15, color: 'warning.main', flexShrink: 0 }} />
+                          </Tooltip>
+                        )}
+                      </Box>
+
+                      {/* Mobile context + reserved 18px active check slot on Row 1 */}
+                      <Box sx={{ display: { xs: 'inline-flex', sm: 'none' }, alignItems: 'center', gap: 0.75, flexShrink: 0 }}>
+                        {formattedContextLength && (
+                          <Typography
+                            variant="caption"
+                            sx={{
+                              color: lightTheme.isLight ? 'text.secondary' : '#a1a1aa',
+                              fontVariantNumeric: 'tabular-nums',
+                              fontSize: '0.75rem',
+                            }}
+                          >
+                            {formattedContextLength} ctx
                           </Typography>
-                          {isRecommended && (
-                            <Tooltip title="Recommended model">
-                              <StarIcon
-                                sx={{
-                                  fontSize: '1rem',
-                                  color: '#FFD700',
-                                  ml: 0.5,
-                                  verticalAlign: 'middle'
-                                }}
-                              />
+                        )}
+                        <Box sx={{ width: 18, display: 'flex', justifyContent: 'center', flexShrink: 0 }}>
+                          {isSelected && <Check size={15} style={{ color: '#3b82f6' }} />}
+                        </Box>
+                      </Box>
+                    </Box>
+
+                    <Typography
+                      variant="caption"
+                      component="div"
+                      sx={{
+                        color: lightTheme.textColorFaded,
+                        fontSize: '0.75rem',
+                        lineHeight: 1.35,
+                        mt: 0.25,
+                        display: '-webkit-box',
+                        WebkitLineClamp: 2,
+                        WebkitBoxOrient: 'vertical',
+                        overflow: 'hidden',
+                      }}
+                    >
+                      <Box component="span" sx={{ fontWeight: 500, color: lightTheme.isLight ? 'text.primary' : '#c4c4cc' }}>
+                        {providerLabel}
+                      </Box>
+                      {model.description ? ` · ${model.description}` : ''}
+                    </Typography>
+
+                    {(pricingParts.length > 0 || hasVision || hasTools) && (
+                      <Box
+                        sx={{
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'space-between',
+                          gap: 1,
+                          mt: 0.35,
+                          flexWrap: 'wrap',
+                        }}
+                      >
+                        {pricingParts.length > 0 ? (
+                          <Typography
+                            variant="caption"
+                            component="span"
+                            sx={{
+                              color: lightTheme.isLight ? 'text.primary' : '#d4d4d8',
+                              fontSize: '0.75rem',
+                              fontVariantNumeric: 'tabular-nums',
+                            }}
+                          >
+                            {pricingParts.join(' · ')}
+                          </Typography>
+                        ) : (
+                          <Box component="span" sx={{ display: { xs: 'inline-block', sm: 'none' } }} />
+                        )}
+
+                        {/* Mobile capability icons on Row 3 */}
+                        <Box sx={{ display: { xs: 'inline-flex', sm: 'none' }, alignItems: 'center', gap: 0.75, color: lightTheme.textColorFaded }}>
+                          {hasVision && (
+                            <Tooltip title="Supports vision">
+                              <Box component="span" sx={{ display: 'inline-flex' }} aria-label="Supports vision">
+                                <Image size={14} />
+                              </Box>
+                            </Tooltip>
+                          )}
+                          {hasTools && (
+                            <Tooltip title="Supports tool use">
+                              <Box component="span" sx={{ display: 'inline-flex' }} aria-label="Supports tool use">
+                                <Wrench size={14} />
+                              </Box>
                             </Tooltip>
                           )}
                         </Box>
-                      }
-                      secondary={
-                        <Box sx={{ display: 'flex', flexDirection: 'column', gap: 0.25 }}>
-                          {model.description && (
-                            <Typography
-                              variant="caption"
-                              component="span"
-                              sx={{
-                                color: lightTheme.textColorFaded,
-                                fontSize: '0.75rem',
-                                lineHeight: 1.2,
-                              }}
-                            >
-                              {model.description}
-                            </Typography>
-                          )}
-                          {!isModelDisabled && model.provider.billing_enabled && model.model_info?.pricing && (() => {
-                            const p = model.model_info.pricing;
-                            const parts: string[] = [];
-                            if (p.prompt) parts.push(`$${(parseFloat(p.prompt) * 1000000).toFixed(2)}/M input`);
-                            if (p.completion) parts.push(`$${(parseFloat(p.completion) * 1000000).toFixed(2)}/M output`);
-                            if (p.input_cache_read) parts.push(`$${(parseFloat(p.input_cache_read) * 1000000).toFixed(2)}/M cache read`);
-                            if (p.input_cache_write) parts.push(`$${(parseFloat(p.input_cache_write) * 1000000).toFixed(2)}/M cache write`);
-                            if (parts.length === 0) return null;
-                            return (
-                              <Typography variant="body2" component="span" sx={{ color: lightTheme.textColorFaded, fontSize: '0.75rem' }}>
-                                {parts.join(' | ')}
-                              </Typography>
-                            );
-                          })()}
-                        </Box>
-                      }
-                      primaryTypographyProps={{
-                        component: 'div',
-                        sx: {
-                          fontWeight: model.id === selectedModelId && !isModelDisabled ? 500 : 400,
-                          overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
-                          color: isModelDisabled ? lightTheme.textColorFaded : lightTheme.textColor,
-                        }
-                      }}
-                      secondaryTypographyProps={{ component: 'div' }}
-                      sx={{ mr: 1 }}
-                    />
+                      </Box>
+                    )}
                   </Box>
-                  {model.model_info?.input_modalities?.includes(TypesModality.ModalityImage) && (
-                    <Tooltip title="This model supports vision">
-                      <Chip
-                        icon={<Image size={16} />}
-                        size="small"
-                        variant="outlined"
-                        sx={{
-                          color: lightTheme.textColorFaded,
-                          borderColor: 'transparent',
-                          backgroundColor: 'transparent',
-                          mr: 1,
-                          '& .MuiChip-icon': {
-                             color: '#3B82F6',
-                             marginLeft: '4px',
-                             marginRight: '-4px',
-                          },
-                          '& .MuiChip-label': {
-                             paddingLeft: '4px',
-                          }
-                        }}
-                       />
-                    </Tooltip>
-                  )}
-                  {model.model_info?.supported_parameters?.includes("tools") && (
-                    <Tooltip title="This model supports tool use">
-                      <Chip
-                        icon={<Cog size={16} />}
-                        size="small"
-                        variant="outlined"
-                        sx={{
-                          color: lightTheme.textColorFaded,
-                          borderColor: 'transparent',
-                          backgroundColor: 'transparent',
-                          mr: 1,
-                          '& .MuiChip-icon': {
-                             color: '#8B5CF6',
-                             marginLeft: '4px',
-                             marginRight: '-4px',
-                          },
-                          '& .MuiChip-label': {
-                             paddingLeft: '4px',
-                          }
-                        }}
-                       />
-                    </Tooltip>
-                  )}
-                  {formattedContextLength && (
-                    <Tooltip title="Context Length">
-                      <Chip
-                        icon={<MemoryIcon sx={{ color: 'success.main' }} />}
-                        label={formattedContextLength}
-                        size="small"
-                        variant="outlined"
-                        sx={{
-                          color: lightTheme.textColorFaded,
-                          borderColor: 'transparent',
-                          backgroundColor: 'transparent',
-                          '& .MuiChip-icon': {
-                             color: '#10B981',
-                             marginLeft: '4px',
-                             marginRight: '-4px',
-                          },
-                          '& .MuiChip-label': {
-                             paddingLeft: '4px',
-                          }
-                        }}
-                       />
-                    </Tooltip>
-                  )}
+
+                  {/* Desktop Col 3: Fixed-slot monochrome capability icons + right-aligned tabular context + check slot */}
+                  <Box
+                    sx={{
+                      display: { xs: 'none', sm: 'grid' },
+                      gridTemplateColumns: '20px 20px minmax(64px, auto) 18px',
+                      alignItems: 'center',
+                      columnGap: 0.75,
+                      color: lightTheme.textColorFaded,
+                      flexShrink: 0,
+                    }}
+                  >
+                    <Box sx={{ display: 'flex', justifyContent: 'center' }}>
+                      {hasVision && (
+                        <Tooltip title="Supports vision">
+                          <Box component="span" sx={{ display: 'inline-flex', opacity: 0.85 }} aria-label="Supports vision">
+                            <Image size={15} />
+                          </Box>
+                        </Tooltip>
+                      )}
+                    </Box>
+                    <Box sx={{ display: 'flex', justifyContent: 'center' }}>
+                      {hasTools && (
+                        <Tooltip title="Supports tool use">
+                          <Box component="span" sx={{ display: 'inline-flex', opacity: 0.85 }} aria-label="Supports tool use">
+                            <Wrench size={15} />
+                          </Box>
+                        </Tooltip>
+                      )}
+                    </Box>
+                    <Box sx={{ display: 'flex', justifyContent: 'flex-end' }}>
+                      {formattedContextLength && (
+                        <Tooltip title="Context window">
+                          <Typography
+                            variant="caption"
+                            sx={{
+                              fontVariantNumeric: 'tabular-nums',
+                              color: lightTheme.isLight ? 'text.secondary' : '#a1a1aa',
+                              fontSize: '0.75rem',
+                              textAlign: 'right',
+                              whiteSpace: 'nowrap',
+                            }}
+                          >
+                            {formattedContextLength} ctx
+                          </Typography>
+                        </Tooltip>
+                      )}
+                    </Box>
+                    <Box sx={{ display: 'flex', justifyContent: 'center' }}>
+                      {isSelected && <Check size={15} style={{ color: '#3b82f6' }} />}
+                    </Box>
+                  </Box>
                 </ListItem>
               );
 

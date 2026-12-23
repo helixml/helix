@@ -78,29 +78,32 @@ const CodeAgentHarnessRow: FC<{
             },
           }}
         >
-          <Box component="span" sx={{ position: 'relative', display: 'flex', flexShrink: 0 }}>
+          <Box component="span" sx={{ display: 'flex', alignItems: 'center', justifyContent: 'center', width: 24, height: 24, flexShrink: 0 }}>
             <AgentHarness runtime={runtime} variant="short" size={22} showTooltip={false} />
-            <Box
-              component="span"
-              aria-hidden="true"
-              sx={{
-                position: 'absolute',
-                top: -3,
-                left: -4,
-                width: 7,
-                height: 7,
-                borderRadius: '50%',
-                bgcolor: HEALTH_COLOR[health],
-              }}
-            />
           </Box>
 
           <Box component="span" sx={{ minWidth: 0, flex: 1 }}>
             <Typography component="span" variant="body2" sx={{ display: 'block', fontWeight: 600 }}>
               {label}
             </Typography>
-            <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mt: 0.25 }}>
-              {status}
+            <Typography
+              component="span"
+              variant="caption"
+              color="text.secondary"
+              sx={{ display: 'inline-flex', alignItems: 'center', gap: 0.75, mt: 0.25, maxWidth: '100%' }}
+            >
+              <Box
+                component="span"
+                aria-hidden="true"
+                sx={{
+                  width: 7,
+                  height: 7,
+                  borderRadius: '50%',
+                  bgcolor: HEALTH_COLOR[health],
+                  flexShrink: 0,
+                }}
+              />
+              <Box component="span" sx={{ minWidth: 0 }}>{status}</Box>
             </Typography>
           </Box>
 
@@ -145,7 +148,19 @@ const CodeAgentHarnessRow: FC<{
       </Stack>
 
       <Collapse in={expanded} unmountOnExit>
-        <Box sx={{ pl: 4.75, pt: 1.5 }}>{children}</Box>
+        <Box
+          sx={{
+            mt: 1.5,
+            px: { xs: 1.5, sm: 2 },
+            py: 1.5,
+            borderRadius: 1.5,
+            bgcolor: (theme) => theme.palette.mode === 'dark' ? 'rgba(255,255,255,0.02)' : 'rgba(0,0,0,0.02)',
+            border: '1px solid',
+            borderColor: (theme) => theme.palette.mode === 'dark' ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.08)',
+          }}
+        >
+          {children}
+        </Box>
       </Collapse>
     </Box>
   )

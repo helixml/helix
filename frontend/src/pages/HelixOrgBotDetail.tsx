@@ -22,8 +22,6 @@ import Alert from '@mui/material/Alert'
 import Box from '@mui/material/Box'
 import Collapse from '@mui/material/Collapse'
 import DeleteSweepOutlinedIcon from '@mui/icons-material/DeleteSweepOutlined'
-import ExpandLessIcon from '@mui/icons-material/ExpandLess'
-import ExpandMoreIcon from '@mui/icons-material/ExpandMore'
 import Button from '@mui/material/Button'
 import Checkbox from '@mui/material/Checkbox'
 import Chip from '@mui/material/Chip'
@@ -47,17 +45,14 @@ import TextField from '@mui/material/TextField'
 import Typography from '@mui/material/Typography'
 import CheckBoxIcon from '@mui/icons-material/CheckBox'
 import CheckBoxOutlineBlankIcon from '@mui/icons-material/CheckBoxOutlineBlank'
-import DeleteOutlineIcon from '@mui/icons-material/DeleteOutline'
-import EditOutlinedIcon from '@mui/icons-material/EditOutlined'
-import MoreVertIcon from '@mui/icons-material/MoreVert'
-import OpenInNewIcon from '@mui/icons-material/OpenInNew'
 import PlayArrowIcon from '@mui/icons-material/PlayArrow'
 import RestartAltIcon from '@mui/icons-material/RestartAlt'
-import SaveIcon from '@mui/icons-material/Save'
 import SettingsBackupRestoreIcon from '@mui/icons-material/SettingsBackupRestore'
-import SmartToyOutlinedIcon from '@mui/icons-material/SmartToyOutlined'
 import StopIcon from '@mui/icons-material/Stop'
 import Tooltip from '@mui/material/Tooltip'
+import useMediaQuery from '@mui/material/useMediaQuery'
+import { useTheme } from '@mui/material/styles'
+import { Bot, ChevronDown, EllipsisVertical, ExternalLink, Pencil, Save, Trash2 } from 'lucide-react'
 import { useRouter as useRouter5 } from 'react-router5'
 
 import AgentRestartRequiredBanner from '../components/helix-org/AgentRestartRequiredBanner'
@@ -124,6 +119,8 @@ const HelixOrgBotDetail: FC = () => {
   })
   const updateBot = useUpdateBot()
   const activateAgent = useActivateBot()
+  const theme = useTheme()
+  const isCompactLayout = useMediaQuery(theme.breakpoints.down('md'))
   const stopAgent = useStopBotAgent()
   const restartAgent = useRestartBotAgent()
   const resetBot = useResetBot()
@@ -398,11 +395,12 @@ const HelixOrgBotDetail: FC = () => {
       topbarActions={(
         <Button
           variant="contained"
-          color="secondary"
+          color="primary"
           size="small"
-          startIcon={<SaveIcon />}
+          startIcon={<Save size={15} />}
           disabled={!canEdit || !dirty || updateBot.isPending}
           onClick={handleSave}
+          sx={{ textTransform: 'none' }}
         >
           {updateBot.isPending ? 'Saving…' : 'Save'}
         </Button>
@@ -423,14 +421,16 @@ const HelixOrgBotDetail: FC = () => {
                     configures; conversing with it belongs in the real chat. */}
                 <Box>
                   <Stack
-                    direction={{ xs: 'column', sm: 'row' }}
+                    direction="row"
                     justifyContent="space-between"
-                    alignItems={{ xs: 'flex-start', sm: 'center' }}
+                    alignItems="center"
                     spacing={1}
+                    flexWrap="wrap"
+                    useFlexGap
                   >
-                    <Stack direction="row" alignItems="baseline" spacing={1}>
-                      <SmartToyOutlinedIcon sx={{ alignSelf: 'center' }} />
-                      <Typography variant="h5">
+                    <Stack direction="row" alignItems="center" spacing={1} sx={{ minWidth: 0 }}>
+                      <Bot size={20} style={{ flexShrink: 0, opacity: 0.85 }} />
+                      <Typography variant="h5" sx={{ fontWeight: 600 }}>
                         {bot.name || bot.id}
                       </Typography>
                       {bot.name && (
@@ -439,15 +439,14 @@ const HelixOrgBotDetail: FC = () => {
                         </Typography>
                       )}
                     </Stack>
-                    <Stack direction="row" alignItems="center" spacing={1}>
+                    <Stack direction="row" alignItems="center" spacing={1} sx={{ ml: 'auto' }}>
                       <Tooltip title={botOnline ? 'Org bot sandbox online' : 'Org bot sandbox stopped'}>
                         <Box
                           sx={{
-                            width: 10,
-                            height: 10,
+                            width: 8,
+                            height: 8,
                             borderRadius: '50%',
                             backgroundColor: botOnline ? 'rgb(46, 160, 67)' : 'rgba(0,0,0,0.28)',
-                            boxShadow: botOnline ? '0 0 0 2px rgba(46,160,67,0.2)' : 'none',
                             flexShrink: 0,
                           }}
                         />
@@ -463,7 +462,7 @@ const HelixOrgBotDetail: FC = () => {
                       >
                         {(activateAgent.isPending || stopAgent.isPending || restartAgent.isPending)
                           ? <CircularProgress size={16} />
-                          : <MoreVertIcon />}
+                          : <EllipsisVertical size={17} />}
                       </IconButton>
                       <Menu
                         anchorEl={agentMenuEl}
@@ -543,8 +542,19 @@ const HelixOrgBotDetail: FC = () => {
                     size="small"
                     disabled={!canEdit}
                     helperText="Human-readable display label. The id stays fixed."
+                    FormHelperTextProps={{ sx: { mx: 0 } }}
                   />
                 </Box>
+
+                {agentID && isCompactLayout && (
+                  <Paper variant="outlined" sx={{ p: 2 }}>
+                    <AgentConfigForm
+                      value={runtimeConfig}
+                      showReasoningEffort
+                      onChange={(patch) => setRuntimeConfig((current) => ({ ...current, ...patch }))}
+                    />
+                  </Paper>
+                )}
 
                 <Box>
                   <Typography variant="subtitle2" sx={{ mb: 1 }}>Instructions</Typography>
@@ -581,6 +591,7 @@ const HelixOrgBotDetail: FC = () => {
                     multiple
                     disableCloseOnSelect
                     disabled={!canEdit}
+                    popupIcon={<ChevronDown size={16} style={{ opacity: 0.65 }} />}
                     options={projects}
                     value={projects.filter((project) => !!project.id && projectIDs.includes(project.id))}
                     onChange={(_e, value) => {
@@ -627,6 +638,7 @@ const HelixOrgBotDetail: FC = () => {
                         {...params}
                         placeholder="Select projects"
                         helperText="The org bot's own project is always allowed and is used when a tool omits project_id. Other projects must be selected here."
+                        FormHelperTextProps={{ sx: { mx: 0 } }}
                       />
                     )}
                   />
@@ -645,9 +657,14 @@ const HelixOrgBotDetail: FC = () => {
                         <Button
                           variant="outlined"
                           size="small"
-                          startIcon={<EditOutlinedIcon />}
+                          startIcon={<Pencil size={14} />}
                           disabled={!canEdit}
                           onClick={() => setEditingTools(true)}
+                          sx={{
+                            textTransform: 'none',
+                            color: 'text.primary',
+                            borderColor: (theme) => theme.palette.mode === 'dark' ? 'rgba(255,255,255,0.18)' : 'divider',
+                          }}
                         >
                           Edit tools
                         </Button>
@@ -680,13 +697,15 @@ const HelixOrgBotDetail: FC = () => {
 
                 <Box>
                   <FormControlLabel
+                    sx={{ ml: 0, gap: 1, alignItems: 'center' }}
                     control={
                       <Switch
+                        size="small"
                         checked={preserveContext}
                         onChange={(_e, checked) => setPreserveContext(checked)}
                       />
                     }
-                    label="Preserve context across triggers"
+                    label={<Typography variant="body2">Preserve context across triggers</Typography>}
                   />
                   <Typography variant="caption" color="text.secondary" sx={{ display: 'block' }}>
                     By default each trigger wipes the org bot's session so every turn
@@ -710,79 +729,100 @@ const HelixOrgBotDetail: FC = () => {
             <Grid item xs={12} md={4}>
               <Paper variant="outlined" sx={{ p: 2 }}>
                 <Stack spacing={2}>
-                  <Box>
-                    <Typography variant="caption" color="text.secondary">ID</Typography>
-                    <Typography variant="body2" sx={{ fontFamily: 'monospace' }}>{bot.id}</Typography>
-                  </Box>
-                  {(bot?.parent_ids ?? []).length > 0 && (
-                    <Box>
-                      <Typography variant="caption" color="text.secondary">Reports to</Typography>
-                      <Typography variant="body2" sx={{ fontFamily: 'monospace' }}>
-                        {(bot?.parent_ids ?? []).join(', ')}
-                      </Typography>
-                    </Box>
-                  )}
-                  {bot?.created_at && (
-                    <Box>
-                      <Typography variant="caption" color="text.secondary">Created</Typography>
-                      <Typography variant="body2">{new Date(bot.created_at).toLocaleString()}</Typography>
-                    </Box>
-                  )}
-                  {bot?.updated_at && (
-                    <Box>
-                      <Typography variant="caption" color="text.secondary">Updated</Typography>
-                      <Typography variant="body2">{new Date(bot.updated_at).toLocaleString()}</Typography>
-                    </Box>
-                  )}
-                  {projectID && (
-                    <Box>
-                      <Typography variant="caption" color="text.secondary" sx={{ display: 'block' }}>Project</Typography>
-                      {orgSlug ? (
-                        <Link
-                          href={router5.buildPath('org_project-specs', { org_id: orgSlug, id: projectID })}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          underline="hover"
-                          sx={{ fontFamily: 'monospace', fontSize: '0.7rem', display: 'inline-flex', alignItems: 'center', gap: 0.5, wordBreak: 'break-all' }}
-                        >
-                          {projectID}
-                          <OpenInNewIcon sx={{ fontSize: 14, flexShrink: 0 }} />
-                        </Link>
-                      ) : (
-                        <Typography variant="body2" sx={{ fontFamily: 'monospace', fontSize: '0.7rem', wordBreak: 'break-all' }}>{projectID}</Typography>
-                      )}
-                    </Box>
-                  )}
-                  {/* The legacy App link remains while bot execution is being
-                      detached from Apps. */}
-                  {agentID && orgSlug && (
-                    <Box>
-                      <Link
-                        href={router5.buildPath('org_agent', { org_id: orgSlug, app_id: agentID })}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        underline="hover"
-                        sx={{ fontSize: '0.8rem', display: 'inline-flex', alignItems: 'center', gap: 0.5 }}
-                      >
-                        Legacy App configuration
-                        <OpenInNewIcon sx={{ fontSize: 14, flexShrink: 0 }} />
-                      </Link>
-                    </Box>
-                  )}
-
-                  {/* Runtime / credentials / model / effort. Lives in the
-                      rail with the other agent-level controls rather than
-                      in the editing column, which is for the prompt. */}
-                  {agentID && (
+                  {/* Runtime / credentials / model / effort first in the desktop rail
+                      so primary configuration leads ahead of read-only metadata. */}
+                  {agentID && !isCompactLayout && (
                     <>
-                      <Divider />
                       <AgentConfigForm
                         value={runtimeConfig}
                         showReasoningEffort
                         onChange={(patch) => setRuntimeConfig((current) => ({ ...current, ...patch }))}
                       />
+                      <Divider />
                     </>
                   )}
+                  <Stack spacing={1}>
+                    <Stack direction="row" justifyContent="space-between" alignItems="baseline" spacing={1}>
+                      <Typography variant="caption" color="text.secondary" sx={{ flexShrink: 0 }}>ID</Typography>
+                      <Typography variant="caption" color="text.secondary" sx={{ fontFamily: 'monospace', color: 'text.primary', opacity: 0.82 }}>
+                        {bot.id}
+                      </Typography>
+                    </Stack>
+                    {(bot?.parent_ids ?? []).length > 0 && (
+                      <Stack direction="row" justifyContent="space-between" alignItems="baseline" spacing={1}>
+                        <Typography variant="caption" color="text.secondary" sx={{ flexShrink: 0 }}>Reports to</Typography>
+                        <Typography variant="caption" sx={{ fontFamily: 'monospace', color: 'text.secondary', textAlign: 'right' }}>
+                          {(bot?.parent_ids ?? []).join(', ')}
+                        </Typography>
+                      </Stack>
+                    )}
+                    {bot?.created_at && (
+                      <Stack direction="row" justifyContent="space-between" alignItems="baseline" spacing={1}>
+                        <Typography variant="caption" color="text.secondary" sx={{ flexShrink: 0 }}>Created</Typography>
+                        <Typography variant="caption" color="text.secondary" sx={{ fontVariantNumeric: 'tabular-nums', textAlign: 'right' }}>
+                          {new Date(bot.created_at).toLocaleString()}
+                        </Typography>
+                      </Stack>
+                    )}
+                    {bot?.updated_at && (
+                      <Stack direction="row" justifyContent="space-between" alignItems="baseline" spacing={1}>
+                        <Typography variant="caption" color="text.secondary" sx={{ flexShrink: 0 }}>Updated</Typography>
+                        <Typography variant="caption" color="text.secondary" sx={{ fontVariantNumeric: 'tabular-nums', textAlign: 'right' }}>
+                          {new Date(bot.updated_at).toLocaleString()}
+                        </Typography>
+                      </Stack>
+                    )}
+                    {projectID && (
+                      <Stack direction="row" justifyContent="space-between" alignItems="center" spacing={1}>
+                        <Typography variant="caption" color="text.secondary" sx={{ flexShrink: 0 }}>Project</Typography>
+                        {orgSlug ? (
+                          <Link
+                            href={router5.buildPath('org_project-specs', { org_id: orgSlug, id: projectID })}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            underline="hover"
+                            sx={{
+                              fontFamily: 'monospace',
+                              fontSize: '0.72rem',
+                              color: 'text.secondary',
+                              display: 'inline-flex',
+                              alignItems: 'center',
+                              gap: 0.5,
+                              minWidth: 0,
+                              overflow: 'hidden',
+                              textOverflow: 'ellipsis',
+                              whiteSpace: 'nowrap',
+                            }}
+                          >
+                            <Box component="span" sx={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                              {projectID}
+                            </Box>
+                            <ExternalLink size={12} style={{ flexShrink: 0 }} />
+                          </Link>
+                        ) : (
+                          <Typography variant="caption" color="text.secondary" sx={{ fontFamily: 'monospace', fontSize: '0.72rem', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                            {projectID}
+                          </Typography>
+                        )}
+                      </Stack>
+                    )}
+                    {/* The legacy App link remains while bot execution is being
+                        detached from Apps. */}
+                    {agentID && orgSlug && (
+                      <Box sx={{ pt: 0.25 }}>
+                        <Link
+                          href={router5.buildPath('org_agent', { org_id: orgSlug, app_id: agentID })}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          underline="hover"
+                          sx={{ fontSize: '0.75rem', color: 'text.secondary', display: 'inline-flex', alignItems: 'center', gap: 0.5 }}
+                        >
+                          Legacy App configuration
+                          <ExternalLink size={12} style={{ flexShrink: 0 }} />
+                        </Link>
+                      </Box>
+                    )}
+                  </Stack>
 
                   <Divider />
                   {defaultInstructions && (
@@ -792,6 +832,7 @@ const HelixOrgBotDetail: FC = () => {
                         startIcon={<SettingsBackupRestoreIcon />}
                         onClick={() => setConfirmingResetInstructions(true)}
                         disabled={!canEdit || updateBot.isPending}
+                        sx={{ textTransform: 'none' }}
                         fullWidth
                       >
                         Reset instructions
@@ -805,25 +846,17 @@ const HelixOrgBotDetail: FC = () => {
                     </>
                   )}
                   <Button
-                    variant="outlined"
-                    color="error"
-                    startIcon={<DeleteOutlineIcon />}
-                    onClick={() => setConfirmingDelete(true)}
-                    disabled={!canEdit || del.isPending}
-                    fullWidth
-                  >
-                    Delete org bot
-                  </Button>
-                  <Typography variant="caption" color="text.secondary">
-                    Deletes the org bot's runtime configuration and knowledge,
-                    tears down its Helix project, and drops its subscriptions
-                    and reporting lines.
-                  </Typography>
-                  <Divider />
-                  <Button
                     onClick={() => setAdvancedOpen((open) => !open)}
-                    endIcon={advancedOpen ? <ExpandLessIcon /> : <ExpandMoreIcon />}
-                    sx={{ justifyContent: 'space-between', color: 'text.secondary' }}
+                    endIcon={(
+                      <ChevronDown
+                        size={16}
+                        style={{
+                          transform: advancedOpen ? 'rotate(180deg)' : undefined,
+                          transition: 'transform 120ms ease',
+                        }}
+                      />
+                    )}
+                    sx={{ justifyContent: 'space-between', color: 'text.secondary', textTransform: 'none', px: 0 }}
                     aria-expanded={advancedOpen}
                     data-testid="bot-advanced-toggle"
                     fullWidth
@@ -833,7 +866,7 @@ const HelixOrgBotDetail: FC = () => {
                   <Collapse in={advancedOpen} unmountOnExit>
                     <Box
                       data-testid="bot-danger-zone"
-                      sx={{ border: 1, borderColor: 'error.main', borderRadius: 1, p: 1.5 }}
+                      sx={{ border: 1, borderColor: 'rgba(239, 68, 68, 0.35)', borderRadius: 1, p: 1.5 }}
                     >
                       <Typography variant="subtitle2" color="error" sx={{ mb: 1 }}>Danger zone</Typography>
                       <Button
@@ -842,6 +875,7 @@ const HelixOrgBotDetail: FC = () => {
                         startIcon={<DeleteSweepOutlinedIcon />}
                         onClick={() => setConfirmingReset(true)}
                         disabled={!canEdit || resetBot.isPending}
+                        sx={{ textTransform: 'none', borderColor: 'rgba(239, 68, 68, 0.45)' }}
                         fullWidth
                       >
                         Reset bot
@@ -855,6 +889,33 @@ const HelixOrgBotDetail: FC = () => {
                       </Typography>
                     </Box>
                   </Collapse>
+                  <Divider sx={{ mt: 1 }} />
+                  <Box sx={{ pt: 0.5 }}>
+                    <Button
+                      variant="outlined"
+                      color="error"
+                      size="small"
+                      startIcon={<Trash2 size={14} />}
+                      onClick={() => setConfirmingDelete(true)}
+                      disabled={!canEdit || del.isPending}
+                      sx={{
+                        textTransform: 'none',
+                        borderColor: 'rgba(248, 113, 113, 0.35)',
+                        color: '#f87171',
+                        '&:hover': {
+                          borderColor: '#ef4444',
+                          bgcolor: 'rgba(239, 68, 68, 0.08)',
+                        },
+                      }}
+                    >
+                      Delete org bot
+                    </Button>
+                    <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mt: 1 }}>
+                      Deletes the org bot's runtime configuration and knowledge,
+                      tears down its Helix project, and drops its subscriptions
+                      and reporting lines.
+                    </Typography>
+                  </Box>
                 </Stack>
               </Paper>
             </Grid>

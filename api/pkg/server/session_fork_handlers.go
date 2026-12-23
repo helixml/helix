@@ -18,6 +18,7 @@ import (
 
 	"github.com/gorilla/mux"
 	"github.com/helixml/helix/api/pkg/data"
+	external_agent "github.com/helixml/helix/api/pkg/external-agent"
 	"github.com/helixml/helix/api/pkg/system"
 	"github.com/helixml/helix/api/pkg/types"
 	"github.com/rs/zerolog/log"
@@ -97,11 +98,13 @@ func (apiServer *HelixAPIServer) forkSession(_ http.ResponseWriter, req *http.Re
 			fmt.Sprintf("source session is paused (reason: %s); fork from its active descendant instead", parent.Metadata.PausedReason))
 	}
 
-	targetRuntime, targetAppID, err := apiServer.resolveForkTarget(ctx, parent, body)
-	if err != nil {
-		return nil, system.NewHTTPError400(err.Error())
+	target, httpErr := apiServer.resolveForkTarget(ctx, user, parent, body)
+	if httpErr != nil {
+		return nil, httpErr
 	}
-	if err := apiServer.validateOrgCodeAgentHarness(ctx, parent.OrganizationID, targetRuntime, "", ""); err != nil {
+	targetRuntime := target.Runtime
+	targetAppID := target.AppID
+	if err := apiServer.validateOrgCodeAgentHarness(ctx, parent.OrganizationID, target.Runtime, target.CredentialType, target.ProviderRef); err != nil {
 		return nil, system.NewHTTPError422(err.Error())
 	}
 	// Reject the fork only when NOTHING about how the child runs would
@@ -168,45 +171,63 @@ func (apiServer *HelixAPIServer) forkSession(_ http.ResponseWriter, req *http.Re
 	return &ForkSessionResponse{NewSessionID: child.ID}, nil
 }
 
-// resolveForkTarget chooses the (runtime, app) pair the child session will
-// adopt. Precedence:
+type forkTarget struct {
+	Runtime        types.CodeAgentRuntime
+	AppID          string
+	CredentialType types.CodeAgentCredentialType
+	ProviderRef    string
+}
+
+// resolveForkTarget chooses the runtime, app, and credential source the child
+// or switched session will adopt. Precedence:
 //   - explicit body.CodeAgentRuntime wins (power-user shortcut)
 //   - body.HelixAppID is resolved to the app's zed_external assistant runtime
 //   - if neither is supplied, fall back to the parent's app (will hit the
 //     "already using <runtime>" 400 above — the user must change something)
 //
-// When HelixAppID is set we return it as targetAppID so the child can carry
+// When HelixAppID is set we return it as AppID so the child can carry
 // its own ParentApp linkage; otherwise we reuse the parent's ParentApp.
 func (apiServer *HelixAPIServer) resolveForkTarget(
 	ctx context.Context,
+	user *types.User,
 	parent *types.Session,
 	body ForkSessionRequest,
-) (types.CodeAgentRuntime, string, error) {
+) (forkTarget, *system.HTTPError) {
 	if parent.Metadata.SpecTaskID != "" {
 		if body.HelixAppID != "" || body.CodeAgentRuntime != "" {
-			return "", "", fmt.Errorf("SpecTask forks inherit code_agent_config; App and runtime overrides are not supported")
+			return forkTarget{}, system.NewHTTPError400("SpecTask forks inherit code_agent_config; App and runtime overrides are not supported")
 		}
 		task, err := apiServer.Store.GetSpecTask(ctx, parent.Metadata.SpecTaskID)
 		if err != nil {
-			return "", "", fmt.Errorf("failed to load SpecTask execution config: %w", err)
+			return forkTarget{}, system.NewHTTPError400(fmt.Sprintf("failed to load SpecTask execution config: %v", err))
 		}
 		config := task.ActiveCodeAgentConfig()
 		if config == nil {
-			return "", "", fmt.Errorf("SpecTask has no code_agent_config")
+			return forkTarget{}, system.NewHTTPError400("SpecTask has no code_agent_config")
 		}
-		return config.Runtime, "", nil
+		return forkTarget{
+			Runtime:        config.Runtime,
+			CredentialType: config.CredentialType,
+			ProviderRef:    config.ProviderRef,
+		}, nil
 	}
 	appID := body.HelixAppID
 	if appID == "" {
 		appID = parent.ParentApp
 	}
 	if appID == "" {
-		return "", "", fmt.Errorf("target app cannot be resolved: no helix_app_id provided and parent has no ParentApp")
+		return forkTarget{}, system.NewHTTPError400("target app cannot be resolved: no helix_app_id provided and parent has no ParentApp")
 	}
 
 	app, err := apiServer.Store.GetApp(ctx, appID)
 	if err != nil {
-		return "", "", fmt.Errorf("failed to look up target app %s: %w", appID, err)
+		return forkTarget{}, system.NewHTTPError404(fmt.Sprintf("failed to look up target app %s: %v", appID, err))
+	}
+	if err := apiServer.authorizeUserToApp(ctx, user, app, types.ActionGet); err != nil {
+		return forkTarget{}, system.NewHTTPError403("access denied")
+	}
+	if parent.OrganizationID != "" && app.OrganizationID != "" && app.OrganizationID != parent.OrganizationID {
+		return forkTarget{}, system.NewHTTPError403("access denied")
 	}
 	expectedKind := types.AgentKindCoding
 	if parent.ParentApp != "" {
@@ -216,22 +237,51 @@ func (apiServer *HelixAPIServer) resolveForkTarget(
 		}
 	}
 	if err := requireAgentKind(app, expectedKind, "agent switching"); err != nil {
-		return "", "", err
+		return forkTarget{}, system.NewHTTPError400(err.Error())
+	}
+	var zedAssistant *types.AssistantConfig
+	for i := range app.Config.Helix.Assistants {
+		if app.Config.Helix.Assistants[i].AgentType == types.AgentTypeZedExternal {
+			zedAssistant = &app.Config.Helix.Assistants[i]
+			break
+		}
 	}
 	if body.CodeAgentRuntime != "" {
-		return body.CodeAgentRuntime, appID, nil
-	}
-	for _, assistant := range app.Config.Helix.Assistants {
-		if assistant.AgentType != types.AgentTypeZedExternal {
-			continue
+		target := forkTarget{
+			Runtime: body.CodeAgentRuntime,
+			AppID:   appID,
 		}
-		runtime := assistant.CodeAgentRuntime
-		if runtime == "" {
-			runtime = types.CodeAgentRuntimeZedAgent
+		if !body.CodeAgentRuntime.SupportsAPIProviders() {
+			target.CredentialType = types.CodeAgentCredentialTypeSubscription
+		} else if zedAssistant != nil && zedAssistant.CodeAgentRuntime == body.CodeAgentRuntime {
+			target.CredentialType = zedAssistant.CodeAgentCredentialType
+			if !target.CredentialType.IsSubscription() {
+				target.ProviderRef, _ = external_agent.AssistantModelSelection(zedAssistant)
+			}
 		}
-		return runtime, appID, nil
+		return target, nil
 	}
-	return "", "", fmt.Errorf("target app %s has no zed_external assistant", appID)
+	if zedAssistant == nil {
+		return forkTarget{}, system.NewHTTPError400(fmt.Sprintf("target app %s has no zed_external assistant", appID))
+	}
+	runtime := zedAssistant.CodeAgentRuntime
+	if runtime == "" {
+		runtime = types.CodeAgentRuntimeZedAgent
+	}
+	credType := zedAssistant.CodeAgentCredentialType
+	if !runtime.SupportsAPIProviders() && credType == "" {
+		credType = types.CodeAgentCredentialTypeSubscription
+	}
+	providerRef := ""
+	if !credType.IsSubscription() {
+		providerRef, _ = external_agent.AssistantModelSelection(zedAssistant)
+	}
+	return forkTarget{
+		Runtime:        runtime,
+		AppID:          appID,
+		CredentialType: credType,
+		ProviderRef:    providerRef,
+	}, nil
 }
 
 // forkSessionFromParent does the actual fork: snapshot parent's transcript,

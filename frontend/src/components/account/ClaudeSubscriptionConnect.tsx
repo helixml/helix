@@ -1274,7 +1274,25 @@ const ClaudeSubscriptionConnect: FC<ClaudeSubscriptionConnectProps> = ({
 
   // --- Button variant ---
   if (variant === 'button') {
-    const connectButtonSx = { textTransform: 'none' } as const
+    const connectButtonSx = {
+      textTransform: 'none',
+      color: 'text.primary',
+      borderColor: 'divider',
+      '&:hover': {
+        borderColor: 'text.secondary',
+        bgcolor: 'action.hover',
+      },
+    } as const
+    const disconnectButtonSx = {
+      textTransform: 'none',
+      color: 'text.secondary',
+      borderColor: 'divider',
+      '&:hover': {
+        color: 'error.main',
+        borderColor: 'error.main',
+        bgcolor: 'rgba(239, 68, 68, 0.08)',
+      },
+    } as const
     return (
       <>
         {hasTargetSub ? (
@@ -1285,7 +1303,7 @@ const ClaudeSubscriptionConnect: FC<ClaudeSubscriptionConnectProps> = ({
               color="warning"
               onClick={handleOpenTokenDialog}
               startIcon={<CircleAlert size={16} />}
-              sx={connectButtonSx}
+              sx={{ textTransform: 'none' }}
             >
               Re-authenticate
             </Button>
@@ -1305,14 +1323,13 @@ const ClaudeSubscriptionConnect: FC<ClaudeSubscriptionConnectProps> = ({
             <Button
               size="small"
               variant="outlined"
-              color="error"
               onClick={() => {
                 if (targetSub?.id) {
                   setDeleteTarget(targetSub.id)
                   setDisconnectDialogOpen(true)
                 }
               }}
-              sx={connectButtonSx}
+              sx={disconnectButtonSx}
             >
               Disconnect
             </Button>

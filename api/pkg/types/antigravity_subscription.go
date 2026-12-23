@@ -40,8 +40,9 @@ var AntigravityOAuthScopes = []string{
 	"https://www.googleapis.com/auth/aicode",
 }
 
-// AntigravityToken is antigravity-acp's consumer token file
-// (~/.gemini/antigravity-acp/acp_token.json).
+// AntigravityToken holds the stored Google OAuth refresh token for
+// antigravity-acp, synced by settings-sync-daemon into
+// ~/.gemini/antigravity-cli/antigravity-oauth-token.
 type AntigravityToken struct {
 	ClientID     string   `json:"client_id"`
 	ClientSecret string   `json:"client_secret"`

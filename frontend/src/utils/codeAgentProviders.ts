@@ -47,6 +47,27 @@ export function providerEndpointIsConnected(provider: TypesProviderEndpoint): bo
       && (!model.type || model.type === 'chat' || model.type === 'text'))
 }
 
+export function runtimeSupportsAPIProviders(
+  runtime?: TypesCodeAgentRuntime | string,
+): boolean {
+  return runtime !== TypesCodeAgentRuntime.CodeAgentRuntimeAntigravityCLI
+}
+
+export function subscriptionLabelForRuntime(
+  runtime?: TypesCodeAgentRuntime | string,
+): string {
+  switch (runtime) {
+    case TypesCodeAgentRuntime.CodeAgentRuntimeClaudeCode:
+      return 'Claude subscription'
+    case TypesCodeAgentRuntime.CodeAgentRuntimeCodexCLI:
+      return 'ChatGPT subscription'
+    case TypesCodeAgentRuntime.CodeAgentRuntimeAntigravityCLI:
+      return 'Google subscription'
+    default:
+      return 'Subscription'
+  }
+}
+
 export function requiredProviderNameForRuntime(
   runtime?: TypesCodeAgentRuntime | string,
 ): string | undefined {
@@ -64,6 +85,7 @@ export function providerSupportsCodeAgentRuntime(
   provider: TypesProviderEndpoint,
   runtime?: TypesCodeAgentRuntime | string,
 ): boolean {
+  if (!runtimeSupportsAPIProviders(runtime)) return false
   const required = requiredProviderNameForRuntime(runtime)
   return !required || canonicalProviderName(provider.name) === required
 }

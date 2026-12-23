@@ -22,6 +22,8 @@ import {
   resolveProviderEndpointRef,
   providersForCodeAgentRuntime,
   requiredProviderNameForRuntime,
+  runtimeSupportsAPIProviders,
+  subscriptionLabelForRuntime,
 } from '../../utils/codeAgentProviders'
 
 const PROVIDERS_HELP =
@@ -60,6 +62,7 @@ const CodeAgentHarnessesSection: FC<{
   return (
     <Box sx={{ borderTop: '1px solid', borderColor: 'divider' }}>
       {harnesses.map((harness) => {
+        const supportsAPIProviders = runtimeSupportsAPIProviders(harness.runtime)
         const compatibleEndpoints = providersForCodeAgentRuntime(endpoints, harness.runtime)
         const connectedEndpoints = compatibleEndpoints.filter(providerEndpointIsConnected)
         const allowedProviderRefs = harness.provider_refs
@@ -84,7 +87,9 @@ const CodeAgentHarnessesSection: FC<{
           ? 'Disabled'
           : health === 'ready'
             ? 'Ready'
-            : 'No providers available'
+            : !supportsAPIProviders
+              ? (viewerHasSubscription ? 'Subscription disabled' : 'Not connected')
+              : 'No providers available'
         const subscriptionActionNode = harness.supports_subscription
           ? subscriptionAction?.(harness.runtime || '')
           : null
@@ -103,17 +108,30 @@ const CodeAgentHarnessesSection: FC<{
           >
             <Stack spacing={2}>
               {harness.supports_subscription && (
-                <Stack
-                  direction="row"
-                  alignItems="center"
-                  justifyContent="space-between"
-                  spacing={1}
+                <Box
+                  sx={{
+                    display: 'grid',
+                    gridTemplateColumns: { xs: 'minmax(0, 1fr) auto', sm: 'minmax(0, 1fr) auto auto' },
+                    alignItems: 'center',
+                    columnGap: 1.5,
+                    rowGap: { xs: 0.75, sm: 0.25 },
+                  }}
                 >
-                  <Box sx={{ minWidth: 0, flex: 1 }}>
-                    <Typography variant="subtitle2" color="text.secondary">
-                      {harness.runtime === 'claude_code' ? 'Claude subscription' : 'ChatGPT subscription'}
-                    </Typography>
-                    <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mt: 0.25 }}>
+                  <Typography
+                    variant="body2"
+                    sx={{ fontWeight: 500, color: 'text.primary', gridColumn: 1, gridRow: 1, minWidth: 0 }}
+                  >
+                    {subscriptionLabelForRuntime(harness.runtime)}
+                  </Typography>
+
+                  <Box
+                    sx={{
+                      gridColumn: { xs: '1 / -1', sm: 1 },
+                      gridRow: 2,
+                      minWidth: 0,
+                    }}
+                  >
+                    <Typography variant="caption" color="text.secondary" sx={{ display: 'block' }}>
                       {harness.subscription_owner_name
                         ? `Subscription owner: ${harness.subscription_owner_name}`
                         : subscriptionIdentityNode
@@ -130,16 +148,36 @@ const CodeAgentHarnessesSection: FC<{
                       </Typography>
                     )}
                   </Box>
-                  <Stack
-                    direction="row"
-                    alignItems="center"
-                    spacing={1}
+
+                  {subscriptionActionNode && (
+                    <Box
+                      sx={{
+                        gridColumn: { xs: '1 / -1', sm: 2 },
+                        gridRow: { xs: 3, sm: '1 / span 2' },
+                        justifySelf: { xs: 'start', sm: 'end' },
+                        pt: { xs: 0.5, sm: 0 },
+                        '& .MuiButton-root': {
+                          textTransform: 'none',
+                          whiteSpace: 'nowrap',
+                          height: 32,
+                          minHeight: 32,
+                          py: 0,
+                          px: 1.5,
+                          fontSize: '0.8125rem',
+                        },
+                      }}
+                    >
+                      {subscriptionActionNode}
+                    </Box>
+                  )}
+
+                  <Box
                     sx={{
-                      flexShrink: 0,
-                      '& .MuiButton-root': { textTransform: 'none', whiteSpace: 'nowrap' },
+                      gridColumn: { xs: 2, sm: 3 },
+                      gridRow: { xs: 1, sm: '1 / span 2' },
+                      justifySelf: 'end',
                     }}
                   >
-                    {subscriptionActionNode}
                     <Tooltip
                       title="Connect a subscription first"
                       disableHoverListener={viewerHasSubscription}
@@ -147,6 +185,7 @@ const CodeAgentHarnessesSection: FC<{
                     >
                       <Box sx={HARNESS_SWITCH_SLOT_SX} component="span">
                         <Switch
+                          size="small"
                           color="secondary"
                           checked={subscriptionEnabled}
                           disabled={readOnly || !viewerHasSubscription}
@@ -162,13 +201,20 @@ const CodeAgentHarnessesSection: FC<{
                         />
                       </Box>
                     </Tooltip>
-                  </Stack>
-                </Stack>
+                  </Box>
+                </Box>
               )}
 
-              <Box>
-                <Stack direction="row" alignItems="center" spacing={0.25} sx={{ mb: 0.5 }}>
-                  <Typography variant="subtitle2" color="text.secondary">
+              {supportsAPIProviders && (
+              <Box
+                sx={harness.supports_subscription ? {
+                  pt: 1.5,
+                  borderTop: '1px solid',
+                  borderColor: (theme) => theme.palette.mode === 'dark' ? 'rgba(255,255,255,0.06)' : 'rgba(0,0,0,0.06)',
+                } : undefined}
+              >
+                <Stack direction="row" alignItems="center" spacing={0.25} sx={{ mb: 0.25 }}>
+                  <Typography variant="body2" sx={{ fontWeight: 500, color: 'text.primary' }}>
                     API providers
                   </Typography>
                   <Tooltip title={PROVIDERS_HELP}>
@@ -191,18 +237,18 @@ const CodeAgentHarnessesSection: FC<{
                     ? 'Inheriting all compatible providers'
                     : harness.provider_refs.length === 0
                       ? 'No API providers enabled'
-                      : 'Using a custom provider selection'}
+                      : `${harness.provider_refs.length} API ${harness.provider_refs.length === 1 ? 'provider' : 'providers'} enabled`}
                 </Typography>
                 {compatibleEndpoints.length > 0 ? (
                   <Stack
                     sx={{
                       '& > *': {
-                        py: 1.25,
-                        minHeight: 44,
+                        py: 1,
+                        minHeight: 38,
                         borderBottom: '1px solid',
                         borderColor: 'divider',
                       },
-                      '& > *:last-child': { borderBottom: 'none' },
+                      '& > *:last-child': { borderBottom: 'none', pb: 0 },
                     }}
                   >
                     {compatibleEndpoints.map((endpoint) => {
@@ -236,6 +282,7 @@ const CodeAgentHarnessesSection: FC<{
                           >
                             <Box sx={HARNESS_SWITCH_SLOT_SX} component="span">
                               <Switch
+                                size="small"
                                 color="secondary"
                                 checked={checked}
                                 disabled={readOnly || !connected}
@@ -274,6 +321,7 @@ const CodeAgentHarnessesSection: FC<{
                   </Typography>
                 )}
               </Box>
+              )}
             </Stack>
           </CodeAgentHarnessRow>
         )

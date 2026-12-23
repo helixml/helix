@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -10,16 +9,19 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
-	"reflect"
 	"time"
 )
 
 // Variable so tests can point it at a temporary directory.
 var antigravityHome = "/home/retro"
 
-// antigravity-acp keeps its private config and token under
-// ~/.gemini/antigravity-acp (GEMINI_HOME is unset in desktops).
-const antigravityACPDir = ".gemini/antigravity-acp"
+// antigravity acp (installed from the ACP registry as "antigravity-acp")
+// defaults to ~/.gemini/antigravity-cli when --app-data-dir is not passed, and
+// reads antigravity-oauth-token there when AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1.
+const (
+	antigravityCLIDir        = ".gemini/antigravity-cli"
+	antigravityTokenFilename = "antigravity-oauth-token"
+)
 
 // The values Helix stores for this token; the daemon refuses anything else so
 // a refresh token is only ever sent to Google.
@@ -40,7 +42,7 @@ var antigravitySettings = map[string]interface{}{
 // the stored sign-in.
 var errAntigravityReconnectRequired = errors.New("Google no longer accepts this account's Antigravity sign-in; reconnect Google in Account settings")
 
-// antigravityToken mirrors antigravity-acp's acp_token.json.
+// antigravityToken is the credential payload returned by the Helix API.
 type antigravityToken struct {
 	ClientID     string   `json:"client_id"`
 	ClientSecret string   `json:"client_secret"`
@@ -55,30 +57,50 @@ type antigravityCredentials struct {
 	CapturedAt time.Time        `json:"captured_at"`
 }
 
+// antigravityCLITokenFile mirrors ~/.gemini/antigravity-cli/antigravity-oauth-token
+// read by Google's antigravity CLI (`antigravity acp`) under
+// AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1.
+type antigravityCLITokenFile struct {
+	Token        antigravityCLIOAuthToken `json:"token"`
+	AuthMethod   string                   `json:"auth_method"`
+	IDTokenEmail string                   `json:"id_token_email,omitempty"`
+}
+
+type antigravityCLIOAuthToken struct {
+	AccessToken  string    `json:"access_token,omitempty"`
+	TokenType    string    `json:"token_type"`
+	RefreshToken string    `json:"refresh_token"`
+	Expiry       time.Time `json:"expiry,omitempty"`
+	ExpiresIn    int64     `json:"expires_in,omitempty"`
+}
+
 func antigravityTokenPath() string {
-	return filepath.Join(antigravityHome, antigravityACPDir, "acp_token.json")
+	return filepath.Join(antigravityHome, antigravityCLIDir, antigravityTokenFilename)
 }
 
 func antigravitySettingsPath() string {
-	return filepath.Join(antigravityHome, antigravityACPDir, "settings.json")
+	return filepath.Join(antigravityHome, antigravityCLIDir, "settings.json")
 }
 
 func validAntigravityToken(token antigravityToken) bool {
 	return token.ClientID == antigravityOAuthClientID && token.TokenURI == antigravityOAuthTokenURI && token.RefreshToken != ""
 }
 
-// readAntigravityToken returns the token file on disk, or nil when there is
-// none or it is not a token Helix would store.
-func readAntigravityToken() *antigravityToken {
+// readAntigravityCLIToken returns the CLI token file on disk, or nil when
+// there is none or it has no consumer refresh token.
+func readAntigravityCLIToken() *antigravityCLITokenFile {
 	data, err := os.ReadFile(antigravityTokenPath())
 	if err != nil {
 		return nil
 	}
-	var token antigravityToken
-	if err := json.Unmarshal(data, &token); err != nil || !validAntigravityToken(token) {
+	var file antigravityCLITokenFile
+	if err := json.Unmarshal(data, &file); err != nil {
 		return nil
 	}
-	return &token
+	if file.AuthMethod != "consumer" || file.Token.RefreshToken == "" {
+		return nil
+	}
+	return &file
 }
 
 func writeAntigravityFile(path string, value interface{}) error {
@@ -102,22 +124,14 @@ func (d *SettingsDaemon) syncAntigravityCredentials() {
 	}
 	d.antigravityMu.Lock()
 	defer d.antigravityMu.Unlock()
-	// antigravity-acp rewrote its token since our last sync or push (it caches
-	// the project it resolved): the local copy is newer, so send it up rather
-	// than overwrite it. If the user has since signed in again, the API
-	// refuses it and the new sign-in is fetched below.
-	if d.lastAntigravityToken != nil {
-		if local := readAntigravityToken(); local != nil && !reflect.DeepEqual(*local, *d.lastAntigravityToken) {
-			if !d.pushAntigravityCredentialsToAPI() {
-				return
-			}
-		}
-	}
 	d.fetchAndWriteAntigravityCredentials()
 }
 
-// fetchAndWriteAntigravityCredentials replaces the local token with the
-// API's copy. Callers hold antigravityMu.
+// fetchAndWriteAntigravityCredentials syncs the API's Google refresh token to
+// ~/.gemini/antigravity-cli/antigravity-oauth-token. When the file on disk
+// already carries the same refresh token, it is left untouched so a live
+// access_token refreshed by antigravity acp is not clobbered on every poll.
+// Callers hold antigravityMu.
 func (d *SettingsDaemon) fetchAndWriteAntigravityCredentials() {
 	credentials, err := d.fetchAntigravityCredentials()
 	if errors.Is(err, errAntigravityReconnectRequired) {
@@ -144,31 +158,25 @@ func (d *SettingsDaemon) fetchAndWriteAntigravityCredentials() {
 	// The API is serving a usable sign-in again (the user reconnected), so a
 	// later revocation is a new one to report.
 	d.antigravityReconnectReported = false
-	// With no baseline (the daemon restarted in a running desktop), a token
-	// on disk for the same sign-in that differs from the API's copy is one
-	// antigravity-acp updated and we have not pushed yet: keep it and push
-	// it. A different refresh token means the user signed in again, and the
-	// API's copy wins.
-	if d.lastAntigravityToken == nil {
-		if local := readAntigravityToken(); local != nil && local.RefreshToken == credentials.Token.RefreshToken && !reflect.DeepEqual(*local, credentials.Token) {
-			d.lastAntigravityToken = &credentials.Token
-			if d.pushAntigravityCredentialsToAPI() {
-				// The user signed in again since the fetch above.
-				d.fetchAndWriteAntigravityCredentials()
-			}
-			return
-		}
-	}
+
 	if err := writeAntigravityFile(antigravitySettingsPath(), antigravitySettings); err != nil {
 		log.Printf("Failed to write Antigravity settings: %v", err)
 		return
 	}
-	if err := writeAntigravityFile(antigravityTokenPath(), credentials.Token); err != nil {
+	if local := readAntigravityCLIToken(); local != nil && local.Token.RefreshToken == credentials.Token.RefreshToken {
+		return
+	}
+	tokenFile := antigravityCLITokenFile{
+		AuthMethod: "consumer",
+		Token: antigravityCLIOAuthToken{
+			TokenType:    "Bearer",
+			RefreshToken: credentials.Token.RefreshToken,
+		},
+	}
+	if err := writeAntigravityFile(antigravityTokenPath(), tokenFile); err != nil {
 		log.Printf("Failed to write Antigravity token: %v", err)
 		return
 	}
-	d.lastAntigravityToken = &credentials.Token
-	d.lastAntigravityCredWrite = time.Now()
 	log.Printf("Synced Antigravity credentials")
 }
 
@@ -199,71 +207,34 @@ func (d *SettingsDaemon) fetchAntigravityCredentials() (*antigravityCredentials,
 	return &credentials, nil
 }
 
-// pushAntigravityCredentialsToAPI saves a token file antigravity-acp
-// rewrote, so the next desktop starts from it. It reports whether the API
-// refused the token because the user has since signed in again; the caller
-// then takes the API's copy. Callers hold antigravityMu.
-func (d *SettingsDaemon) pushAntigravityCredentialsToAPI() (replaced bool) {
-	token := readAntigravityToken()
-	if token == nil || (d.lastAntigravityToken != nil && reflect.DeepEqual(*token, *d.lastAntigravityToken)) {
-		return false
+// antigravityThoughtLevel maps a Helix reasoning_effort string to the
+// thought_level config option accepted by antigravity-acp for the given model.
+// Returns "" when the effort is unset/"none" or when the model has no
+// thought_level option (e.g. orchestrator models).
+func antigravityThoughtLevel(model, effort string) string {
+	switch effort {
+	case "", "none", "default":
+		return ""
 	}
-	payload, err := json.Marshal(antigravityCredentials{Token: *token, CapturedAt: time.Now().UTC()})
-	if err != nil {
-		return false
+	// Orchestrator models in antigravity-acp do not expose thought_level.
+	switch model {
+	case "gemini-pro-orchestrator-neon", "gemini-pro-orchestrator":
+		return ""
 	}
-	apiURL := fmt.Sprintf("%s/api/v1/sessions/%s/antigravity-credentials", d.apiURL, d.sessionID)
-	req, err := http.NewRequestWithContext(context.Background(), http.MethodPut, apiURL, bytes.NewReader(payload))
-	if err != nil {
-		return false
-	}
-	req.Header.Set("Content-Type", "application/json")
-	if d.apiToken != "" {
-		req.Header.Set("Authorization", "Bearer "+d.apiToken)
-	}
-	resp, err := d.httpClient.Do(req)
-	if err != nil {
-		log.Printf("Failed to push Antigravity credentials: %v", err)
-		return false
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode == http.StatusConflict {
-		log.Printf("Antigravity token belongs to a replaced Google sign-in; taking the API's copy")
-		d.lastAntigravityToken = nil
-		return true
-	}
-	if resp.StatusCode != http.StatusOK {
-		log.Printf("Failed to push Antigravity credentials: status %d", resp.StatusCode)
-		return false
-	}
-	d.lastAntigravityToken = token
-	log.Printf("Pushed updated Antigravity credentials to API")
-	return false
-}
-
-func (d *SettingsDaemon) onAntigravityCredentialsChanged() {
-	d.antigravityMu.Lock()
-	defer d.antigravityMu.Unlock()
-	if time.Since(d.lastAntigravityCredWrite) < 2*time.Second {
-		return
-	}
-	if d.pushAntigravityCredentialsToAPI() {
-		d.fetchAndWriteAntigravityCredentials()
-	}
-}
-
-func isAntigravityCredentialDir(dir string) bool {
-	return dir == filepath.Join(antigravityHome, antigravityACPDir)
-}
-
-func (d *SettingsDaemon) watchAntigravityCredentials(add func(string) error) {
-	dir := filepath.Join(antigravityHome, antigravityACPDir)
-	if err := os.MkdirAll(dir, 0700); err != nil {
-		log.Printf("Warning: failed to create Antigravity credentials directory %s: %v", dir, err)
-		return
-	}
-	if err := add(dir); err != nil {
-		log.Printf("Warning: failed to watch Antigravity credentials directory %s: %v", dir, err)
+	// Claude and Gemini Carbon cap thought_level at "high"; Gemini Neon,
+	// Helium, and Hydrogen support up to "xhigh".
+	supportsXHigh := model == "" || model == "antigravity-default" ||
+		model == "gemini-4-neon" || model == "gemini-helium" || model == "gemini-4-hydrogen"
+	switch effort {
+	case "low", "medium", "high":
+		return effort
+	case "xhigh", "max", "ultra":
+		if supportsXHigh {
+			return "xhigh"
+		}
+		return "high"
+	default:
+		return ""
 	}
 }
 
@@ -271,8 +242,12 @@ func (d *SettingsDaemon) watchAntigravityCredentials(add func(string) error) {
 // on disk. Zed installs the agent on demand from the ACP registry, as it does
 // Claude Code and Codex; without the token every thread would stop at
 // "Authentication required".
+//
+// Zed's CustomAgentServerSettings::Registry ignores default_model and applies
+// default_config_options via ACP session/set_config_option instead ("model"
+// and "thought_level" for antigravity-acp).
 func (d *SettingsDaemon) antigravityAgentServer() map[string]interface{} {
-	if readAntigravityToken() == nil {
+	if readAntigravityCLIToken() == nil {
 		if !d.antigravitySubscriptionAvailable {
 			log.Printf("ERROR: antigravity agent server cannot be registered: no active Google subscription is available to this session; the agent will not be able to start a thread")
 			return nil
@@ -280,15 +255,26 @@ func (d *SettingsDaemon) antigravityAgentServer() map[string]interface{} {
 		log.Printf("Antigravity credentials not yet available, deferring antigravity agent server")
 		return nil
 	}
-	return map[string]interface{}{
-		"antigravity-acp": map[string]interface{}{
-			"type": "registry",
-			"env": map[string]interface{}{
-				// Helix desktops are disposable sandboxes on a cloned repo, and
-				// nobody is there to answer a workspace-trust prompt.
-				"AGY_ACP_DISABLE_WORKSPACE_TRUST": "1",
-				"AGY_ACP_FORCE_FILE_STORAGE":      "1",
-			},
+	config := map[string]interface{}{
+		"type": "registry",
+		"env": map[string]interface{}{
+			"AGY_CLI_FORCE_FILE_TOKEN_STORAGE": "1",
+			"AGY_CLI_DISABLE_AUTO_UPDATE":      "true",
 		},
+	}
+	if d.codeAgentConfig != nil {
+		defaultConfigOptions := map[string]string{}
+		if d.codeAgentConfig.Model != "" && d.codeAgentConfig.Model != "antigravity-default" {
+			defaultConfigOptions["model"] = d.codeAgentConfig.Model
+		}
+		if level := antigravityThoughtLevel(d.codeAgentConfig.Model, d.codeAgentConfig.ReasoningEffort); level != "" {
+			defaultConfigOptions["thought_level"] = level
+		}
+		if len(defaultConfigOptions) > 0 {
+			config["default_config_options"] = defaultConfigOptions
+		}
+	}
+	return map[string]interface{}{
+		"antigravity-acp": config,
 	}
 }

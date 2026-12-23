@@ -33,37 +33,18 @@ func testAntigravityToken(refresh string) antigravityToken {
 	}
 }
 
-// fakeAntigravityAPI serves stored credentials and, like the real API, keeps
-// the newest pushed capture and refuses one from a replaced sign-in. The
-// daemon stamps pushes with the real clock, so fixtures store captures
-// relative to now.
 type fakeAntigravityAPI struct {
 	mu     sync.Mutex
 	stored antigravityCredentials
-	pushes []antigravityCredentials
 }
 
 func (f *fakeAntigravityAPI) handler(t *testing.T) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		assert.Equal(t, "/api/v1/sessions/ses_1/antigravity-credentials", r.URL.Path)
+		assert.Equal(t, http.MethodGet, r.Method)
 		f.mu.Lock()
 		defer f.mu.Unlock()
-		switch r.Method {
-		case http.MethodGet:
-			require.NoError(t, json.NewEncoder(w).Encode(f.stored))
-		case http.MethodPut:
-			var pushed antigravityCredentials
-			require.NoError(t, json.NewDecoder(r.Body).Decode(&pushed))
-			f.pushes = append(f.pushes, pushed)
-			if pushed.Token.RefreshToken != f.stored.Token.RefreshToken {
-				w.WriteHeader(http.StatusConflict)
-				return
-			}
-			if pushed.CapturedAt.After(f.stored.CapturedAt) {
-				f.stored = pushed
-			}
-			w.WriteHeader(http.StatusOK)
-		}
+		require.NoError(t, json.NewEncoder(w).Encode(f.stored))
 	}
 }
 
@@ -98,16 +79,18 @@ func TestAntigravityAgentServerWaitsForCredentials(t *testing.T) {
 
 	daemon.syncAntigravityCredentials()
 
-	tokenPath := filepath.Join(home, ".gemini/antigravity-acp/acp_token.json")
-	var token antigravityToken
-	readJSONFile(t, tokenPath, &token)
-	assert.Equal(t, "1//v1", token.RefreshToken)
+	tokenPath := filepath.Join(home, ".gemini/antigravity-cli/antigravity-oauth-token")
+	var tokenFile antigravityCLITokenFile
+	readJSONFile(t, tokenPath, &tokenFile)
+	assert.Equal(t, "consumer", tokenFile.AuthMethod)
+	assert.Equal(t, "Bearer", tokenFile.Token.TokenType)
+	assert.Equal(t, "1//v1", tokenFile.Token.RefreshToken)
 	info, err := os.Stat(tokenPath)
 	require.NoError(t, err)
 	assert.Equal(t, os.FileMode(0600), info.Mode().Perm())
 
 	var settings map[string]map[string]interface{}
-	readJSONFile(t, filepath.Join(home, ".gemini/antigravity-acp/settings.json"), &settings)
+	readJSONFile(t, filepath.Join(home, ".gemini/antigravity-cli/settings.json"), &settings)
 	assert.Equal(t, "oauth-personal", settings["auth"]["type"])
 	assert.Equal(t, false, settings["telemetry"]["enabled"])
 
@@ -116,13 +99,43 @@ func TestAntigravityAgentServerWaitsForCredentials(t *testing.T) {
 	require.True(t, ok, "agent_servers must contain the antigravity-acp registry entry")
 	assert.Equal(t, "registry", agent["type"])
 	assert.NotContains(t, agent, "command", "Zed installs the agent from the registry")
-	assert.Empty(t, api.pushes, "writing the API's own token must not echo it back")
+	env, ok := agent["env"].(map[string]interface{})
+	require.True(t, ok)
+	assert.Equal(t, "1", env["AGY_CLI_FORCE_FILE_TOKEN_STORAGE"])
+	assert.Equal(t, "true", env["AGY_CLI_DISABLE_AUTO_UPDATE"])
+	assert.NotContains(t, agent, "default_config_options")
+	assert.NotContains(t, agent, "default_model")
+
+	daemon.codeAgentConfig.Model = "gemini-4-neon"
+	daemon.codeAgentConfig.ReasoningEffort = "xhigh"
+	serversWithModel := daemon.generateAgentServerConfig()
+	agentWithModel := serversWithModel["antigravity-acp"].(map[string]interface{})
+	assert.Equal(t, map[string]string{
+		"model":         "gemini-4-neon",
+		"thought_level": "xhigh",
+	}, agentWithModel["default_config_options"])
+
+	// Claude and Carbon cap thought_level at "high".
+	daemon.codeAgentConfig.Model = "claude-opus-5-5"
+	daemon.codeAgentConfig.ReasoningEffort = "xhigh"
+	agentClaude := daemon.generateAgentServerConfig()["antigravity-acp"].(map[string]interface{})
+	assert.Equal(t, map[string]string{
+		"model":         "claude-opus-5-5",
+		"thought_level": "high",
+	}, agentClaude["default_config_options"])
+
+	// Orchestrator models omit thought_level.
+	daemon.codeAgentConfig.Model = "gemini-pro-orchestrator-neon"
+	daemon.codeAgentConfig.ReasoningEffort = "high"
+	agentOrch := daemon.generateAgentServerConfig()["antigravity-acp"].(map[string]interface{})
+	assert.Equal(t, map[string]string{
+		"model": "gemini-pro-orchestrator-neon",
+	}, agentOrch["default_config_options"])
 }
 
-// antigravity-acp caches the project it resolves into its token file. That
-// update is pushed up, and a later sync keeps it rather than restoring the
-// API's older copy.
-func TestAntigravityTokenUpdateIsPushedAndNotOverwritten(t *testing.T) {
+// Once antigravity acp refreshes an access_token into antigravity-oauth-token,
+// subsequent 30s syncs for the same refresh_token keep the live file intact.
+func TestAntigravitySyncPreservesRefreshedAccessToken(t *testing.T) {
 	home := useTempAntigravityHome(t)
 	api := &fakeAntigravityAPI{stored: antigravityCredentials{
 		Token:      testAntigravityToken("1//v1"),
@@ -131,26 +144,25 @@ func TestAntigravityTokenUpdateIsPushedAndNotOverwritten(t *testing.T) {
 	daemon := newAntigravityDaemon(t, api)
 	daemon.syncAntigravityCredentials()
 
-	updated := testAntigravityToken("1//v1")
-	updated.ProjectID = "resolved-project"
-	data, err := json.Marshal(updated)
-	require.NoError(t, err)
-	tokenPath := filepath.Join(home, ".gemini/antigravity-acp/acp_token.json")
-	require.NoError(t, os.WriteFile(tokenPath, data, 0600))
-	daemon.lastAntigravityCredWrite = time.Time{}
-	daemon.onAntigravityCredentialsChanged()
-
-	require.Len(t, api.pushes, 1)
-	assert.Equal(t, "resolved-project", api.pushes[0].Token.ProjectID)
-	api.mu.Lock()
-	assert.Equal(t, "resolved-project", api.stored.Token.ProjectID, "the API keeps the newer capture")
-	api.mu.Unlock()
+	tokenPath := filepath.Join(home, ".gemini/antigravity-cli/antigravity-oauth-token")
+	refreshed := antigravityCLITokenFile{
+		AuthMethod:   "consumer",
+		IDTokenEmail: "user@example.com",
+		Token: antigravityCLIOAuthToken{
+			AccessToken:  "ya29.live-access-token",
+			TokenType:    "Bearer",
+			RefreshToken: "1//v1",
+			Expiry:       time.Now().Add(time.Hour).UTC().Truncate(time.Second),
+		},
+	}
+	require.NoError(t, writeAntigravityFile(tokenPath, refreshed))
 
 	daemon.syncAntigravityCredentials()
-	var token antigravityToken
-	readJSONFile(t, tokenPath, &token)
-	assert.Equal(t, "resolved-project", token.ProjectID)
-	assert.Len(t, api.pushes, 1, "an unchanged token is not pushed twice")
+
+	var after antigravityCLITokenFile
+	readJSONFile(t, tokenPath, &after)
+	assert.Equal(t, "ya29.live-access-token", after.Token.AccessToken)
+	assert.Equal(t, "user@example.com", after.IDTokenEmail)
 }
 
 // A token whose token_uri points anywhere but Google would hand the refresh
@@ -164,7 +176,7 @@ func TestAntigravitySyncRefusesForeignToken(t *testing.T) {
 
 	daemon.syncAntigravityCredentials()
 
-	_, err := os.Stat(filepath.Join(home, ".gemini/antigravity-acp/acp_token.json"))
+	_, err := os.Stat(filepath.Join(home, ".gemini/antigravity-cli/antigravity-oauth-token"))
 	assert.True(t, os.IsNotExist(err))
 	assert.Nil(t, daemon.generateAgentServerConfig())
 }
@@ -251,118 +263,47 @@ func TestAntigravityRevocationAfterReconnectIsReportedAgain(t *testing.T) {
 	assert.Len(t, reports, 2, "one report per revocation")
 }
 
-// A daemon restarted inside a running desktop has no baseline. A token on
-// disk for the same sign-in that antigravity-acp updated is kept and pushed,
-// not reverted to the API's older copy.
-func TestAntigravityRestartKeepsUnpushedLocalUpdate(t *testing.T) {
-	home := useTempAntigravityHome(t)
-	api := &fakeAntigravityAPI{stored: antigravityCredentials{
-		Token:      testAntigravityToken("1//v1"),
-		CapturedAt: time.Now().Add(-time.Hour),
-	}}
-	local := testAntigravityToken("1//v1")
-	local.ProjectID = "resolved-project"
-	require.NoError(t, writeAntigravityFile(filepath.Join(home, ".gemini/antigravity-acp/acp_token.json"), local))
-	daemon := newAntigravityDaemon(t, api)
-
-	daemon.syncAntigravityCredentials()
-
-	var token antigravityToken
-	readJSONFile(t, filepath.Join(home, ".gemini/antigravity-acp/acp_token.json"), &token)
-	assert.Equal(t, "resolved-project", token.ProjectID)
-	require.Len(t, api.pushes, 1)
-	assert.Equal(t, "resolved-project", api.pushes[0].Token.ProjectID)
-	api.mu.Lock()
-	assert.Equal(t, "resolved-project", api.stored.Token.ProjectID, "the API keeps the newer capture")
-	api.mu.Unlock()
-}
-
 // After the user signs in again the API holds a different refresh token,
 // which replaces the old one on disk.
-func TestAntigravityRestartTakesNewSignIn(t *testing.T) {
+func TestAntigravityReconnectReplacesOldTokenOnDisk(t *testing.T) {
 	home := useTempAntigravityHome(t)
 	api := &fakeAntigravityAPI{stored: antigravityCredentials{
 		Token:      testAntigravityToken("1//new"),
 		CapturedAt: time.Now().Add(-time.Hour),
 	}}
-	old := testAntigravityToken("1//old")
-	old.ProjectID = "resolved-project"
-	require.NoError(t, writeAntigravityFile(filepath.Join(home, ".gemini/antigravity-acp/acp_token.json"), old))
+	old := antigravityCLITokenFile{
+		AuthMethod: "consumer",
+		Token: antigravityCLIOAuthToken{
+			AccessToken:  "ya29.old",
+			TokenType:    "Bearer",
+			RefreshToken: "1//old",
+		},
+	}
+	tokenPath := filepath.Join(home, ".gemini/antigravity-cli/antigravity-oauth-token")
+	require.NoError(t, writeAntigravityFile(tokenPath, old))
 	daemon := newAntigravityDaemon(t, api)
 
 	daemon.syncAntigravityCredentials()
 
-	var token antigravityToken
-	readJSONFile(t, filepath.Join(home, ".gemini/antigravity-acp/acp_token.json"), &token)
-	assert.Equal(t, "1//new", token.RefreshToken)
-	assert.Empty(t, api.pushes)
+	var after antigravityCLITokenFile
+	readJSONFile(t, tokenPath, &after)
+	assert.Equal(t, "1//new", after.Token.RefreshToken)
+	assert.Empty(t, after.Token.AccessToken)
 }
 
-// Syncs and watcher pushes run on different goroutines; run with -race.
-func TestAntigravitySyncAndPushDoNotRace(t *testing.T) {
-	home := useTempAntigravityHome(t)
+// Concurrent syncs do not race; run with -race.
+func TestAntigravitySyncDoesNotRace(t *testing.T) {
+	useTempAntigravityHome(t)
 	api := &fakeAntigravityAPI{stored: antigravityCredentials{
 		Token:      testAntigravityToken("1//v1"),
 		CapturedAt: time.Now().Add(-time.Hour),
 	}}
 	daemon := newAntigravityDaemon(t, api)
-	daemon.syncAntigravityCredentials()
-	updated := testAntigravityToken("1//v1")
-	updated.ProjectID = "resolved-project"
-	require.NoError(t, writeAntigravityFile(filepath.Join(home, ".gemini/antigravity-acp/acp_token.json"), updated))
 
 	var wg sync.WaitGroup
 	for i := 0; i < 8; i++ {
-		wg.Add(2)
+		wg.Add(1)
 		go func() { defer wg.Done(); daemon.syncAntigravityCredentials() }()
-		go func() { defer wg.Done(); daemon.onAntigravityCredentialsChanged() }()
 	}
 	wg.Wait()
-}
-
-// The user reconnected Google while a desktop on the old sign-in kept
-// running, and its agent then rewrote the old token. Whether the sync loop or
-// the file watcher notices first, the old token must not replace the new
-// sign-in, and the desktop must switch to the new one.
-func TestAntigravityReconnectIsNotClobberedByOldDesktop(t *testing.T) {
-	for _, notice := range []string{"sync", "watcher"} {
-		t.Run(notice, func(t *testing.T) {
-			home := useTempAntigravityHome(t)
-			api := &fakeAntigravityAPI{stored: antigravityCredentials{
-				Token:      testAntigravityToken("1//old"),
-				CapturedAt: time.Now().Add(-time.Hour),
-			}}
-			daemon := newAntigravityDaemon(t, api)
-			daemon.syncAntigravityCredentials()
-
-			reconnect := antigravityCredentials{
-				Token:      testAntigravityToken("1//new"),
-				CapturedAt: time.Now().Add(-time.Minute),
-			}
-			api.mu.Lock()
-			api.stored = reconnect
-			api.mu.Unlock()
-
-			stale := testAntigravityToken("1//old")
-			stale.ProjectID = "resolved-project"
-			data, err := json.Marshal(stale)
-			require.NoError(t, err)
-			tokenPath := filepath.Join(home, ".gemini/antigravity-acp/acp_token.json")
-			require.NoError(t, os.WriteFile(tokenPath, data, 0600))
-			daemon.lastAntigravityCredWrite = time.Time{}
-
-			if notice == "sync" {
-				daemon.syncAntigravityCredentials()
-			} else {
-				daemon.onAntigravityCredentialsChanged()
-			}
-
-			api.mu.Lock()
-			assert.Equal(t, reconnect, api.stored, "the new sign-in must survive")
-			api.mu.Unlock()
-			var token antigravityToken
-			readJSONFile(t, tokenPath, &token)
-			assert.Equal(t, "1//new", token.RefreshToken, "the desktop must switch to the new sign-in")
-		})
-	}
 }

@@ -44,6 +44,16 @@ var CodeAgentModels = map[CodeAgentRuntime][]CodeAgentModelOption{
 		{ID: "gpt-5.4-mini", Name: "GPT-5.4 Mini"},
 		{ID: "gpt-5.3-codex-spark", Name: "GPT-5.3 Codex Spark"},
 	},
+	CodeAgentRuntimeAntigravityCLI: {
+		{ID: "gemini-4-neon", Name: "Gemini Neon", Current: true},
+		{ID: "gemini-4-carbon", Name: "Gemini Carbon", Current: true},
+		{ID: "gemini-helium", Name: "Gemini Helium", Current: true},
+		{ID: "gemini-4-hydrogen", Name: "Gemini Hydrogen", Current: true},
+		{ID: "gemini-pro-orchestrator-neon", Name: "Orchestrator (Neon)", Current: true},
+		{ID: "gemini-pro-orchestrator", Name: "Orchestrator (Carbon)", Current: true},
+		{ID: "claude-opus-5-5", Name: "Claude Opus 5.5", Current: true},
+		{ID: "claude-sonnet-5-5", Name: "Claude Sonnet 5.5", Current: true},
+	},
 }
 
 // DefaultCodeAgentModel is the model a harness runs when none is set: the top
