@@ -102,12 +102,12 @@ func (apiServer *HelixAPIServer) switchAgent(_ http.ResponseWriter, req *http.Re
 	}
 
 	// Reuse the fork target resolver — same (runtime, app, credentials) resolution logic.
-	target, err := apiServer.resolveForkTarget(ctx, session, ForkSessionRequest{
+	target, httpErr := apiServer.resolveForkTarget(ctx, user, session, ForkSessionRequest{
 		HelixAppID:       body.HelixAppID,
 		CodeAgentRuntime: body.CodeAgentRuntime,
 	})
-	if err != nil {
-		return nil, system.NewHTTPError400(err.Error())
+	if httpErr != nil {
+		return nil, httpErr
 	}
 	targetRuntime := target.Runtime
 	targetAppID := target.AppID

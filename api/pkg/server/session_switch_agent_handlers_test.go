@@ -252,7 +252,7 @@ func TestSwitchAgent_RepairsStaleAgentNameForCurrentApp(t *testing.T) {
 	ctx := context.Background()
 	user := &types.User{ID: "user_a", Type: types.OwnerTypeUser, TokenType: types.TokenTypeOIDC}
 
-	mem.SeedApp(&types.App{ID: "app_target", AgentKind: types.AgentKindCoding, Config: types.AppConfig{Helix: types.AppHelixConfig{
+	mem.SeedApp(&types.App{ID: "app_target", Owner: "user_a", AgentKind: types.AgentKindCoding, Config: types.AppConfig{Helix: types.AppHelixConfig{
 		Assistants: []types.AssistantConfig{{
 			AgentType: types.AgentTypeZedExternal, CodeAgentRuntime: types.CodeAgentRuntimeCodexCLI,
 		}},
@@ -282,7 +282,7 @@ func TestSwitchAgentWhileStoppedRecordsChangeWithoutHandoff(t *testing.T) {
 	user := &types.User{ID: "user_a", Type: types.OwnerTypeUser, TokenType: types.TokenTypeOIDC}
 	seedCodingAgent(mem, "app_parent", "anthropic", "claude-opus-4-7")
 
-	mem.SeedApp(&types.App{ID: "app_target", AgentKind: types.AgentKindCoding, Config: types.AppConfig{Helix: types.AppHelixConfig{
+	mem.SeedApp(&types.App{ID: "app_target", Owner: "user_a", AgentKind: types.AgentKindCoding, Config: types.AppConfig{Helix: types.AppHelixConfig{
 		Assistants: []types.AssistantConfig{{
 			AgentType: types.AgentTypeZedExternal, CodeAgentRuntime: types.CodeAgentRuntimeCodexCLI,
 		}},
@@ -326,7 +326,7 @@ func TestSwitchAgent_RejectsOrgAgentForCodingSession(t *testing.T) {
 	srv, mem := newForkTestServer(t)
 	user := &types.User{ID: "user_a", Type: types.OwnerTypeUser, TokenType: types.TokenTypeOIDC}
 
-	mem.SeedApp(&types.App{ID: "app_org", AgentKind: types.AgentKindOrg, Config: types.AppConfig{Helix: types.AppHelixConfig{
+	mem.SeedApp(&types.App{ID: "app_org", Owner: "user_a", AgentKind: types.AgentKindOrg, Config: types.AppConfig{Helix: types.AppHelixConfig{
 		Assistants: []types.AssistantConfig{{
 			AgentType: types.AgentTypeZedExternal, CodeAgentRuntime: types.CodeAgentRuntimeCodexCLI,
 		}},
@@ -505,6 +505,7 @@ func TestSwitchAgentHTTPToAntigravityInOrg(t *testing.T) {
 	})
 	mem.SeedApp(&types.App{
 		ID:             "app_antigravity",
+		Owner:          "user_a",
 		OrganizationID: harnessPolicyOrgID,
 		AgentKind:      types.AgentKindCoding,
 		Config: types.AppConfig{Helix: types.AppHelixConfig{

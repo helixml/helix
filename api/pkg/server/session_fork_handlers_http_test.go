@@ -39,6 +39,7 @@ func seedRunningParent(t *testing.T, srv *HelixAPIServer, user *types.User, runt
 	require.True(t, ok)
 	seeder.SeedApp(&types.App{
 		ID:        "app_test",
+		Owner:     user.ID,
 		AgentKind: types.AgentKindCoding,
 		Config: types.AppConfig{Helix: types.AppHelixConfig{Assistants: []types.AssistantConfig{{
 			AgentType: types.AgentTypeZedExternal, CodeAgentRuntime: runtime,
@@ -186,6 +187,7 @@ func TestForkSessionHTTP_AllowsSameRuntimeDifferentApp(t *testing.T) {
 	// SECOND app with the same runtime to fork to.
 	mem.SeedApp(&types.App{
 		ID:        "app_test_sonnet",
+		Owner:     user.ID,
 		AgentKind: types.AgentKindCoding,
 		Config: types.AppConfig{
 			Helix: types.AppHelixConfig{

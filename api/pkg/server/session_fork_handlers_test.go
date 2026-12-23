@@ -99,13 +99,14 @@ func seedParentWithInteractions(t *testing.T, mem *memorystore.MemoryStore, pare
 func TestResolveForkTarget_ExplicitRuntimeWins(t *testing.T) {
 	srv, mem := newForkTestServer(t)
 	parent := newTestParentSession("user_a")
-	mem.SeedApp(&types.App{ID: "app_other", AgentKind: types.AgentKindCoding})
+	user := &types.User{ID: "user_a", Type: types.OwnerTypeUser, TokenType: types.TokenTypeOIDC}
+	mem.SeedApp(&types.App{ID: "app_other", Owner: "user_a", AgentKind: types.AgentKindCoding})
 
-	target, err := srv.resolveForkTarget(context.Background(), parent, ForkSessionRequest{
+	target, httpErr := srv.resolveForkTarget(context.Background(), user, parent, ForkSessionRequest{
 		CodeAgentRuntime: types.CodeAgentRuntimeQwenCode,
 		HelixAppID:       "app_other",
 	})
-	require.NoError(t, err)
+	require.Nil(t, httpErr)
 	assert.Equal(t, types.CodeAgentRuntimeQwenCode, target.Runtime)
 	assert.Equal(t, "app_other", target.AppID)
 }
@@ -113,8 +114,10 @@ func TestResolveForkTarget_ExplicitRuntimeWins(t *testing.T) {
 func TestResolveForkTarget_ResolveFromHelixApp(t *testing.T) {
 	srv, mem := newForkTestServer(t)
 	parent := newTestParentSession("user_a")
+	user := &types.User{ID: "user_a", Type: types.OwnerTypeUser, TokenType: types.TokenTypeOIDC}
 	mem.SeedApp(&types.App{
 		ID:        "app_target",
+		Owner:     "user_a",
 		AgentKind: types.AgentKindCoding,
 		Config: types.AppConfig{
 			Helix: types.AppHelixConfig{
@@ -128,8 +131,8 @@ func TestResolveForkTarget_ResolveFromHelixApp(t *testing.T) {
 		},
 	})
 
-	target, err := srv.resolveForkTarget(context.Background(), parent, ForkSessionRequest{HelixAppID: "app_target"})
-	require.NoError(t, err)
+	target, httpErr := srv.resolveForkTarget(context.Background(), user, parent, ForkSessionRequest{HelixAppID: "app_target"})
+	require.Nil(t, httpErr)
 	assert.Equal(t, types.CodeAgentRuntimeGeminiCLI, target.Runtime)
 	assert.Equal(t, "app_target", target.AppID)
 }
@@ -150,8 +153,10 @@ func TestResolveForkTarget_AntigravityResolvesSubscriptionCredentials(t *testing
 	srv.Store = hStore
 	parent := newTestParentSession("user_a")
 	parent.OrganizationID = harnessPolicyOrgID
+	user := &types.User{ID: "user_a", Type: types.OwnerTypeUser, TokenType: types.TokenTypeOIDC}
 	mem.SeedApp(&types.App{
 		ID:             "app_agy",
+		Owner:          "user_a",
 		OrganizationID: harnessPolicyOrgID,
 		AgentKind:      types.AgentKindCoding,
 		Config: types.AppConfig{
@@ -168,8 +173,8 @@ func TestResolveForkTarget_AntigravityResolvesSubscriptionCredentials(t *testing
 		},
 	})
 
-	target, err := srv.resolveForkTarget(context.Background(), parent, ForkSessionRequest{HelixAppID: "app_agy"})
-	require.NoError(t, err)
+	target, httpErr := srv.resolveForkTarget(context.Background(), user, parent, ForkSessionRequest{HelixAppID: "app_agy"})
+	require.Nil(t, httpErr)
 	assert.Equal(t, types.CodeAgentRuntimeAntigravityCLI, target.Runtime)
 	assert.Equal(t, types.CodeAgentCredentialTypeSubscription, target.CredentialType)
 	assert.Empty(t, target.ProviderRef)
@@ -182,7 +187,7 @@ func TestResolveForkTarget_AntigravityResolvesSubscriptionCredentials(t *testing
 		Enabled:             true,
 		SubscriptionEnabled: boolPointer(false),
 	}
-	err = srv.validateOrgCodeAgentHarness(context.Background(), harnessPolicyOrgID, target.Runtime, target.CredentialType, target.ProviderRef)
+	err := srv.validateOrgCodeAgentHarness(context.Background(), harnessPolicyOrgID, target.Runtime, target.CredentialType, target.ProviderRef)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "subscription credentials are not enabled")
 }
@@ -190,8 +195,10 @@ func TestResolveForkTarget_AntigravityResolvesSubscriptionCredentials(t *testing
 func TestResolveForkTarget_AppMissingZedExternalAssistant(t *testing.T) {
 	srv, mem := newForkTestServer(t)
 	parent := newTestParentSession("user_a")
+	user := &types.User{ID: "user_a", Type: types.OwnerTypeUser, TokenType: types.TokenTypeOIDC}
 	mem.SeedApp(&types.App{
 		ID:        "app_no_zed",
+		Owner:     "user_a",
 		AgentKind: types.AgentKindCoding,
 		Config: types.AppConfig{
 			Helix: types.AppHelixConfig{
@@ -200,18 +207,19 @@ func TestResolveForkTarget_AppMissingZedExternalAssistant(t *testing.T) {
 		},
 	})
 
-	_, err := srv.resolveForkTarget(context.Background(), parent, ForkSessionRequest{HelixAppID: "app_no_zed"})
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "no zed_external assistant")
+	_, httpErr := srv.resolveForkTarget(context.Background(), user, parent, ForkSessionRequest{HelixAppID: "app_no_zed"})
+	require.NotNil(t, httpErr)
+	assert.Contains(t, httpErr.Message, "no zed_external assistant")
 }
 
 func TestResolveForkTarget_AppNotFound(t *testing.T) {
 	srv, _ := newForkTestServer(t)
 	parent := newTestParentSession("user_a")
+	user := &types.User{ID: "user_a", Type: types.OwnerTypeUser, TokenType: types.TokenTypeOIDC}
 
-	_, err := srv.resolveForkTarget(context.Background(), parent, ForkSessionRequest{HelixAppID: "app_missing"})
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "failed to look up target app")
+	_, httpErr := srv.resolveForkTarget(context.Background(), user, parent, ForkSessionRequest{HelixAppID: "app_missing"})
+	require.NotNil(t, httpErr)
+	assert.Contains(t, httpErr.Message, "failed to look up target app")
 }
 
 func TestForkSessionFromParent_SnapshotsTranscriptAndPausesParent(t *testing.T) {
