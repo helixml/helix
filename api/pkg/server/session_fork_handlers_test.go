@@ -101,13 +101,13 @@ func TestResolveForkTarget_ExplicitRuntimeWins(t *testing.T) {
 	parent := newTestParentSession("user_a")
 	mem.SeedApp(&types.App{ID: "app_other", AgentKind: types.AgentKindCoding})
 
-	runtime, appID, err := srv.resolveForkTarget(context.Background(), parent, ForkSessionRequest{
+	target, err := srv.resolveForkTarget(context.Background(), parent, ForkSessionRequest{
 		CodeAgentRuntime: types.CodeAgentRuntimeQwenCode,
 		HelixAppID:       "app_other",
 	})
 	require.NoError(t, err)
-	assert.Equal(t, types.CodeAgentRuntimeQwenCode, runtime)
-	assert.Equal(t, "app_other", appID)
+	assert.Equal(t, types.CodeAgentRuntimeQwenCode, target.Runtime)
+	assert.Equal(t, "app_other", target.AppID)
 }
 
 func TestResolveForkTarget_ResolveFromHelixApp(t *testing.T) {
@@ -128,10 +128,63 @@ func TestResolveForkTarget_ResolveFromHelixApp(t *testing.T) {
 		},
 	})
 
-	runtime, appID, err := srv.resolveForkTarget(context.Background(), parent, ForkSessionRequest{HelixAppID: "app_target"})
+	target, err := srv.resolveForkTarget(context.Background(), parent, ForkSessionRequest{HelixAppID: "app_target"})
 	require.NoError(t, err)
-	assert.Equal(t, types.CodeAgentRuntimeGeminiCLI, runtime)
-	assert.Equal(t, "app_target", appID)
+	assert.Equal(t, types.CodeAgentRuntimeGeminiCLI, target.Runtime)
+	assert.Equal(t, "app_target", target.AppID)
+}
+
+func TestResolveForkTarget_AntigravityResolvesSubscriptionCredentials(t *testing.T) {
+	srv, mem := newForkTestServer(t)
+	hStore := &harnessPolicyStore{
+		MemoryStore: mem,
+		policies: map[types.CodeAgentRuntime]*types.OrgCodeAgentHarness{
+			types.CodeAgentRuntimeAntigravityCLI: {
+				OrganizationID:      harnessPolicyOrgID,
+				Runtime:             types.CodeAgentRuntimeAntigravityCLI,
+				Enabled:             true,
+				SubscriptionEnabled: boolPointer(true),
+			},
+		},
+	}
+	srv.Store = hStore
+	parent := newTestParentSession("user_a")
+	parent.OrganizationID = harnessPolicyOrgID
+	mem.SeedApp(&types.App{
+		ID:             "app_agy",
+		OrganizationID: harnessPolicyOrgID,
+		AgentKind:      types.AgentKindCoding,
+		Config: types.AppConfig{
+			Helix: types.AppHelixConfig{
+				Assistants: []types.AssistantConfig{
+					{
+						AgentType:               types.AgentTypeZedExternal,
+						CodeAgentRuntime:        types.CodeAgentRuntimeAntigravityCLI,
+						CodeAgentCredentialType: types.CodeAgentCredentialTypeSubscription,
+						Model:                   "gemini-4-neon",
+					},
+				},
+			},
+		},
+	})
+
+	target, err := srv.resolveForkTarget(context.Background(), parent, ForkSessionRequest{HelixAppID: "app_agy"})
+	require.NoError(t, err)
+	assert.Equal(t, types.CodeAgentRuntimeAntigravityCLI, target.Runtime)
+	assert.Equal(t, types.CodeAgentCredentialTypeSubscription, target.CredentialType)
+	assert.Empty(t, target.ProviderRef)
+	require.NoError(t, srv.validateOrgCodeAgentHarness(context.Background(), harnessPolicyOrgID, target.Runtime, target.CredentialType, target.ProviderRef))
+
+	// Disabling subscription rejects the fork target.
+	hStore.policies[types.CodeAgentRuntimeAntigravityCLI] = &types.OrgCodeAgentHarness{
+		OrganizationID:      harnessPolicyOrgID,
+		Runtime:             types.CodeAgentRuntimeAntigravityCLI,
+		Enabled:             true,
+		SubscriptionEnabled: boolPointer(false),
+	}
+	err = srv.validateOrgCodeAgentHarness(context.Background(), harnessPolicyOrgID, target.Runtime, target.CredentialType, target.ProviderRef)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "subscription credentials are not enabled")
 }
 
 func TestResolveForkTarget_AppMissingZedExternalAssistant(t *testing.T) {
@@ -147,7 +200,7 @@ func TestResolveForkTarget_AppMissingZedExternalAssistant(t *testing.T) {
 		},
 	})
 
-	_, _, err := srv.resolveForkTarget(context.Background(), parent, ForkSessionRequest{HelixAppID: "app_no_zed"})
+	_, err := srv.resolveForkTarget(context.Background(), parent, ForkSessionRequest{HelixAppID: "app_no_zed"})
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "no zed_external assistant")
 }
@@ -156,7 +209,7 @@ func TestResolveForkTarget_AppNotFound(t *testing.T) {
 	srv, _ := newForkTestServer(t)
 	parent := newTestParentSession("user_a")
 
-	_, _, err := srv.resolveForkTarget(context.Background(), parent, ForkSessionRequest{HelixAppID: "app_missing"})
+	_, err := srv.resolveForkTarget(context.Background(), parent, ForkSessionRequest{HelixAppID: "app_missing"})
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "failed to look up target app")
 }

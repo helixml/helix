@@ -479,3 +479,74 @@ func TestSwitchAgentHTTPRejectsAppForSpecTask(t *testing.T) {
 	require.Equal(t, http.StatusBadRequest, rr.Code)
 	assert.Contains(t, rr.Body.String(), "code_agent_config")
 }
+
+func TestSwitchAgentHTTPToAntigravityInOrg(t *testing.T) {
+	srv, mem := newForkTestServer(t)
+	hStore := &harnessPolicyStore{
+		MemoryStore: mem,
+		policies:    map[types.CodeAgentRuntime]*types.OrgCodeAgentHarness{},
+	}
+	srv.Store = hStore
+	ctx := context.Background()
+	user := &types.User{ID: "user_a", Type: types.OwnerTypeUser, TokenType: types.TokenTypeOIDC}
+
+	mem.SeedApp(&types.App{
+		ID:             "app_claude",
+		OrganizationID: harnessPolicyOrgID,
+		AgentKind:      types.AgentKindCoding,
+		Config: types.AppConfig{Helix: types.AppHelixConfig{
+			Name: "Claude",
+			Assistants: []types.AssistantConfig{{
+				AgentType:        types.AgentTypeZedExternal,
+				CodeAgentRuntime: types.CodeAgentRuntimeClaudeCode,
+				Model:            "claude-opus-5-5",
+			}},
+		}},
+	})
+	mem.SeedApp(&types.App{
+		ID:             "app_antigravity",
+		OrganizationID: harnessPolicyOrgID,
+		AgentKind:      types.AgentKindCoding,
+		Config: types.AppConfig{Helix: types.AppHelixConfig{
+			Name: "Antigravity",
+			Assistants: []types.AssistantConfig{{
+				AgentType:               types.AgentTypeZedExternal,
+				CodeAgentRuntime:        types.CodeAgentRuntimeAntigravityCLI,
+				CodeAgentCredentialType: types.CodeAgentCredentialTypeSubscription,
+				Model:                   "gemini-4-neon",
+			}},
+		}},
+	})
+
+	session := newTestParentSession(user.ID)
+	session.OrganizationID = harnessPolicyOrgID
+	session.ParentApp = "app_claude"
+	session.Metadata.CodeAgentRuntime = types.CodeAgentRuntimeClaudeCode
+	seedParentWithInteractions(t, mem, session, 1)
+
+	// When Antigravity subscription is disabled on the org, switching is rejected.
+	hStore.policies[types.CodeAgentRuntimeAntigravityCLI] = &types.OrgCodeAgentHarness{
+		OrganizationID:      harnessPolicyOrgID,
+		Runtime:             types.CodeAgentRuntimeAntigravityCLI,
+		Enabled:             true,
+		SubscriptionEnabled: boolPointer(false),
+	}
+	rr := callSwitchAgentHTTP(t, srv, user, session.ID, SwitchAgentRequest{HelixAppID: "app_antigravity"})
+	require.Equal(t, http.StatusUnprocessableEntity, rr.Code)
+	assert.Contains(t, rr.Body.String(), "subscription credentials are not enabled")
+
+	// When Antigravity subscription is enabled on the org, switching succeeds.
+	hStore.policies[types.CodeAgentRuntimeAntigravityCLI] = &types.OrgCodeAgentHarness{
+		OrganizationID:      harnessPolicyOrgID,
+		Runtime:             types.CodeAgentRuntimeAntigravityCLI,
+		Enabled:             true,
+		SubscriptionEnabled: boolPointer(true),
+	}
+	rr = callSwitchAgentHTTP(t, srv, user, session.ID, SwitchAgentRequest{HelixAppID: "app_antigravity"})
+	require.Equal(t, http.StatusOK, rr.Code, "body: %s", rr.Body.String())
+
+	updated, err := mem.GetSession(ctx, session.ID)
+	require.NoError(t, err)
+	assert.Equal(t, "app_antigravity", updated.ParentApp)
+	assert.Equal(t, types.CodeAgentRuntimeAntigravityCLI, updated.Metadata.CodeAgentRuntime)
+}

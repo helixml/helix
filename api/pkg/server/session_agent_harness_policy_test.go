@@ -15,11 +15,12 @@ import (
 
 const harnessPolicyOrgID = "org_harness_policy"
 
-// harnessPolicyStore disables one runtime for harnessPolicyOrgID only, so a
+// harnessPolicyStore overrides harness rows for harnessPolicyOrgID only, so a
 // check against any other organization ID sees the default (enabled) policy.
 type harnessPolicyStore struct {
 	*memorystore.MemoryStore
 	disabled types.CodeAgentRuntime
+	policies map[types.CodeAgentRuntime]*types.OrgCodeAgentHarness
 }
 
 func (s *harnessPolicyStore) GetOrganizationMembership(_ context.Context, q *store.GetOrganizationMembershipQuery) (*types.OrganizationMembership, error) {
@@ -30,7 +31,13 @@ func (s *harnessPolicyStore) GetOrganizationMembership(_ context.Context, q *sto
 }
 
 func (s *harnessPolicyStore) GetOrgCodeAgentHarness(_ context.Context, orgID string, runtime types.CodeAgentRuntime) (*types.OrgCodeAgentHarness, error) {
-	if orgID != harnessPolicyOrgID || runtime != s.disabled {
+	if orgID != harnessPolicyOrgID {
+		return nil, store.ErrNotFound
+	}
+	if h, ok := s.policies[runtime]; ok {
+		return h, nil
+	}
+	if runtime != s.disabled {
 		return nil, store.ErrNotFound
 	}
 	return &types.OrgCodeAgentHarness{OrganizationID: orgID, Runtime: runtime, Enabled: false}, nil
@@ -78,4 +85,53 @@ func TestForkRejectsRuntimeDisabledForOrg(t *testing.T) {
 	parent, err := mem.GetSession(context.Background(), session.ID)
 	require.NoError(t, err)
 	assert.False(t, parent.Metadata.Paused, "a rejected fork must not pause the parent")
+}
+
+func TestForkHTTPToAntigravityInOrg(t *testing.T) {
+	mem := memorystore.New()
+	ps, err := pubsub.NewInMemoryNats()
+	require.NoError(t, err)
+	hStore := &harnessPolicyStore{
+		MemoryStore: mem,
+		policies:    map[types.CodeAgentRuntime]*types.OrgCodeAgentHarness{},
+	}
+	srv := NewTestServer(hStore, ps)
+
+	user := &types.User{ID: "user_a", Type: types.OwnerTypeUser, TokenType: types.TokenTypeOIDC}
+	seedCodingAgent(mem, "app_parent", "anthropic", "claude-opus-4-7")
+	mem.SeedApp(&types.App{
+		ID:             "app_antigravity",
+		AgentKind:      types.AgentKindCoding,
+		OrganizationID: harnessPolicyOrgID,
+		Config: types.AppConfig{Helix: types.AppHelixConfig{
+			Assistants: []types.AssistantConfig{{
+				AgentType:               types.AgentTypeZedExternal,
+				CodeAgentRuntime:        types.CodeAgentRuntimeAntigravityCLI,
+				CodeAgentCredentialType: types.CodeAgentCredentialTypeSubscription,
+				Model:                   "gemini-4-neon",
+			}},
+		}},
+	})
+	session := newTestParentSession(user.ID)
+	session.OrganizationID = harnessPolicyOrgID
+	seedParentWithInteractions(t, mem, session, 1)
+
+	hStore.policies[types.CodeAgentRuntimeAntigravityCLI] = &types.OrgCodeAgentHarness{
+		OrganizationID:      harnessPolicyOrgID,
+		Runtime:             types.CodeAgentRuntimeAntigravityCLI,
+		Enabled:             true,
+		SubscriptionEnabled: boolPointer(false),
+	}
+	rr := callForkHTTP(t, srv, user, session.ID, ForkSessionRequest{HelixAppID: "app_antigravity"})
+	require.Equal(t, http.StatusUnprocessableEntity, rr.Code, "body: %s", rr.Body.String())
+	assert.Contains(t, rr.Body.String(), "subscription credentials are not enabled")
+
+	hStore.policies[types.CodeAgentRuntimeAntigravityCLI] = &types.OrgCodeAgentHarness{
+		OrganizationID:      harnessPolicyOrgID,
+		Runtime:             types.CodeAgentRuntimeAntigravityCLI,
+		Enabled:             true,
+		SubscriptionEnabled: boolPointer(true),
+	}
+	rr = callForkHTTP(t, srv, user, session.ID, ForkSessionRequest{HelixAppID: "app_antigravity"})
+	require.Equal(t, http.StatusOK, rr.Code, "body: %s", rr.Body.String())
 }

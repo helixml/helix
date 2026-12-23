@@ -174,7 +174,7 @@ const formatModelPricing = (pricing: TypesOpenAIModel['model_info'] extends infe
   const fmt = (rate: string) => {
     const val = parseFloat(rate) * 1_000_000;
     if (!Number.isFinite(val)) return '';
-    return val >= 1 ? `$${val.toFixed(2)}` : `$${val.toFixed(2)}`;
+    return `$${val.toFixed(2)}`;
   };
   const parts: string[] = [];
   if (pricing.prompt && pricing.completion) {
@@ -873,16 +873,7 @@ export const AdvancedModelPicker: React.FC<AdvancedModelPickerProps> = ({
                             {pricingParts.join(' · ')}
                           </Typography>
                         ) : (
-                          <Typography
-                            variant="caption"
-                            component="span"
-                            sx={{
-                              color: lightTheme.textColorFaded,
-                              fontSize: '0.72rem',
-                            }}
-                          >
-                            Included
-                          </Typography>
+                          <Box component="span" sx={{ display: { xs: 'inline-block', sm: 'none' } }} />
                         )}
 
                         {/* Mobile capability icons on Row 3 */}

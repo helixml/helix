@@ -206,6 +206,67 @@ function formatSubscriptionOwner(
   )
 }
 
+type AppCodeAgentRuntime = 'zed_agent' | 'qwen_code' | 'claude_code' | 'gemini_cli' | 'codex_cli' | 'antigravity_cli' | 'goose_code' | 'opencode' | 'deepseek_harness'
+
+export interface AppRuntimeSwitchPatch {
+  code_agent_runtime: AppCodeAgentRuntime
+  code_agent_credential_type?: 'subscription' | 'api_key'
+  provider?: string
+  model?: string
+}
+
+export function buildAppRuntimeSwitchPatch(
+  newRuntime: AppCodeAgentRuntime,
+  current: {
+    credentialType: 'subscription' | 'api_key'
+    provider: string
+    model: string
+  },
+  catalogue: {
+    antigravityModels: ReadonlyArray<{ id: string }>
+    defaultAntigravityModel: string
+    codexModels: ReadonlyArray<{ id: string }>
+    defaultCodexModel: string
+    claudeModels: ReadonlyArray<{ id: string }>
+  },
+): AppRuntimeSwitchPatch {
+  if (newRuntime === 'antigravity_cli') {
+    const validAntigravityModel = catalogue.antigravityModels.some((m) => m.id === current.model)
+    return {
+      code_agent_runtime: newRuntime,
+      code_agent_credential_type: 'subscription',
+      provider: '',
+      model: validAntigravityModel ? current.model : catalogue.defaultAntigravityModel,
+    }
+  }
+  if (newRuntime === 'codex_cli') {
+    if (current.credentialType === 'subscription') {
+      const validCodexModel = catalogue.codexModels.some((m) => m.id === current.model)
+      return {
+        code_agent_runtime: newRuntime,
+        code_agent_credential_type: 'subscription',
+        provider: '',
+        model: validCodexModel ? current.model : catalogue.defaultCodexModel,
+      }
+    }
+    return { code_agent_runtime: newRuntime }
+  }
+  if (newRuntime === 'claude_code') {
+    return { code_agent_runtime: newRuntime }
+  }
+  // Non-subscription runtimes always require API-key credentials; clear any
+  // leftover subscription credentials and subscription-only model selection.
+  if (current.credentialType === 'subscription') {
+    return {
+      code_agent_runtime: newRuntime,
+      code_agent_credential_type: 'api_key',
+      provider: '',
+      model: '',
+    }
+  }
+  return { code_agent_runtime: newRuntime }
+}
+
 const AppSettings: FC<AppSettingsProps> = ({
   id,
   app,
@@ -718,20 +779,23 @@ const AppSettings: FC<AppSettingsProps> = ({
                 <Select
                   value={code_agent_runtime}
                   onChange={(e) => {
-                    const newRuntime = e.target.value as 'zed_agent' | 'qwen_code' | 'claude_code' | 'codex_cli' | 'antigravity_cli' | 'goose_code' | 'opencode' | 'deepseek_harness';
+                    const newRuntime = e.target.value as AppCodeAgentRuntime;
+                    const patch = buildAppRuntimeSwitchPatch(
+                      newRuntime,
+                      { credentialType: claudeCodeMode, provider, model },
+                      catalogue,
+                    );
                     setCodeAgentRuntime(newRuntime);
-                    if (newRuntime === 'codex_cli' && !model) {
-                      setModel(catalogue.defaultCodexModel)
-                      onUpdate({ code_agent_runtime: newRuntime, model: catalogue.defaultCodexModel })
-                    } else if (newRuntime === 'antigravity_cli') {
-                      const nextModel = (!model || model === 'antigravity-default') ? catalogue.defaultAntigravityModel : model
-                      setClaudeCodeMode('subscription')
-                      setProvider('')
-                      setModel(nextModel)
-                      onUpdate({ code_agent_runtime: newRuntime, code_agent_credential_type: 'subscription', provider: '', model: nextModel })
-                    } else {
-                      onUpdate({ code_agent_runtime: newRuntime })
+                    if (patch.code_agent_credential_type !== undefined) {
+                      setClaudeCodeMode(patch.code_agent_credential_type);
                     }
+                    if (patch.provider !== undefined) {
+                      setProvider(patch.provider);
+                    }
+                    if (patch.model !== undefined) {
+                      setModel(patch.model);
+                    }
+                    onUpdate(patch);
                   }}
                   disabled={readOnly}
                   renderValue={(runtime) => (

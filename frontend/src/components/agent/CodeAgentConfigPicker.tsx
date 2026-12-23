@@ -113,8 +113,8 @@ function isSubscriptionRuntime(runtime: Runtime): boolean {
     || runtime === TypesCodeAgentRuntime.CodeAgentRuntimeAntigravityCLI
 }
 
-// Antigravity picks its own Gemini model, so its subscription offers one
-// choice that leaves the decision to agy.
+// Fallback model id sent when /api/v1/config has not delivered the
+// Antigravity model catalogue yet; backend treats it as "use ACP default".
 export const ANTIGRAVITY_DEFAULT_MODEL = 'antigravity-default'
 
 function apiModelOptions(providers: TypesProviderEndpoint[], organizationName?: string): ModelOption[] {
@@ -197,11 +197,13 @@ function defaultCodeAgentConfig(
   enforceOrgPolicy: boolean,
   claudeSubscriptionAvailable: boolean,
   codexSubscriptionAvailable: boolean,
+  antigravitySubscriptionAvailable: boolean,
   catalogue: CodeAgentModelCatalogue,
 ): TypesCodeAgentExecutionConfig | undefined {
   const nativeRuntimes = [
     TypesCodeAgentRuntime.CodeAgentRuntimeClaudeCode,
     TypesCodeAgentRuntime.CodeAgentRuntimeCodexCLI,
+    TypesCodeAgentRuntime.CodeAgentRuntimeAntigravityCLI,
   ]
   const runtimes = [...new Set([
     ...(preferredRuntime ? [preferredRuntime] : []),
@@ -212,14 +214,18 @@ function defaultCodeAgentConfig(
   for (const runtime of runtimes) {
     const subscriptionAvailable = runtime === TypesCodeAgentRuntime.CodeAgentRuntimeClaudeCode
       ? claudeSubscriptionAvailable
-      : runtime === TypesCodeAgentRuntime.CodeAgentRuntimeCodexCLI && codexSubscriptionAvailable
+      : runtime === TypesCodeAgentRuntime.CodeAgentRuntimeCodexCLI
+        ? codexSubscriptionAvailable
+        : runtime === TypesCodeAgentRuntime.CodeAgentRuntimeAntigravityCLI && antigravitySubscriptionAvailable
     if (subscriptionAvailable) {
       return {
         runtime,
         credential_type: TypesCodeAgentCredentialType.CodeAgentCredentialTypeSubscription,
         model: runtime === TypesCodeAgentRuntime.CodeAgentRuntimeClaudeCode
           ? catalogue.defaultClaudeModel
-          : catalogue.defaultCodexModel,
+          : runtime === TypesCodeAgentRuntime.CodeAgentRuntimeCodexCLI
+            ? catalogue.defaultCodexModel
+            : catalogue.defaultAntigravityModel,
       }
     }
   }
@@ -418,6 +424,10 @@ const CodeAgentConfigPicker: FC<CodeAgentConfigPickerProps> = ({
     orgHarnesses,
     TypesCodeAgentRuntime.CodeAgentRuntimeCodexCLI,
   )
+  const antigravityStatus = findHarnessStatus(
+    orgHarnesses,
+    TypesCodeAgentRuntime.CodeAgentRuntimeAntigravityCLI,
+  )
   const claudeSubscriptionDefaultAvailable = orgName
     ? !!claudeStatus?.enabled
       && claudeStatus.subscription_enabled === true
@@ -428,6 +438,11 @@ const CodeAgentConfigPicker: FC<CodeAgentConfigPickerProps> = ({
       && codexStatus.subscription_enabled === true
       && !!codexStatus.viewer_has_subscription
     : !!codexSubscriptions?.some((subscription) => subscription.owner_type === 'user')
+  const antigravitySubscriptionDefaultAvailable = orgName
+    ? !!antigravityStatus?.enabled
+      && antigravityStatus.subscription_enabled === true
+      && !!antigravityStatus.viewer_has_subscription
+    : !!antigravitySubscriptions?.some((subscription) => subscription.owner_type === 'user' && subscription.status === 'active')
 
   const orgDefaultValue = orgSettings?.specs?.find((spec) => spec.key === 'agent.default')?.value
   const configuredOrgDefault = parseOrgDefaultRuntime(orgDefaultValue)
@@ -448,6 +463,7 @@ const CodeAgentConfigPicker: FC<CodeAgentConfigPickerProps> = ({
     !!orgName,
     claudeSubscriptionDefaultAvailable,
     codexSubscriptionDefaultAvailable,
+    antigravitySubscriptionDefaultAvailable,
     catalogue,
   )
 

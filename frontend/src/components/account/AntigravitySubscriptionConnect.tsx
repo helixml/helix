@@ -21,6 +21,7 @@ import {
   useStartAntigravityLogin,
 } from '../../services/antigravitySubscriptionsService'
 import { codeAgentHarnessesQueryKey } from '../../services/codeAgentHarnessesService'
+import { APP_MONO_FONT_FAMILY } from '../../styles/typography'
 
 interface Props {
   // Organization whose Antigravity runtime is switched on once sign-in completes.
@@ -294,7 +295,7 @@ export default function AntigravitySubscriptionConnect({ enableForOrgId }: Props
                       }}
                       inputProps={{
                         'aria-label': 'Authorization code',
-                        style: { fontFamily: 'monospace', fontSize: '0.84rem' },
+                        style: { fontFamily: APP_MONO_FONT_FAMILY, fontSize: '0.84rem' },
                       }}
                       value={code}
                       autoComplete="off"
