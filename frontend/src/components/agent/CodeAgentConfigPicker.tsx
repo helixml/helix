@@ -378,7 +378,9 @@ const CodeAgentConfigPicker: FC<CodeAgentConfigPickerProps> = ({
     || (!loadingOrgSettings && !fetchingOrgSettings)
   // The model catalogue arrives with /api/v1/config; until it has, a default
   // would be an empty model.
-  const catalogueLoaded = catalogue.claudeModels.length > 0 || catalogue.codexModels.length > 0
+  const catalogueLoaded = catalogue.claudeModels.length > 0
+    || catalogue.codexModels.length > 0
+    || catalogue.antigravityModels.length > 0
   const policySettled = settingsLoaded && !refetchingOrgHarnesses && orgDefaultSettled && catalogueLoaded
   const hasAnyRuntime = selectableRuntimes.length > 0
   const selectedRuntimeEnabled = !orgName

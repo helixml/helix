@@ -41,6 +41,14 @@ export const CODEX_EFFORT_OPTIONS: ReadonlyArray<CodeAgentEffortOption> = [
   { value: 'ultra', label: 'Ultra', description: 'Deepest reasoning for supported models' },
 ]
 
+export const ANTIGRAVITY_EFFORT_OPTIONS: ReadonlyArray<CodeAgentEffortOption> = [
+  { value: 'default', label: 'Default', description: 'Use the model/runtime default' },
+  { value: 'low', label: 'Low', description: 'Faster responses with less reasoning' },
+  { value: 'medium', label: 'Medium', description: 'Balanced reasoning effort' },
+  { value: 'high', label: 'High', description: 'More thorough reasoning, usually slower' },
+  { value: 'xhigh', label: 'Extra High', description: 'Extra high reasoning depth for supported models' },
+]
+
 /**
  * Effort options for a code agent.
  *
@@ -60,7 +68,11 @@ export const getCodeAgentEffortOptions = (
   runtime: string,
   supportedEfforts?: readonly string[],
 ): ReadonlyArray<CodeAgentEffortOption> => {
-  const runtimeOptions = runtime === 'claude_code' ? CLAUDE_CODE_EFFORT_OPTIONS : CODEX_EFFORT_OPTIONS
+  const runtimeOptions = runtime === 'claude_code'
+    ? CLAUDE_CODE_EFFORT_OPTIONS
+    : runtime === 'antigravity_cli'
+      ? ANTIGRAVITY_EFFORT_OPTIONS
+      : CODEX_EFFORT_OPTIONS
   if (!supportedEfforts || supportedEfforts.length === 0) return runtimeOptions
 
   const supported = new Set(supportedEfforts.map((effort) => effort.toLowerCase()))

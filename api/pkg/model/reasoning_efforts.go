@@ -207,6 +207,40 @@ var reasoningEffortProfiles = []types.ReasoningEffortProfile{
 		Source:         types.EffortSourceProbed, VerifiedAt: "2026-09-24",
 		Notes: "Probed glm-5.3-flash on ds4-flash-node06: every value (none…xhigh, and garbage) is accepted and yields the same prompt-token count, so the template ignores reasoning_effort. Offering an effort would be a control that does nothing.",
 	},
+
+	// --- Google Antigravity ACP ----------------------------------------------
+	// Probed against antigravity-acp v1.6.2 (ACP session/new configOptions).
+	{
+		Family: "gemini-4-neon", Parameter: types.EffortParamReasoningEffort,
+		Supported: []string{"low", "medium", "high", "xhigh"},
+		Default:   "high", SupportsEffort: true,
+		Source: types.EffortSourceProbed, VerifiedAt: "2026-12-23",
+	},
+	{
+		Family: "gemini-4-carbon", Parameter: types.EffortParamReasoningEffort,
+		Supported: []string{"low", "medium", "high"},
+		Rejected:  []string{"xhigh"},
+		Default:   "medium", SupportsEffort: true,
+		Source: types.EffortSourceProbed, VerifiedAt: "2026-12-23",
+	},
+	{
+		Family: "gemini-helium", Parameter: types.EffortParamReasoningEffort,
+		Supported: []string{"low", "medium", "high", "xhigh"},
+		Default:   "high", SupportsEffort: true,
+		Source: types.EffortSourceProbed, VerifiedAt: "2026-12-23",
+	},
+	{
+		Family: "gemini-4-hydrogen", Parameter: types.EffortParamReasoningEffort,
+		Supported: []string{"low", "medium", "high", "xhigh"},
+		Default:   "high", SupportsEffort: true,
+		Source: types.EffortSourceProbed, VerifiedAt: "2026-12-23",
+	},
+	{
+		Family: "gemini-pro-orchestrator", Parameter: types.EffortParamReasoningEffort,
+		SupportsEffort: false,
+		Source:         types.EffortSourceProbed, VerifiedAt: "2026-12-23",
+		Notes: "Orchestrator models in antigravity-acp do not expose a thought_level config option.",
+	},
 }
 
 // normalizeModelIDForEffort lowercases and strips a provider prefix so

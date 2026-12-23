@@ -207,10 +207,45 @@ func (d *SettingsDaemon) fetchAntigravityCredentials() (*antigravityCredentials,
 	return &credentials, nil
 }
 
+// antigravityThoughtLevel maps a Helix reasoning_effort string to the
+// thought_level config option accepted by antigravity-acp for the given model.
+// Returns "" when the effort is unset/"none" or when the model has no
+// thought_level option (e.g. orchestrator models).
+func antigravityThoughtLevel(model, effort string) string {
+	switch effort {
+	case "", "none", "default":
+		return ""
+	}
+	// Orchestrator models in antigravity-acp do not expose thought_level.
+	switch model {
+	case "gemini-pro-orchestrator-neon", "gemini-pro-orchestrator":
+		return ""
+	}
+	// Claude and Gemini Carbon cap thought_level at "high"; Gemini Neon,
+	// Helium, and Hydrogen support up to "xhigh".
+	supportsXHigh := model == "" || model == "antigravity-default" ||
+		model == "gemini-4-neon" || model == "gemini-helium" || model == "gemini-4-hydrogen"
+	switch effort {
+	case "low", "medium", "high":
+		return effort
+	case "xhigh", "max", "ultra":
+		if supportsXHigh {
+			return "xhigh"
+		}
+		return "high"
+	default:
+		return ""
+	}
+}
+
 // antigravityAgentServer registers Google's antigravity-acp once its token is
 // on disk. Zed installs the agent on demand from the ACP registry, as it does
 // Claude Code and Codex; without the token every thread would stop at
 // "Authentication required".
+//
+// Zed's CustomAgentServerSettings::Registry ignores default_model and applies
+// default_config_options via ACP session/set_config_option instead ("model"
+// and "thought_level" for antigravity-acp).
 func (d *SettingsDaemon) antigravityAgentServer() map[string]interface{} {
 	if readAntigravityCLIToken() == nil {
 		if !d.antigravitySubscriptionAvailable {
@@ -227,8 +262,17 @@ func (d *SettingsDaemon) antigravityAgentServer() map[string]interface{} {
 			"AGY_CLI_DISABLE_AUTO_UPDATE":      "true",
 		},
 	}
-	if d.codeAgentConfig != nil && d.codeAgentConfig.Model != "" && d.codeAgentConfig.Model != "antigravity-default" {
-		config["default_model"] = d.codeAgentConfig.Model
+	if d.codeAgentConfig != nil {
+		defaultConfigOptions := map[string]string{}
+		if d.codeAgentConfig.Model != "" && d.codeAgentConfig.Model != "antigravity-default" {
+			defaultConfigOptions["model"] = d.codeAgentConfig.Model
+		}
+		if level := antigravityThoughtLevel(d.codeAgentConfig.Model, d.codeAgentConfig.ReasoningEffort); level != "" {
+			defaultConfigOptions["thought_level"] = level
+		}
+		if len(defaultConfigOptions) > 0 {
+			config["default_config_options"] = defaultConfigOptions
+		}
 	}
 	return map[string]interface{}{
 		"antigravity-acp": config,

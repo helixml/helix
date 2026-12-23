@@ -103,12 +103,34 @@ func TestAntigravityAgentServerWaitsForCredentials(t *testing.T) {
 	require.True(t, ok)
 	assert.Equal(t, "1", env["AGY_CLI_FORCE_FILE_TOKEN_STORAGE"])
 	assert.Equal(t, "true", env["AGY_CLI_DISABLE_AUTO_UPDATE"])
+	assert.NotContains(t, agent, "default_config_options")
 	assert.NotContains(t, agent, "default_model")
 
 	daemon.codeAgentConfig.Model = "gemini-4-neon"
+	daemon.codeAgentConfig.ReasoningEffort = "xhigh"
 	serversWithModel := daemon.generateAgentServerConfig()
 	agentWithModel := serversWithModel["antigravity-acp"].(map[string]interface{})
-	assert.Equal(t, "gemini-4-neon", agentWithModel["default_model"])
+	assert.Equal(t, map[string]string{
+		"model":         "gemini-4-neon",
+		"thought_level": "xhigh",
+	}, agentWithModel["default_config_options"])
+
+	// Claude and Carbon cap thought_level at "high".
+	daemon.codeAgentConfig.Model = "claude-opus-5-5"
+	daemon.codeAgentConfig.ReasoningEffort = "xhigh"
+	agentClaude := daemon.generateAgentServerConfig()["antigravity-acp"].(map[string]interface{})
+	assert.Equal(t, map[string]string{
+		"model":         "claude-opus-5-5",
+		"thought_level": "high",
+	}, agentClaude["default_config_options"])
+
+	// Orchestrator models omit thought_level.
+	daemon.codeAgentConfig.Model = "gemini-pro-orchestrator-neon"
+	daemon.codeAgentConfig.ReasoningEffort = "high"
+	agentOrch := daemon.generateAgentServerConfig()["antigravity-acp"].(map[string]interface{})
+	assert.Equal(t, map[string]string{
+		"model": "gemini-pro-orchestrator-neon",
+	}, agentOrch["default_config_options"])
 }
 
 // Once antigravity acp refreshes an access_token into antigravity-oauth-token,
