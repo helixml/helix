@@ -134,6 +134,7 @@ steps:
       - ./desktop/shared/test-helix-npx.sh
       - ./desktop/shared/test-helix-browser.sh
       - ./scripts/test-deploy-prod.sh
+      - ./scripts/test-stack-compose-overlay.sh
       - sh scripts/test-image-publish.sh
       - sh scripts/test-image-layer-depth.sh
       - sh scripts/check-postgres-defaults.sh
