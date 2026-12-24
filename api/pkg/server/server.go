@@ -583,8 +583,16 @@ func NewServer(
 	// Returns (nil, nil) when HELIX_COMPUTE_PROVIDER is unset, leaving
 	// Helix on the legacy self-registered-host path. A non-nil error
 	// is fatal: better to fail boot than start with a misconfigured
-	// Manager that silently drops Provision calls.
-	computeManager, err := bootstrap.Bootstrap(cfg.Compute, cfg.SandboxMaxDevContainers, cfg.WebServer.URL, cfg.WebServer.RunnerToken, store)
+	// Manager that silently drops Provision calls. Managed hosts mint a
+	// per-runner token bound to their own sandbox id (never the shared
+	// RUNNER_TOKEN) and revoke it (closing live tunnels) on teardown.
+	computeManager, err := bootstrap.Bootstrap(
+		cfg.Compute,
+		cfg.SandboxMaxDevContainers,
+		cfg.WebServer.URL,
+		store,
+		func(tokenID string) { apiServer.closeRunnerTokenTunnels(tokenID) },
+	)
 	if err != nil {
 		return nil, fmt.Errorf("bootstrap compute subsystem: %w", err)
 	}
@@ -2860,9 +2868,9 @@ func (apiServer *HelixAPIServer) handleRevDial() http.Handler {
 			return
 		}
 
-		// The runner token is shared by every sandbox host, so it only
-		// registers host tunnels. Desktop tunnels belong to one session and
-		// are registered with that session's own key (checked below).
+		// Runner tokens only register host tunnels ("hydra-" / "sandbox-").
+		// Desktop tunnels belong to one session and are registered with that
+		// session's own key (checked below).
 		if user.TokenType == types.TokenTypeRunner && !runnerTokenMayRegisterRevDial(runnerID) {
 			log.Warn().
 				Str("runner_id", runnerID).
@@ -2872,7 +2880,7 @@ func (apiServer *HelixAPIServer) handleRevDial() http.Handler {
 			return
 		}
 		// A per-runner token registers only its own host's tunnels; the
-		// shared token may be refused outright (RUNNER_REQUIRE_PER_HOST_TOKENS).
+		// shared token is refused by default (RUNNER_REQUIRE_PER_HOST_TOKENS).
 		if err := apiServer.authorizeRunnerIdentity(user, runnerID); err != nil {
 			runnerRefusalLog().Warn().
 				Err(err).
@@ -3006,10 +3014,9 @@ func (apiServer *HelixAPIServer) handleRevDial() http.Handler {
 		log.Trace().Str("runner_id", runnerID).Msg("WebSocket control connection established")
 
 		// Register the reverse dial connection in connman. The last
-		// registration wins, so a host that reconnects always gets its id
-		// back. Until hosts have their own credentials, any runner-token
-		// holder can claim a hydra-/sandbox- id, so every displacement is
-		// logged with both addresses to make that visible.
+		// registration wins so a host reconnecting with its own per-runner
+		// token always reclaims its id. Every displacement is logged with
+		// both addresses for diagnostics and audit visibility.
 		origin := revDialOrigin(r)
 		if displaced := apiServer.connman.Set(runnerID, conn, origin); displaced != nil {
 			log.Warn().

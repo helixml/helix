@@ -218,3 +218,82 @@ func (suite *OAuthTestSuite) TestIntegrationWithTools() {
 	// The test server should have received the authorization header
 	suite.Equal(expectedAuthHeader, receivedAuthHeader)
 }
+
+func (suite *OAuthTestSuite) TestCanUsePersonalConnections() {
+	allowed := map[string]*types.User{
+		"browser session": {ID: "usr_1", TokenType: types.TokenTypeSession},
+		"oidc session":    {ID: "usr_1", TokenType: types.TokenTypeOIDC},
+		"personal key":    {ID: "usr_1", TokenType: types.TokenTypeAPIKey, APIKeyType: types.APIkeytypeAPI},
+		"plain user":      {ID: "usr_1"},
+	}
+	for name, u := range allowed {
+		suite.True(CanUsePersonalConnections(u), "expected %s to allow personal OAuth", name)
+	}
+
+	denied := map[string]*types.User{
+		"nil user":            nil,
+		"empty user id":       {ID: ""},
+		"runner token":        {ID: "runner-system", TokenType: types.TokenTypeRunner},
+		"org key":             {ID: "usr_1", TokenType: types.TokenTypeAPIKey, APIKeyType: types.APIkeytypeAPI, OrganizationID: "org_a"},
+		"project key":         {ID: "usr_1", TokenType: types.TokenTypeAPIKey, APIKeyType: types.APIkeytypeAPI, ProjectID: "prj_a"},
+		"project session key": {ID: "usr_1", TokenType: types.TokenTypeAPIKey, APIKeyType: types.APIkeytypeAPI, OrganizationID: "org_a", ProjectID: "prj_a", SessionID: "ses_a"},
+		"project task key":    {ID: "usr_1", TokenType: types.TokenTypeAPIKey, APIKeyType: types.APIkeytypeAPI, OrganizationID: "org_a", ProjectID: "prj_a", SpecTaskID: "spt_a"},
+		"session key":         {ID: "usr_1", TokenType: types.TokenTypeAPIKey, APIKeyType: types.APIkeytypeAPI, SessionID: "ses_a"},
+		"task confined key":   {ID: "usr_1", TokenType: types.TokenTypeAPIKey, APIKeyType: types.APIkeytypeAPI, TaskConfined: true},
+		"app key":             {ID: "usr_1", TokenType: types.TokenTypeAPIKey, APIKeyType: types.APIkeytypeApp, AppID: "app_a"},
+		"embed key":           {ID: "usr_1", TokenType: types.TokenTypeAPIKey, APIKeyType: types.APIkeytypeEmbed},
+		"bot instance key":    {ID: "usr_1", TokenType: types.TokenTypeAPIKey, APIKeyType: types.APIkeytypeBotInstance},
+	}
+	for name, u := range denied {
+		suite.False(CanUsePersonalConnections(u), "expected %s to deny personal OAuth", name)
+	}
+}
+
+func (suite *OAuthTestSuite) TestGetTokenForTool_RefusesScopedCredentials() {
+	userID := "usr_owner"
+	githubConnection := &types.OAuthConnection{
+		ID:          "github-conn-id",
+		UserID:      userID,
+		ProviderID:  "github-provider-id",
+		AccessToken: "gho_secret_personal_token",
+		Scopes:      []string{"repo"},
+		ExpiresAt:   time.Now().Add(time.Hour),
+		Provider: types.OAuthProvider{
+			ID:      "github-provider-id",
+			Name:    "GitHub",
+			Type:    types.OAuthProviderTypeGitHub,
+			Enabled: true,
+		},
+	}
+
+	// Only the personal-credential lookup below should touch the store.
+	suite.store.EXPECT().
+		ListOAuthProviders(gomock.Any(), &store.ListOAuthProvidersQuery{Enabled: true}).
+		Return([]*types.OAuthProvider{&githubConnection.Provider}, nil).
+		Times(1)
+	suite.store.EXPECT().
+		ListOAuthConnections(gomock.Any(), &store.ListOAuthConnectionsQuery{
+			UserID:     userID,
+			ProviderID: githubConnection.ProviderID,
+		}).
+		Return([]*types.OAuthConnection{githubConnection}, nil).
+		Times(1)
+
+	for _, scopedUser := range []*types.User{
+		{ID: userID, TokenType: types.TokenTypeAPIKey, APIKeyType: types.APIkeytypeAPI, OrganizationID: "org_a"},
+		{ID: userID, TokenType: types.TokenTypeAPIKey, APIKeyType: types.APIkeytypeAPI, OrganizationID: "org_a", ProjectID: "prj_a", SessionID: "ses_a"},
+		{ID: userID, TokenType: types.TokenTypeAPIKey, APIKeyType: types.APIkeytypeAPI, OrganizationID: "org_a", ProjectID: "prj_a", SpecTaskID: "spt_a"},
+	} {
+		ctx := WithPersonalOAuthPolicy(suite.ctx, scopedUser)
+		tok, err := suite.manager.GetTokenForTool(ctx, userID, "GitHub", nil)
+		suite.ErrorIs(err, ErrPersonalOAuthNotAllowed)
+		suite.Empty(tok)
+	}
+
+	personalCtx := WithPersonalOAuthPolicy(suite.ctx, &types.User{
+		ID: userID, TokenType: types.TokenTypeAPIKey, APIKeyType: types.APIkeytypeAPI,
+	})
+	tok, err := suite.manager.GetTokenForTool(personalCtx, userID, "GitHub", nil)
+	suite.NoError(err)
+	suite.Equal("gho_secret_personal_token", tok)
+}

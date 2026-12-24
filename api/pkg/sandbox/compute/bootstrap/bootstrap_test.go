@@ -25,36 +25,63 @@ func TestMain(m *testing.M) {
 	os.Exit(m.Run())
 }
 
-// nullStore is a no-op SandboxStore so we can construct Bootstrap
-// without standing up a real Postgres or even an in-memory fake.
-// Bootstrap doesn't call into the store at construction time - it
-// only stashes the reference for later use by Manager.Reconcile -
-// so a nil-method stub is sufficient for these contract tests.
-type nullStore struct{}
+// nullStore is an in-memory Store stub for bootstrap contract tests.
+type nullStore struct {
+	tokens []*types.RunnerToken
+}
 
-func (nullStore) ListSandboxInstances(context.Context) ([]*types.SandboxInstance, error) {
+func (*nullStore) ListSandboxInstances(context.Context) ([]*types.SandboxInstance, error) {
 	return nil, nil
 }
-func (nullStore) GetSandboxInstance(context.Context, string) (*types.SandboxInstance, error) {
+func (*nullStore) GetSandboxInstance(context.Context, string) (*types.SandboxInstance, error) {
 	return nil, nil
 }
-func (nullStore) RegisterSandboxInstance(context.Context, *types.SandboxInstance) error {
+func (*nullStore) RegisterSandboxInstance(context.Context, *types.SandboxInstance) error {
 	return nil
 }
-func (nullStore) UpdateSandboxInstanceStatus(context.Context, string, string) error {
+func (*nullStore) UpdateSandboxInstanceStatus(context.Context, string, string) error {
 	return nil
 }
-func (nullStore) UpdateSandboxInstanceComputeState(context.Context, string, string) error {
+func (*nullStore) UpdateSandboxInstanceComputeState(context.Context, string, string) error {
 	return nil
 }
-func (nullStore) UpdateSandboxInstanceProviderID(context.Context, string, string) error {
+func (*nullStore) UpdateSandboxInstanceProviderID(context.Context, string, string) error {
 	return nil
 }
-func (nullStore) DeregisterSandboxInstance(context.Context, string) error {
+func (*nullStore) DeregisterSandboxInstance(context.Context, string) error {
 	return nil
 }
-func (nullStore) ListRunnerAssignments(context.Context) ([]*types.RunnerAssignment, error) {
+func (*nullStore) ListRunnerAssignments(context.Context) ([]*types.RunnerAssignment, error) {
 	return nil, nil
+}
+func (s *nullStore) CreateRunnerToken(_ context.Context, t *types.RunnerToken) (*types.RunnerToken, error) {
+	cp := *t
+	s.tokens = append(s.tokens, &cp)
+	return &cp, nil
+}
+func (s *nullStore) ListRunnerTokens(_ context.Context, runnerID string) ([]*types.RunnerToken, error) {
+	var out []*types.RunnerToken
+	for _, tok := range s.tokens {
+		if runnerID == "" || tok.RunnerID == runnerID {
+			cp := *tok
+			out = append(out, &cp)
+		}
+	}
+	return out, nil
+}
+func (s *nullStore) RevokeRunnerToken(_ context.Context, id, revokedBy string) (*types.RunnerToken, error) {
+	now := time.Now()
+	for _, tok := range s.tokens {
+		if tok.ID == id {
+			if tok.RevokedAt == nil {
+				tok.RevokedAt = &now
+				tok.RevokedBy = revokedBy
+			}
+			cp := *tok
+			return &cp, nil
+		}
+	}
+	return nil, os.ErrNotExist
 }
 
 func TestBootstrapDisabledWhenProviderUnset(t *testing.T) {
@@ -63,7 +90,7 @@ func TestBootstrapDisabledWhenProviderUnset(t *testing.T) {
 	// behavioural change for existing deployments. Returning (nil,
 	// nil) is how the boot path detects "disabled" without a
 	// sentinel.
-	mgr, err := Bootstrap(config.Compute{}, 20, "", "", nullStore{})
+	mgr, err := Bootstrap(config.Compute{}, 20, "", &nullStore{}, nil)
 	if err != nil {
 		t.Fatalf("expected nil error for disabled config, got %v", err)
 	}
@@ -85,7 +112,7 @@ func TestBootstrapDisabledIgnoresAllOtherFields(t *testing.T) {
 		MaxConcurrentProvisions: 3,
 		MaxProvisioningAge:      30 * time.Minute,
 	}
-	mgr, err := Bootstrap(cfg, 20, "https://helix.example.com", "test-token", nullStore{})
+	mgr, err := Bootstrap(cfg, 20, "https://helix.example.com", &nullStore{}, nil)
 	if err != nil {
 		t.Fatalf("expected nil error, got %v", err)
 	}
@@ -101,7 +128,7 @@ func TestBootstrapErrorsWhenNoTagAndNoNamespace(t *testing.T) {
 	cfg := config.Compute{
 		Provider: "yellowdog",
 	}
-	_, err := Bootstrap(cfg, 20, "https://helix.example.com", "test-token", nullStore{})
+	_, err := Bootstrap(cfg, 20, "https://helix.example.com", &nullStore{}, nil)
 	if err == nil {
 		t.Fatal("expected error for missing DeploymentTag + no namespace, got nil")
 	}
@@ -160,7 +187,7 @@ func TestBootstrapDerivesTagFromYellowdogNamespace(t *testing.T) {
 			TaskTimeout: time.Hour,
 		},
 	}
-	mgr, err := Bootstrap(cfg, 20, "https://helix.example.com", "test-token", nullStore{})
+	mgr, err := Bootstrap(cfg, 20, "https://helix.example.com", &nullStore{}, nil)
 	if err != nil {
 		t.Fatalf("Bootstrap: %v", err)
 	}
@@ -181,7 +208,7 @@ func TestBootstrapUnknownProviderErrors(t *testing.T) {
 		Provider:      "nonesuch",
 		DeploymentTag: "prod",
 	}
-	_, err := Bootstrap(cfg, 20, "https://helix.example.com", "test-token", nullStore{})
+	_, err := Bootstrap(cfg, 20, "https://helix.example.com", &nullStore{}, nil)
 	if err == nil {
 		t.Fatal("expected error for unknown provider, got nil")
 	}
@@ -202,9 +229,31 @@ func TestBootstrapYellowdogRequiresCredentials(t *testing.T) {
 		MaxProvisioningAge:      time.Minute,
 		// Yellowdog block empty - missing APIKeyID/APISecret etc.
 	}
-	_, err := Bootstrap(cfg, 20, "https://helix.example.com", "test-token", nullStore{})
+	_, err := Bootstrap(cfg, 20, "https://helix.example.com", &nullStore{}, nil)
 	if err == nil {
 		t.Fatal("expected error for missing yellowdog credentials, got nil")
+	}
+}
+
+func TestBootstrapYellowdogRequiresServerURL(t *testing.T) {
+	cfg := config.Compute{
+		Provider:                "yellowdog",
+		DeploymentTag:           "prod",
+		ReconcileInterval:       time.Second,
+		HealthCheckTimeout:      time.Second,
+		MaxConcurrentProvisions: 1,
+		MaxProvisioningAge:      time.Minute,
+		Yellowdog: config.Yellowdog{
+			APIKeyID:    "k",
+			APISecret:   "s",
+			BaseURL:     "https://portal.yellowdog.co/api",
+			Namespace:   "development",
+			TaskTimeout: time.Hour,
+		},
+	}
+	_, err := Bootstrap(cfg, 20, "", &nullStore{}, nil)
+	if err == nil || !strings.Contains(err.Error(), "SERVER_URL") {
+		t.Fatalf("expected SERVER_URL error, got %v", err)
 	}
 }
 
@@ -213,7 +262,7 @@ func TestBootstrapNilStoreErrors(t *testing.T) {
 		Provider:      "yellowdog",
 		DeploymentTag: "prod",
 	}
-	_, err := Bootstrap(cfg, 20, "https://helix.example.com", "test-token", nil)
+	_, err := Bootstrap(cfg, 20, "https://helix.example.com", nil, nil)
 	if err == nil {
 		t.Fatal("expected error for nil store, got nil")
 	}
@@ -244,14 +293,14 @@ func TestBootstrapSandboxImageOverrideBypassesVersionGuard(t *testing.T) {
 	}
 
 	// Without an override, the placeholder version must fail the build.
-	if _, err := Bootstrap(base, 20, "https://helix.example.com", "tok", nullStore{}); err == nil {
+	if _, err := Bootstrap(base, 20, "https://helix.example.com", &nullStore{}, nil); err == nil {
 		t.Fatal("expected version-guard failure without SandboxImage override")
 	}
 
 	// With the override set, Bootstrap succeeds despite the placeholder version.
 	withImg := base
 	withImg.SandboxImage = "ghcr.io/helixml/helix-sandbox:abc1234-linux-amd64"
-	mgr, err := Bootstrap(withImg, 20, "https://helix.example.com", "tok", nullStore{})
+	mgr, err := Bootstrap(withImg, 20, "https://helix.example.com", &nullStore{}, nil)
 	if err != nil {
 		t.Fatalf("SandboxImage override should bypass the version guard, got: %v", err)
 	}
@@ -277,7 +326,7 @@ func TestBootstrapValidYellowdogConfigBuildsSupervisor(t *testing.T) {
 			TaskTimeout: 4 * time.Hour,
 		},
 	}
-	svc, err := Bootstrap(cfg, 20, "https://helix.example.com", "test-token", nullStore{})
+	svc, err := Bootstrap(cfg, 20, "https://helix.example.com", &nullStore{}, nil)
 	if err != nil {
 		t.Fatalf("Bootstrap: %v", err)
 	}

@@ -16,6 +16,7 @@ import (
 	"github.com/helixml/helix/api/pkg/agent/skill/github"
 	"github.com/helixml/helix/api/pkg/agent/skill/gitlab"
 	"github.com/helixml/helix/api/pkg/crypto"
+	"github.com/helixml/helix/api/pkg/orgstore"
 	"github.com/helixml/helix/api/pkg/services"
 	"github.com/helixml/helix/api/pkg/system"
 	"github.com/helixml/helix/api/pkg/types"
@@ -86,6 +87,14 @@ func (s *HelixAPIServer) createGitRepository(w http.ResponseWriter, r *http.Requ
 	}
 
 	user := getRequestUser(r)
+	if user == nil {
+		http.Error(w, "Unauthorized", http.StatusUnauthorized)
+		return
+	}
+	if isAgentScopedKey(user) || holdsAgentKey(user) || user.AppID != "" {
+		http.Error(w, errAgentKeyRepositoryAdmin.Error(), http.StatusForbidden)
+		return
+	}
 
 	if request.OrganizationID != "" {
 		org, err := s.lookupOrg(r.Context(), request.OrganizationID)
@@ -100,6 +109,34 @@ func (s *HelixAPIServer) createGitRepository(w http.ResponseWriter, r *http.Requ
 			writeErrResponse(w, err, http.StatusForbidden)
 			return
 		}
+	}
+
+	if request.ProjectID != "" {
+		project, err := s.Store.GetProject(r.Context(), request.ProjectID)
+		if err != nil {
+			writeStoreLookupError(w, err, "project")
+			return
+		}
+		if err := s.authorizeUserToProject(r.Context(), user, project, types.ActionUpdate); err != nil {
+			if isOutsideTenant(err) {
+				http.Error(w, "project not found", http.StatusNotFound)
+				return
+			}
+			http.Error(w, "not authorized to update this project", http.StatusForbidden)
+			return
+		}
+		if request.OrganizationID != "" && request.OrganizationID != project.OrganizationID {
+			http.Error(w, "repository must be in the same organization as the project", http.StatusBadRequest)
+			return
+		}
+		if request.OrganizationID == "" {
+			request.OrganizationID = project.OrganizationID
+		}
+	}
+
+	if err := orgstore.EnforceKeyOrgScope(user, request.OrganizationID); err != nil {
+		writeErrResponse(w, err, http.StatusForbidden)
+		return
 	}
 
 	// Validate required fields
@@ -131,30 +168,20 @@ func (s *HelixAPIServer) createGitRepository(w http.ResponseWriter, r *http.Requ
 		}
 	}
 
-	// Pass API key for Kodit to clone repos via Helix's internal git server
-	if request.KoditIndexing {
-		apiKey, err := s.getOrCreateUserAPIKey(r.Context(), user)
-		if err != nil {
-			http.Error(w, fmt.Sprintf("Failed to get/create API key for Kodit indexing: %s", err.Error()), http.StatusInternalServerError)
+	// A pinned OAuth connection's token is sent to the repository's external
+	// URL, which the caller chooses. Only the connection's own user with an
+	// unscoped personal credential may pin it.
+	if request.OAuthConnectionID != "" {
+		if err := authorizePersonalGitConnectionScope(user); err != nil {
+			http.Error(w, err.Error(), http.StatusForbidden)
 			return
 		}
-		request.KoditAPIKey = apiKey
-	}
-
-	// Set creator credentials for git commits
-	// Enterprise ADO deployments reject commits with non-corporate email addresses
-	request.CreatorName = user.FullName
-	request.CreatorEmail = user.Email
-
-	// A pinned OAuth connection's token is sent to the repository's external
-	// URL, which the caller chooses. Only the connection's own user may pin it.
-	if request.OAuthConnectionID != "" {
 		connection, err := s.Store.GetOAuthConnection(r.Context(), request.OAuthConnectionID)
 		if err != nil {
 			http.Error(w, "Referenced OAuth connection not found", http.StatusBadRequest)
 			return
 		}
-		if connection.UserID != user.ID {
+		if err := authorizePersonalGitConnection(user, connection.UserID); err != nil {
 			http.Error(w, "OAuth connection does not belong to this user", http.StatusForbidden)
 			return
 		}
@@ -164,12 +191,16 @@ func (s *HelixAPIServer) createGitRepository(w http.ResponseWriter, r *http.Requ
 	// token, and populate the provider-specific settings so the service layer can
 	// build an authenticated clone URL without needing encryption key access.
 	if request.GitProviderConnectionID != "" {
+		if err := authorizePersonalGitConnectionScope(user); err != nil {
+			http.Error(w, err.Error(), http.StatusForbidden)
+			return
+		}
 		connection, err := s.Store.GetGitProviderConnection(r.Context(), request.GitProviderConnectionID)
 		if err != nil {
 			http.Error(w, "Referenced git provider connection not found", http.StatusBadRequest)
 			return
 		}
-		if connection.UserID != user.ID {
+		if err := authorizePersonalGitConnection(user, connection.UserID); err != nil {
 			http.Error(w, "Git provider connection does not belong to this user", http.StatusForbidden)
 			return
 		}
@@ -225,6 +256,21 @@ func (s *HelixAPIServer) createGitRepository(w http.ResponseWriter, r *http.Requ
 			}
 		}
 	}
+
+	// Pass API key for Kodit to clone repos via Helix's internal git server
+	if request.KoditIndexing {
+		apiKey, err := s.getOrCreateUserAPIKey(r.Context(), user)
+		if err != nil {
+			http.Error(w, fmt.Sprintf("Failed to get/create API key for Kodit indexing: %s", err.Error()), http.StatusInternalServerError)
+			return
+		}
+		request.KoditAPIKey = apiKey
+	}
+
+	// Set creator credentials for git commits
+	// Enterprise ADO deployments reject commits with non-corporate email addresses
+	request.CreatorName = user.FullName
+	request.CreatorEmail = user.Email
 
 	// Create repository
 	repository, err := s.gitRepositoryService.CreateRepository(r.Context(), &request)

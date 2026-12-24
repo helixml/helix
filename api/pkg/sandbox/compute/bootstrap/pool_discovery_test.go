@@ -1,12 +1,15 @@
 package bootstrap
 
 import (
+	"context"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/helixml/helix/api/pkg/config"
 	"github.com/helixml/helix/api/pkg/sandbox/compute"
 	"github.com/helixml/helix/api/pkg/sandbox/compute/yellowdog"
+	"github.com/helixml/helix/api/pkg/types"
 )
 
 func TestToDiscoveredPools(t *testing.T) {
@@ -62,10 +65,9 @@ func testFactory() *ydManagerFactory {
 		},
 		deploymentTagBase: "helix-ns",
 		serverURL:         "https://helix.example.com",
-		runnerToken:       "tok",
 		sandboxImage:      "ghcr.io/helixml/helix-sandbox:test",
 		maxSandboxes:      5,
-		store:             nullStore{},
+		store:             &nullStore{},
 	}
 }
 
@@ -99,5 +101,57 @@ func TestSanitizeTagSegment(t *testing.T) {
 		if got := sanitizeTagSegment(in); got != want {
 			t.Errorf("sanitizeTagSegment(%q)=%q want %q", in, got, want)
 		}
+	}
+}
+
+func TestManagedRunnerTokenLifecycle_StoresOnlyHashAndRevokes(t *testing.T) {
+	st := &nullStore{}
+	ctx := context.Background()
+
+	// Invalid runner IDs are refused before generating or storing a token.
+	for _, bad := range []string{"", "   ", "hydra-sbx_1", "sandbox-sbx_1", "desktop-ses_1"} {
+		if _, _, err := mintManagedRunnerToken(ctx, st, "dep", bad); err == nil {
+			t.Fatalf("expected error for bad runner id %q", bad)
+		}
+	}
+	if len(st.tokens) != 0 {
+		t.Fatalf("expected 0 stored tokens after invalid inputs, got %d", len(st.tokens))
+	}
+
+	tokenID, secret, err := mintManagedRunnerToken(ctx, st, "helix-ns-gpu", "sbx_host1")
+	if err != nil {
+		t.Fatalf("mintManagedRunnerToken: %v", err)
+	}
+	if !strings.HasPrefix(secret, types.RunnerTokenPrefix) {
+		t.Fatalf("secret %q does not start with %q", secret, types.RunnerTokenPrefix)
+	}
+	if tokenID == "" || len(st.tokens) != 1 {
+		t.Fatalf("expected 1 stored token with non-empty ID, got id=%q count=%d", tokenID, len(st.tokens))
+	}
+	stored := st.tokens[0]
+	if stored.RunnerID != "sbx_host1" {
+		t.Fatalf("stored.RunnerID = %q, want sbx_host1", stored.RunnerID)
+	}
+	if stored.TokenHash != types.HashRunnerToken(secret) {
+		t.Fatalf("stored.TokenHash mismatch")
+	}
+	if stored.TokenHash == secret || stored.TokenPrefix == secret || stored.Name == secret {
+		t.Fatal("raw per-runner token secret must never be persisted")
+	}
+	if stored.CreatedBy != managedComputeTokenActor {
+		t.Fatalf("stored.CreatedBy = %q, want %q", stored.CreatedBy, managedComputeTokenActor)
+	}
+
+	var closedTokenIDs []string
+	if err := revokeManagedRunnerTokensForHost(ctx, st, func(id string) {
+		closedTokenIDs = append(closedTokenIDs, id)
+	}, "sbx_host1"); err != nil {
+		t.Fatalf("revokeManagedRunnerTokensForHost: %v", err)
+	}
+	if !st.tokens[0].Revoked() {
+		t.Fatal("expected stored token to be marked revoked")
+	}
+	if len(closedTokenIDs) != 1 || closedTokenIDs[0] != tokenID {
+		t.Fatalf("closedTokenIDs = %v, want [%s]", closedTokenIDs, tokenID)
 	}
 }

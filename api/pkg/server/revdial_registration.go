@@ -12,6 +12,9 @@ import (
 // register a RevDial tunnel under runnerID. Sandbox hosts register
 // "hydra-{id}" (Hydra) and "sandbox-{id}"; every other tunnel (notably
 // "desktop-{session}") is registered with a key bound to its session.
+//
+// This is a format/prefix guard only; callers must also pass
+// authorizeRunnerIdentity to verify the credential is bound to runnerID.
 func runnerTokenMayRegisterRevDial(runnerID string) bool {
 	for _, prefix := range []string{"hydra-", "sandbox-"} {
 		if rest, ok := strings.CutPrefix(runnerID, prefix); ok && rest != "" {

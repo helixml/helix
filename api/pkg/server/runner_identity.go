@@ -18,14 +18,18 @@ import (
 
 // Runner credentials come in two shapes:
 //
-//   - the shared RUNNER_TOKEN, held by every sandbox host (and the control
-//     plane itself). It says nothing about which host is calling.
-//   - a per-runner token (types.RunnerTokenPrefix), minted by an admin for
-//     one runner id. Only its hash is stored. The caller is bound to that id.
+//   - a per-runner token (types.RunnerTokenPrefix), minted for one runner id
+//     (by an admin via `helix runner token create`, or automatically by the
+//     managed compute pool at host launch). Only its hash is stored. The
+//     caller is bound to that id.
+//   - the shared RUNNER_TOKEN, used by internal control-plane services. It
+//     says nothing about which host is calling and is refused by default on
+//     runner identity routes (RUNNER_REQUIRE_PER_HOST_TOKENS defaults to true).
 //
 // Both authenticate as TokenTypeRunner. Routes where the caller acts as a
 // particular runner (RevDial host tunnels, runner websockets, sandbox
-// register/heartbeat, runner assignment) call authorizeRunnerIdentity.
+// register/heartbeat/deregister/disk-history/blkio, runner assignment) call
+// authorizeRunnerIdentity.
 
 var (
 	// errRunnerTokenInvalid is the only error a client sees for a per-runner
@@ -81,10 +85,11 @@ func runnerUserFromToken(ctx context.Context, st store.Store, sharedToken, token
 //
 //   - a per-runner token may act only as its own runner id (or that host's
 //     hydra-/sandbox- tunnel ids);
-//   - the shared token is refused when RUNNER_REQUIRE_PER_HOST_TOKENS is set,
-//     and otherwise accepted with a one-time deprecation warning per runner.
+//   - the shared token is refused by default (when Cfg is nil or
+//     RUNNER_REQUIRE_PER_HOST_TOKENS is true), and accepted with a one-time
+//     deprecation warning per runner only when explicitly opted out.
 func (apiServer *HelixAPIServer) authorizeRunnerIdentity(user *types.User, runnerID string) error {
-	if !isRunner(user) {
+	if user == nil || user.TokenType != types.TokenTypeRunner {
 		return nil
 	}
 	if user.RunnerID != "" {
@@ -97,7 +102,7 @@ func (apiServer *HelixAPIServer) authorizeRunnerIdentity(user *types.User, runne
 		}
 		return nil
 	}
-	if apiServer.Cfg != nil && apiServer.Cfg.WebServer.RunnerRequirePerHostTokens {
+	if apiServer.Cfg == nil || apiServer.Cfg.WebServer.RunnerRequirePerHostTokens {
 		runnerRefusalLog().Warn().
 			Str("runner_id", runnerID).
 			Msg("Refused runner request: shared runner token used while RUNNER_REQUIRE_PER_HOST_TOKENS is set")
@@ -139,13 +144,14 @@ func (apiServer *HelixAPIServer) warnSharedRunnerToken(runnerID string) {
 // authorizeRunnerProfileRead decides whether a runner-token caller may read
 // a runner profile (GET /runner/profiles/{id}). A per-runner token reads only
 // the profile assigned to its runner; the shared token, which names no
-// runner, reads any profile unless RUNNER_REQUIRE_PER_HOST_TOKENS is set.
+// runner, is refused by default (when Cfg is nil or
+// RUNNER_REQUIRE_PER_HOST_TOKENS is true).
 func (apiServer *HelixAPIServer) authorizeRunnerProfileRead(ctx context.Context, user *types.User, profileID string) error {
-	if !isRunner(user) {
+	if user == nil || user.TokenType != types.TokenTypeRunner {
 		return nil
 	}
 	if user.RunnerID == "" {
-		if apiServer.Cfg != nil && apiServer.Cfg.WebServer.RunnerRequirePerHostTokens {
+		if apiServer.Cfg == nil || apiServer.Cfg.WebServer.RunnerRequirePerHostTokens {
 			return errSharedRunnerTokenRefused
 		}
 		return nil

@@ -139,6 +139,12 @@ func (d *DefaultClientGetter) NewClient(ctx context.Context, meta agent.Meta, oa
 	}
 
 	if cfg.OAuthProvider != "" && headers["Authorization"] == "" {
+		if !oauth.PersonalOAuthAllowed(ctx) {
+			return nil, fmt.Errorf("failed to get token for MCP server: %w", oauth.ErrPersonalOAuthNotAllowed)
+		}
+		if oauthManager == nil {
+			return nil, fmt.Errorf("failed to get token for MCP server: OAuth manager is not configured")
+		}
 		// Get the token with required scopes
 		token, err := oauthManager.GetTokenForTool(ctx, meta.UserID, cfg.OAuthProvider, cfg.OAuthScopes)
 		if err != nil {

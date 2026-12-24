@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"strconv"
@@ -95,11 +96,157 @@ func (s *HelixAPIServer) checkTriggerRecipients(ctx context.Context, ownerID, or
 		strings.Join(rejected, ", ")))
 }
 
+// isScopedTriggerCaller reports whether the caller authenticated with a
+// credential scoped to an organization, project, session, spec task, or app
+// (or a non-API key type). Only an unscoped personal caller (browser session
+// or personal API key) may view trigger secrets.
+func isScopedTriggerCaller(user *types.User) bool {
+	if user == nil || user.ID == "" {
+		return true
+	}
+	if user.OrganizationID != "" || isAgentScopedKey(user) || user.AppID != "" {
+		return true
+	}
+	if user.TokenType == types.TokenTypeAPIKey &&
+		user.APIKeyType != types.APIkeytypeAPI &&
+		user.APIKeyType != types.APIkeytypeNone {
+		return true
+	}
+	return false
+}
+
+// canViewTriggerSecrets reports whether user is the personal owner of trigger
+// and holds an unscoped credential entitled to see its webhook/integration
+// secrets.
+func canViewTriggerSecrets(user *types.User, trigger *types.TriggerConfiguration) bool {
+	if user == nil || trigger == nil || user.ID == "" || trigger.Owner != user.ID {
+		return false
+	}
+	return !isScopedTriggerCaller(user)
+}
+
+// redactTriggerConfiguration returns a copy of triggerConfig with webhook and
+// integration secrets removed or masked. Sub-trigger structs are copied so
+// shared objects are never mutated.
+func redactTriggerConfiguration(triggerConfig *types.TriggerConfiguration) *types.TriggerConfiguration {
+	if triggerConfig == nil {
+		return nil
+	}
+	out := *triggerConfig
+	out.WebhookURL = ""
+
+	if out.Trigger.AzureDevOps != nil {
+		ado := *out.Trigger.AzureDevOps
+		ado.WebhookSecret = ""
+		out.Trigger.AzureDevOps = &ado
+	}
+	if out.Trigger.Slack != nil {
+		slack := *out.Trigger.Slack
+		if slack.AppToken != "" {
+			slack.AppToken = maskedSecret
+		}
+		if slack.BotToken != "" {
+			slack.BotToken = maskedSecret
+		}
+		out.Trigger.Slack = &slack
+	}
+	if out.Trigger.Teams != nil {
+		teams := *out.Trigger.Teams
+		if teams.AppPassword != "" {
+			teams.AppPassword = maskedSecret
+		}
+		out.Trigger.Teams = &teams
+	}
+	if out.Trigger.Crisp != nil {
+		crisp := *out.Trigger.Crisp
+		if crisp.Token != "" {
+			crisp.Token = maskedSecret
+		}
+		out.Trigger.Crisp = &crisp
+	}
+
+	return &out
+}
+
+// prepareTriggerForResponse prepares a trigger for an API response: only a
+// personal owner entitled to manage the trigger receives backfilled webhook
+// secrets, a tokenized WebhookURL, and unredacted integration tokens. All
+// other callers receive a redacted copy without secrets or a webhook token.
+func (s *HelixAPIServer) prepareTriggerForResponse(ctx context.Context, user *types.User, trigger *types.TriggerConfiguration, allowBackfill bool) *types.TriggerConfiguration {
+	if trigger == nil {
+		return nil
+	}
+	if canViewTriggerSecrets(user, trigger) {
+		if allowBackfill {
+			trigger = s.backfillWebhookTriggerSecret(ctx, trigger)
+		}
+		s.populateWebhookTriggerURL(trigger)
+		return trigger
+	}
+	redacted := redactTriggerConfiguration(trigger)
+	s.populateWebhookTriggerURL(redacted)
+	return redacted
+}
+
 func (s *HelixAPIServer) listTriggers(_ http.ResponseWriter, r *http.Request) ([]*types.TriggerConfiguration, *system.HTTPError) {
 	ctx := r.Context()
 	user := getRequestUser(r)
+	if user == nil {
+		return nil, system.NewHTTPError401("user not found")
+	}
 
-	orgID := r.URL.Query().Get("org_id")
+	orgID := strings.TrimSpace(r.URL.Query().Get("org_id"))
+	// Org-scoped API keys default to their own organization when org_id is
+	// omitted (matching listAgents/listProjects/listSessions). Agent-scoped
+	// keys (project/session/spec-task/task-confined) and app keys do not
+	// default here: omitting org_id hits the personal-listing denial below.
+	if orgID == "" && user.OrganizationID != "" && !isAgentScopedKey(user) && user.AppID == "" {
+		orgID = user.OrganizationID
+	}
+
+	var keyProject *types.Project
+	if orgID != "" {
+		if isAgentScopedKey(user) && user.ProjectID == "" && user.OrganizationID == "" {
+			return nil, system.NewHTTPError403(errSessionScopedKey.Error())
+		}
+		org, err := s.lookupOrg(ctx, orgID)
+		if err != nil {
+			if errors.Is(err, store.ErrNotFound) {
+				return nil, system.NewHTTPError404("organization not found")
+			}
+			return nil, system.NewHTTPError500("failed to look up organization")
+		}
+		orgID = org.ID
+
+		if err := orgstore.EnforceKeyOrgScope(user, orgID); err != nil {
+			return nil, system.NewHTTPError404("organization not found")
+		}
+		if _, err := s.authorizeOrgMember(ctx, user, orgID); err != nil {
+			if isOutsideTenant(err) {
+				return nil, system.NewHTTPError404("organization not found")
+			}
+			return nil, system.NewHTTPError500("failed to check organization membership")
+		}
+		if user.ProjectID != "" {
+			keyProject, err = s.Store.GetProject(ctx, user.ProjectID)
+			if err != nil || keyProject == nil || keyProject.OrganizationID != orgID {
+				return nil, system.NewHTTPError403(errProjectScopedKey.Error())
+			}
+		}
+	} else {
+		// Personal trigger listings are outside any organization, project,
+		// session, spec task or app scope: refuse non-personal scoped keys.
+		if err := orgstore.EnforceKeyOrgScope(user, ""); err != nil {
+			return nil, system.NewHTTPError403(err.Error())
+		}
+		if err := enforceKeyProjectScope(user, ""); err != nil {
+			return nil, system.NewHTTPError403(err.Error())
+		}
+		if isAgentScopedKey(user) || user.AppID != "" {
+			return nil, system.NewHTTPError403(errProjectScopedKey.Error())
+		}
+	}
+
 	triggerTypeStr := r.URL.Query().Get("trigger_type")
 
 	var triggerType types.TriggerType
@@ -119,34 +266,37 @@ func (s *HelixAPIServer) listTriggers(_ http.ResponseWriter, r *http.Request) ([
 		return nil, system.NewHTTPError500(err.Error())
 	}
 
-	// For cron triggers populate next run information; webhook triggers get
-	// their URL (and a secret, if they predate secrets).
-	for idx, trigger := range triggers {
-		triggers[idx] = s.backfillWebhookTriggerSecret(ctx, trigger)
-		s.populateWebhookTriggerURL(triggers[idx])
-		trigger = triggers[idx]
-		if trigger.Trigger.Cron != nil {
-			triggers[idx].OK = true
-			triggers[idx].Status = cron.NextRunFormatted(trigger.Trigger.Cron)
-		}
-	}
-
 	var filtered []*types.TriggerConfiguration
 
 	for _, trigger := range triggers {
-		if orgID == "" {
-			// If org ID is not specified, only show triggers that are owned by the user and
-			// not attached to the orr
-			if trigger.Owner == user.ID && trigger.OrganizationID == orgID {
-				filtered = append(filtered, trigger)
+		if trigger.Owner != user.ID || trigger.OrganizationID != orgID {
+			continue
+		}
+		if user.AppID != "" && trigger.AppID != user.AppID {
+			continue
+		}
+		if keyProject != nil {
+			app, err := s.Store.GetApp(ctx, trigger.AppID)
+			if err != nil || app == nil {
+				continue
 			}
-		} else {
-			// If org ID is specified, only show triggers that are attached to the org
-			if trigger.OrganizationID == orgID {
-				filtered = append(filtered, trigger)
+			if app.OrganizationID != orgID || !callerOwns(user, trigger.Owner, app.OrganizationID) {
+				continue
+			}
+			if s.keyProjectAppScope(ctx, user, keyProject, app, types.ActionGet) != nil {
+				continue
 			}
 		}
 
+		// Populate next run information for cron triggers; webhook/integration
+		// secrets are preserved only for a personal owner entitled to manage
+		// the trigger.
+		prepared := s.prepareTriggerForResponse(ctx, user, trigger, true)
+		if prepared.Trigger.Cron != nil {
+			prepared.OK = true
+			prepared.Status = cron.NextRunFormatted(prepared.Trigger.Cron)
+		}
+		filtered = append(filtered, prepared)
 	}
 
 	return filtered, nil
@@ -203,10 +353,10 @@ func (s *HelixAPIServer) listAppTriggers(_ http.ResponseWriter, r *http.Request)
 		return nil, system.NewHTTPError500(err.Error())
 	}
 
-	// Populate WebhookURL for applicable triggers
+	// Populate WebhookURL for applicable triggers, redacting secrets for
+	// callers not entitled to manage them as personal owner.
 	for idx := range triggers {
-		triggers[idx] = s.backfillWebhookTriggerSecret(ctx, triggers[idx])
-		s.populateWebhookTriggerURL(triggers[idx])
+		triggers[idx] = s.prepareTriggerForResponse(ctx, user, triggers[idx], true)
 	}
 
 	return triggers, nil
@@ -270,9 +420,7 @@ func (s *HelixAPIServer) createAppTrigger(_ http.ResponseWriter, r *http.Request
 		return nil, system.NewHTTPError500(err.Error())
 	}
 
-	s.populateWebhookTriggerURL(created)
-
-	return created, nil
+	return s.prepareTriggerForResponse(ctx, user, created, false), nil
 }
 
 // deleteAppTriggers godoc
@@ -313,6 +461,9 @@ func (s *HelixAPIServer) deleteAppTrigger(_ http.ResponseWriter, r *http.Request
 	}
 
 	// Return the deleted trigger configuration
+	if !canViewTriggerSecrets(user, triggerConfig) {
+		triggerConfig = redactTriggerConfiguration(triggerConfig)
+	}
 	return triggerConfig, nil
 }
 
@@ -392,9 +543,7 @@ func (s *HelixAPIServer) updateAppTrigger(_ http.ResponseWriter, r *http.Request
 		return nil, system.NewHTTPError500(err.Error())
 	}
 
-	s.populateWebhookTriggerURL(updated)
-
-	return updated, nil
+	return s.prepareTriggerForResponse(ctx, user, updated, false), nil
 }
 
 // executeAppTrigger godoc

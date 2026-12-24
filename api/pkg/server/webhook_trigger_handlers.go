@@ -146,7 +146,11 @@ func (s *HelixAPIServer) populateWebhookTriggerURL(triggerConfig *types.TriggerC
 	if triggerConfig.Trigger.AzureDevOps == nil || !triggerConfig.Trigger.AzureDevOps.Enabled {
 		return
 	}
-	webhookURL := fmt.Sprintf("%s/api/v1/webhooks/%s", s.Cfg.WebServer.URL, triggerConfig.ID)
+	baseURL := ""
+	if s.Cfg != nil {
+		baseURL = s.Cfg.WebServer.URL
+	}
+	webhookURL := fmt.Sprintf("%s/api/v1/webhooks/%s", baseURL, triggerConfig.ID)
 	if secret := webhookTriggerSecret(triggerConfig); secret != "" {
 		webhookURL += "?token=" + url.QueryEscape(secret)
 	}

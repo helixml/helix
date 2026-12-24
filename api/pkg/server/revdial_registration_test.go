@@ -208,7 +208,8 @@ func TestHandleRevDial_RunnerTokenCannotRegisterDesktopTunnel(t *testing.T) {
 func TestHandleRevDial_RefusesNonWebSocketControlConnection(t *testing.T) {
 	cm := connman.New()
 	t.Cleanup(cm.Stop)
-	srv := revDialTestServer(t, &HelixAPIServer{connman: cm}, types.User{TokenType: types.TokenTypeRunner})
+	srv := revDialTestServer(t, &HelixAPIServer{connman: cm},
+		types.User{Token: testHost1Token, TokenType: types.TokenTypeRunner, RunnerID: "host1"})
 
 	resp, err := http.Get(srv.URL + "/api/v1/revdial?runnerid=hydra-host1")
 	if err != nil {
@@ -242,8 +243,8 @@ func TestHandleRevDial_SessionKeyCannotRegisterAnotherSessionsDesktop(t *testing
 	}
 }
 
-// A runner-token registration displaces the current tunnel for the id (last
-// writer wins), so a host that reconnects always gets its id back. The
+// A bound per-runner token registration displaces its own previous tunnel
+// (last writer wins), so a host that reconnects always gets its id back. The
 // displaced tunnel is closed so its client notices and reconnects.
 func TestHandleRevDial_RunnerTokenReconnectDisplacesOldTunnel(t *testing.T) {
 	ctrl := gomock.NewController(t)
@@ -254,7 +255,10 @@ func TestHandleRevDial_RunnerTokenReconnectDisplacesOldTunnel(t *testing.T) {
 
 	cm := connman.New()
 	t.Cleanup(cm.Stop)
-	srv := revDialTestServer(t, &HelixAPIServer{connman: cm, Store: st, Cfg: &config.ServerConfig{}}, types.User{TokenType: types.TokenTypeRunner})
+	cfg := &config.ServerConfig{}
+	cfg.WebServer.RunnerRequirePerHostTokens = true
+	srv := revDialTestServer(t, &HelixAPIServer{connman: cm, Store: st, Cfg: cfg},
+		types.User{Token: testHost1Token, TokenType: types.TokenTypeRunner, RunnerID: "host1", RunnerTokenID: "rtok_1"})
 
 	first, status := dialRevDialControl(t, srv, "hydra-host1")
 	if first == nil {

@@ -111,18 +111,32 @@ func writeHTTPStatusError(w http.ResponseWriter, err error) {
 }
 
 // agentKeyRepositoryRefusal applies agentKeyRepositoryRouteAllows to an
-// agent-bound key's request for /api/v1/git/repositories/{id}/..., or returns
-// nil.
+// agent-bound key's request for /api/v1/git/repositories (collection writes
+// such as POST) and /api/v1/git/repositories/{id}/..., or returns nil.
 func agentKeyRepositoryRefusal(user *types.User, r *http.Request) error {
 	if !holdsAgentKey(user) {
 		return nil
 	}
-	rest, ok := strings.CutPrefix(strings.TrimSuffix(r.URL.Path, "/"), "/api/v1/git/repositories/")
+	path := strings.TrimSuffix(r.URL.Path, "/")
+	if path == "/api/v1/git/repositories" {
+		if r.Method == http.MethodGet || r.Method == http.MethodHead {
+			return nil
+		}
+		log.Warn().
+			Str("user_id", user.ID).
+			Str("key_spec_task_id", user.SpecTaskID).
+			Str("key_project_id", user.ProjectID).
+			Str("method", r.Method).
+			Str("path", r.URL.Path).
+			Msg("Agent key repository administration refused")
+		return errAgentKeyRepositoryAdmin
+	}
+	rest, ok := strings.CutPrefix(path, "/api/v1/git/repositories/")
 	if !ok {
 		return nil
 	}
 	id, sub, _ := strings.Cut(rest, "/")
-	if id == "" || id == "from-template" || agentKeyRepositoryRouteAllows(sub, r.Method) {
+	if id == "" || agentKeyRepositoryRouteAllows(sub, r.Method) {
 		return nil
 	}
 	log.Warn().

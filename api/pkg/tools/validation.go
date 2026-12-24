@@ -98,7 +98,7 @@ func (c *ChainStrategy) validateOperationIDs(_ context.Context, _ *types.Tool, s
 	return nil
 }
 
-func ValidateTool(userID string, assistant *types.AssistantConfig, tool *types.Tool, oauthManager *oauth.Manager, planner Planner, mcpClientGetter mcp.ClientGetter, strict bool) error {
+func ValidateTool(ctx context.Context, userID string, assistant *types.AssistantConfig, tool *types.Tool, oauthManager *oauth.Manager, planner Planner, mcpClientGetter mcp.ClientGetter, strict bool) error {
 	switch tool.ToolType {
 	case types.ToolTypeAPI:
 		// Validate the API
@@ -139,7 +139,7 @@ func ValidateTool(userID string, assistant *types.AssistantConfig, tool *types.T
 
 		tool.Config.API.Actions = actions
 
-		_, err = planner.ValidateAndDefault(context.Background(), tool)
+		_, err = planner.ValidateAndDefault(ctx, tool)
 		if err != nil {
 			return system.NewHTTPError400(fmt.Sprintf("failed to validate and default tool, error: %s", err))
 		}
@@ -203,9 +203,16 @@ func ValidateTool(userID string, assistant *types.AssistantConfig, tool *types.T
 			OAuthScopes:   tool.Config.MCP.OAuthScopes,
 		}
 
+		if mcpConfig.OAuthProvider != "" && !oauth.PersonalOAuthAllowed(ctx) {
+			return system.NewHTTPError403("scoped API keys cannot configure or validate MCP tools using personal OAuth connections")
+		}
+
 		// Attempt to initialize the MCP client
-		resp, err := mcp.InitializeMCPClientSkill(context.Background(), mcpClientGetter, agent.Meta{UserID: userID}, oauthManager, mcpConfig)
+		resp, err := mcp.InitializeMCPClientSkill(ctx, mcpClientGetter, agent.Meta{UserID: userID}, oauthManager, mcpConfig)
 		if err != nil {
+			if errors.Is(err, oauth.ErrPersonalOAuthNotAllowed) {
+				return system.NewHTTPError403("scoped API keys cannot configure or validate MCP tools using personal OAuth connections")
+			}
 			log.Warn().
 				Err(err).
 				Str("url", mcpConfig.URL).
