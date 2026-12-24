@@ -16,6 +16,22 @@ export COMPOSE_PROFILES=${COMPOSE_PROFILES:=""}
 # overlay adds :443 / :80 host port mappings to the api service so the
 # certmagic listener inside the container is reachable.
 COMPOSE_TLS_OVERLAY_ARGS=()
+COMPOSE_SITE_OVERLAY_ARGS=()
+HELIX_STACK_COMPOSE_OVERLAY_PATH=""
+
+function dotenv_value() {
+  local name="$1" line value
+  line=$(grep -E "^[[:space:]]*${name}[[:space:]]*=" "$DIR/.env" 2>/dev/null | tail -n1 || true)
+  [[ -n "$line" ]] || return 0
+  value="${line#*=}"
+  value="${value#"${value%%[![:space:]]*}"}"
+  value="${value%"${value##*[![:space:]]}"}"
+  if [[ ${#value} -ge 2 ]] && { [[ "$value" == \"*\" ]] || [[ "$value" == \'*\' ]]; }; then
+    value="${value:1:${#value}-2}"
+  fi
+  printf '%s' "$value"
+}
+
 function detect_tls_overlay() {
   local mode=""
   if [[ -f "$DIR/.env" ]]; then
@@ -32,6 +48,27 @@ function detect_tls_overlay() {
   fi
 }
 detect_tls_overlay
+
+function detect_site_overlay() {
+  local overlay=""
+  if [[ ${HELIX_STACK_COMPOSE_OVERLAY+x} ]]; then
+    overlay="$HELIX_STACK_COMPOSE_OVERLAY"
+  elif [[ -f "$DIR/.env" ]]; then
+    overlay=$(dotenv_value HELIX_STACK_COMPOSE_OVERLAY)
+  fi
+  [[ -n "$overlay" ]] || return 0
+
+  if [[ "$overlay" != /* ]]; then
+    overlay="$DIR/$overlay"
+  fi
+  if [[ ! -f "$overlay" || ! -r "$overlay" ]]; then
+    echo "HELIX_STACK_COMPOSE_OVERLAY is not a readable file: $overlay" >&2
+    exit 1
+  fi
+  HELIX_STACK_COMPOSE_OVERLAY_PATH="$(cd "$(dirname "$overlay")" && pwd -P)/$(basename "$overlay")"
+  COMPOSE_SITE_OVERLAY_ARGS=(-f "$HELIX_STACK_COMPOSE_OVERLAY_PATH")
+}
+detect_site_overlay
 
 # docker-compose.dev.yaml defaults postgres to 17, which refuses a data
 # directory created by an older major. Keep an existing dev database on its
@@ -153,7 +190,7 @@ SANDBOX_START_ATTEMPTS=${SANDBOX_START_ATTEMPTS:-3}
 SANDBOX_PREVIOUS_IMAGE=helix-sandbox:previous
 
 function sandbox_compose() {
-  docker compose -f docker-compose.dev.yaml "${COMPOSE_TLS_OVERLAY_ARGS[@]}" "$@"
+  docker compose -f docker-compose.dev.yaml "${COMPOSE_TLS_OVERLAY_ARGS[@]}" "${COMPOSE_SITE_OVERLAY_ARGS[@]}" "$@"
 }
 
 # stop_sandbox stops and removes every $SANDBOX_SERVICE container, including
@@ -266,7 +303,7 @@ function sandbox-unchanged() {
     source "$DIR/.env"
   fi
   get_sandbox_names
-  local started=$SECONDS id running
+  local started=$SECONDS id running config_files
   SANDBOX_FINGERPRINT=$("$DIR/scripts/sandbox-fingerprint.sh" "$DIR") || SANDBOX_FINGERPRINT=
   if [[ -z "$SANDBOX_FINGERPRINT" ]]; then
     echo "⚠️  Sandbox fingerprint could not be computed; treating the sandbox as changed" >&2
@@ -282,6 +319,13 @@ function sandbox-unchanged() {
   if [[ "$running" != "$SANDBOX_FINGERPRINT" ]]; then
     echo "🔄 Running sandbox ${id:0:12} has fingerprint ${running:-<none>}; it needs recreating"
     return 1
+  fi
+  if [[ -n "$HELIX_STACK_COMPOSE_OVERLAY_PATH" ]]; then
+    config_files=$(docker inspect --format '{{index .Config.Labels "com.docker.compose.project.config_files"}}' "$id" 2>/dev/null || true)
+    if [[ ",$config_files," != *",$HELIX_STACK_COMPOSE_OVERLAY_PATH,"* ]]; then
+      echo "Running sandbox ${id:0:12} does not include $HELIX_STACK_COMPOSE_OVERLAY_PATH; it needs recreating"
+      return 1
+    fi
   fi
   echo "✅ Running sandbox ${id:0:12} already ships these artifacts"
 }
@@ -418,13 +462,13 @@ function setup_sandbox_profile() {
 function build() {
   if [[ -n "$WITH_DEMOS" ]]; then
     echo "🔨 Building demos"
-    docker compose -f docker-compose.dev.yaml "${COMPOSE_TLS_OVERLAY_ARGS[@]}" --profile demos build
+    sandbox_compose --profile demos build
     return
   fi
 
   # No profiles specified, just build everything
   echo "🔨 Building all services"
-  docker compose -f docker-compose.dev.yaml "${COMPOSE_TLS_OVERLAY_ARGS[@]}" build
+  sandbox_compose build
 }
 
 function static-compile() (
@@ -666,11 +710,11 @@ function _start_services() {
   if [[ -n "$WITH_DEMOS" ]]; then
     # Just demos
     echo "🚀 Starting services with demos profile"
-    docker compose -f docker-compose.dev.yaml "${COMPOSE_TLS_OVERLAY_ARGS[@]}" --profile demos up -d
+    sandbox_compose --profile demos up -d
   else
     # No special profiles
     echo "🚀 Starting base services"
-    docker compose -f docker-compose.dev.yaml "${COMPOSE_TLS_OVERLAY_ARGS[@]}" up -d
+    sandbox_compose up -d
   fi
 
   sleep 2
@@ -678,7 +722,7 @@ function _start_services() {
   # Wait for postgres to be ready before trying to wipe slots
   echo "⏳ Waiting for postgres to be ready..."
   local timeout=60
-  while ! docker compose -f docker-compose.dev.yaml exec postgres pg_isready -h localhost -p 5432 >/dev/null 2>&1; do
+  while ! sandbox_compose exec postgres pg_isready -h localhost -p 5432 >/dev/null 2>&1; do
     timeout=$((timeout - 1))
     if [[ $timeout -eq 0 ]]; then
       echo "⚠️ Warning: Postgres not ready after 60 seconds, continuing anyway"
@@ -806,11 +850,11 @@ function stop() {
     if [[ -n "$WITH_DEMOS" ]]; then
       # Just demos
       echo "🔄 Stopping services with demos profile"
-      docker compose -f docker-compose.dev.yaml "${COMPOSE_TLS_OVERLAY_ARGS[@]}" --profile demos down -t 1 || echo "⚠️  Some services may not exist"
+      sandbox_compose --profile demos down -t 1 || echo "⚠️  Some services may not exist"
     else
       # Include all profiles when no environment variables are set
       echo "🔄 Stopping all services (all profiles)"
-      docker compose -f docker-compose.dev.yaml "${COMPOSE_TLS_OVERLAY_ARGS[@]}" --profile demos down -t 1 || echo "⚠️  Some services may not exist"
+      sandbox_compose --profile demos down -t 1 || echo "⚠️  Some services may not exist"
     fi
   else
     # Create exclude list for display and grep pattern
@@ -821,10 +865,10 @@ function stop() {
     # Get list of services to stop (excluding the ones we want to keep)
     if [[ -n "$WITH_DEMOS" ]]; then
       echo "🔄 Stopping services with demos profile (except: $exclude_list)"
-      local services=$(docker compose -f docker-compose.dev.yaml --profile demos config --services 2>/dev/null | grep -v -E "$exclude_pattern" || true)
+      local services=$(sandbox_compose --profile demos config --services 2>/dev/null | grep -v -E "$exclude_pattern" || true)
     else
       echo "🔄 Stopping all services (all profiles, except: $exclude_list)"
-      local services=$(docker compose -f docker-compose.dev.yaml --profile demos config --services 2>/dev/null | grep -v -E "$exclude_pattern" || true)
+      local services=$(sandbox_compose --profile demos config --services 2>/dev/null | grep -v -E "$exclude_pattern" || true)
     fi
 
     # Stop only the non-excluded services
@@ -834,8 +878,8 @@ function stop() {
       while IFS= read -r service; do
         if [[ -n "$service" ]]; then
           echo "🗑️ Stopping and removing: $service"
-          docker compose -f docker-compose.dev.yaml stop "$service" 2>/dev/null && \
-          docker compose -f docker-compose.dev.yaml rm -f "$service" 2>/dev/null || \
+          sandbox_compose stop "$service" 2>/dev/null && \
+          sandbox_compose rm -f "$service" 2>/dev/null || \
           echo "⚠️  Could not stop/remove $service"
         fi
       done <<< "$services"
@@ -862,7 +906,7 @@ function up() {
   # Sandbox services are enabled via COMPOSE_PROFILES in .env or auto-detected above
   # Profile 'code-nvidia' = NVIDIA GPU, 'code-amd-intel' = AMD/Intel GPU
 
-  docker compose -f docker-compose.dev.yaml "${COMPOSE_TLS_OVERLAY_ARGS[@]}" up -d $@
+  sandbox_compose up -d "$@"
 }
 
 function build-zed-agent() {
@@ -930,7 +974,7 @@ function zed-agent-logs() {
 }
 
 function rebuild() {
-  docker compose -f docker-compose.dev.yaml "${COMPOSE_TLS_OVERLAY_ARGS[@]}" up -d --build $@
+  sandbox_compose up -d --build "$@"
 }
 
 # Helper function to build image tags string (commit hash + git tag if available)
