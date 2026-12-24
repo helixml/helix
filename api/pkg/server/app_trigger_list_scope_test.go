@@ -132,7 +132,7 @@ func TestListTriggers_OrgKeySlackSecretsRedacted(t *testing.T) {
 	srv, st := newTriggerScopeTestServer(t)
 	expectOrgLookupAndMembership(st, "org_a", "org-a", "usr_owner")
 
-	slackTrigger := sampleSlackTrigger("trg_slack_a", "org_a", "app_a", "usr_owner", "xapp-secret-123", "xoxb-secret-456")
+	slackTrigger := sampleSlackTrigger("trg_slack_a", "org_a", "app_a", "usr_owner", "xapp-fixture-app", "xoxb-fixture-bot")
 	st.EXPECT().ListTriggerConfigurations(gomock.Any(), &store.ListTriggerConfigurationsQuery{
 		OrganizationID: "org_a",
 		Owner:          "usr_owner",
@@ -148,10 +148,10 @@ func TestListTriggers_OrgKeySlackSecretsRedacted(t *testing.T) {
 
 	raw, err := json.Marshal(resp)
 	require.NoError(t, err)
-	require.NotContains(t, string(raw), "xapp-secret-123")
-	require.NotContains(t, string(raw), "xoxb-secret-456")
-	require.Equal(t, "xapp-secret-123", slackTrigger.Trigger.Slack.AppToken)
-	require.Equal(t, "xoxb-secret-456", slackTrigger.Trigger.Slack.BotToken)
+	require.NotContains(t, string(raw), "xapp-fixture-app")
+	require.NotContains(t, string(raw), "xoxb-fixture-bot")
+	require.Equal(t, "xapp-fixture-app", slackTrigger.Trigger.Slack.AppToken)
+	require.Equal(t, "xoxb-fixture-bot", slackTrigger.Trigger.Slack.BotToken)
 }
 
 func TestListTriggers_NonMemberPersonalKeyDenied(t *testing.T) {
