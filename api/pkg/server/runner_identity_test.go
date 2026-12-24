@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"sync"
 	"testing"
@@ -31,6 +32,8 @@ const (
 	testSharedRunnerToken = "shared-runner-token-value"
 	// testHost1Token is a per-runner token bound to "host1".
 	testHost1Token = types.RunnerTokenPrefix + "host1-secret-0123456789abcdefghijklmnopqrstuv"
+	// testHost2Token is a per-runner token bound to "host2".
+	testHost2Token = types.RunnerTokenPrefix + "host2-secret-0123456789abcdefghijklmnopqrstuv"
 	// testRevokedToken is a per-runner token that has been revoked.
 	testRevokedToken = types.RunnerTokenPrefix + "revoked-secret-0123456789abcdefghijklmnopqrst"
 )
@@ -44,21 +47,21 @@ type runnerAuthFixture struct {
 	srv       *httptest.Server
 }
 
-func newRunnerAuthFixture(t *testing.T, requirePerHost bool) *runnerAuthFixture {
+func newRunnerAuthFixtureWithConfig(t *testing.T, cfg *config.ServerConfig) *runnerAuthFixture {
 	t.Helper()
 	ctrl := gomock.NewController(t)
 	st := store.NewMockStore(ctrl)
 	st.EXPECT().GetActiveRunnerTokenByHash(gomock.Any(), types.HashRunnerToken(testHost1Token)).
 		Return(&types.RunnerToken{ID: "rtok_1", RunnerID: "host1"}, nil).AnyTimes()
+	st.EXPECT().GetActiveRunnerTokenByHash(gomock.Any(), types.HashRunnerToken(testHost2Token)).
+		Return(&types.RunnerToken{ID: "rtok_2", RunnerID: "host2"}, nil).AnyTimes()
 	st.EXPECT().GetActiveRunnerTokenByHash(gomock.Any(), types.HashRunnerToken(testRevokedToken)).
 		Return(nil, store.ErrNotFound).AnyTimes()
 	// RevDial host registrations auto-register the sandbox row.
 	st.EXPECT().ListSandboxInstances(gomock.Any()).Return(nil, nil).AnyTimes()
 	st.EXPECT().RegisterSandboxInstance(gomock.Any(), gomock.Any()).Return(nil).AnyTimes()
 
-	cfg := &config.ServerConfig{}
 	cfg.WebServer.RunnerToken = testSharedRunnerToken
-	cfg.WebServer.RunnerRequirePerHostTokens = requirePerHost
 
 	cm := connman.New()
 	t.Cleanup(cm.Stop)
@@ -82,10 +85,18 @@ func newRunnerAuthFixture(t *testing.T, requirePerHost bool) *runnerAuthFixture 
 	runnerRouter.HandleFunc("/runner/{runner_id}/assignment", apiServer.getRunnerAssignment).Methods(http.MethodGet)
 	runnerRouter.HandleFunc("/runner/profiles/{id}", apiServer.getRunnerProfile).Methods(http.MethodGet)
 	apiServer.startRunnerWebSocketServer(context.Background(), router.PathPrefix(APIPrefix).Subrouter(), "/ws/runner")
+	apiServer.startExternalAgentRunnerWebSocketServer(router.PathPrefix(APIPrefix).Subrouter(), "/ws/external-agent-runner")
 
 	srv := httptest.NewServer(router)
 	t.Cleanup(srv.Close)
 	return &runnerAuthFixture{store: st, apiServer: apiServer, connman: cm, srv: srv}
+}
+
+func newRunnerAuthFixture(t *testing.T, requirePerHost bool) *runnerAuthFixture {
+	t.Helper()
+	cfg := &config.ServerConfig{}
+	cfg.WebServer.RunnerRequirePerHostTokens = requirePerHost
+	return newRunnerAuthFixtureWithConfig(t, cfg)
 }
 
 // dialRevDial opens a RevDial control connection with a bearer token and
@@ -636,4 +647,130 @@ func TestListSandboxes_PerRunnerTokenSeesOnlyItsHost(t *testing.T) {
 
 	none := list(types.User{ID: "runner-system", TokenType: types.TokenTypeRunner, Token: testHost1Token, RunnerID: "host9"})
 	require.Empty(t, none)
+}
+
+// Regression test for HXA-26-003: under default config.LoadServerConfig(),
+// RUNNER_REQUIRE_PER_HOST_TOKENS is true, so the shared RUNNER_TOKEN is
+// refused on every runner identity route (RevDial, sandbox register/heartbeat/
+// deregister/disk-history/blkio, runner websockets, assignment/profile) and
+// cannot displace a legitimate host's RevDial tunnel. Per-runner tokens work
+// only for their bound host id, and revoking a token refuses new requests and
+// closes its live tunnels immediately.
+func TestRunnerToken_DefaultConfigRefusesSharedTokenAndPreventsDisplacement(t *testing.T) {
+	original, wasSet := os.LookupEnv("RUNNER_REQUIRE_PER_HOST_TOKENS")
+	t.Cleanup(func() {
+		if wasSet {
+			require.NoError(t, os.Setenv("RUNNER_REQUIRE_PER_HOST_TOKENS", original))
+			return
+		}
+		require.NoError(t, os.Unsetenv("RUNNER_REQUIRE_PER_HOST_TOKENS"))
+	})
+	require.NoError(t, os.Unsetenv("RUNNER_REQUIRE_PER_HOST_TOKENS"))
+
+	loadedCfg, err := config.LoadServerConfig()
+	require.NoError(t, err)
+	require.True(t, loadedCfg.WebServer.RunnerRequirePerHostTokens)
+
+	f := newRunnerAuthFixtureWithConfig(t, &loadedCfg)
+	f.store.EXPECT().UpdateSandboxHeartbeat(gomock.Any(), "host1", gomock.Any(), gomock.Any()).Return(nil)
+	f.store.EXPECT().GetRunnerAssignment(gomock.Any(), "host1").
+		Return(&types.RunnerAssignment{RunnerID: "host1", ProfileID: "p1"}, nil).AnyTimes()
+	f.store.EXPECT().RevokeRunnerToken(gomock.Any(), "rtok_1", "usr_admin").
+		Return(&types.RunnerToken{ID: "rtok_1", RunnerID: "host1"}, nil)
+
+	// Legitimate host1 registers its live RevDial tunnels with its per-runner token.
+	victimHydra := f.dialRevDialConn(t, testHost1Token, "hydra-host1")
+	victimSandbox := f.dialRevDialConn(t, testHost1Token, "sandbox-host1")
+	host2Hydra := f.dialRevDialConn(t, testHost2Token, "hydra-host2")
+	waitFor(t, func() bool {
+		return f.registered("hydra-host1") && f.registered("sandbox-host1") && f.registered("hydra-host2")
+	})
+
+	// Shared RUNNER_TOKEN cannot register or displace victim host's tunnels under default config.
+	require.Equal(t, http.StatusForbidden, f.dialRevDial(t, testSharedRunnerToken, "hydra-host1"))
+	require.Equal(t, http.StatusForbidden, f.dialRevDial(t, testSharedRunnerToken, "sandbox-host1"))
+	require.Equal(t, http.StatusForbidden, f.dialRevDial(t, testSharedRunnerToken, "hydra-other"))
+	require.False(t, f.registered("hydra-other"))
+
+	// Host2's per-runner token also cannot displace host1's tunnels.
+	require.Equal(t, http.StatusForbidden, f.dialRevDial(t, testHost2Token, "hydra-host1"))
+	require.Equal(t, http.StatusForbidden, f.dialRevDial(t, testHost2Token, "sandbox-host1"))
+
+	// Victim's live tunnel was NOT displaced.
+	select {
+	case <-victimHydra:
+		t.Fatal("victim hydra-host1 tunnel was displaced")
+	default:
+	}
+
+	// Shared RUNNER_TOKEN is refused on all runner identity HTTP/WS routes under default config.
+	for _, tc := range []struct {
+		name   string
+		method string
+		path   string
+		body   any
+	}{
+		{"register", http.MethodPost, "/api/v1/sandboxes/register", types.SandboxInstance{ID: "host1"}},
+		{"heartbeat", http.MethodPost, "/api/v1/sandboxes/host1/heartbeat", types.SandboxHeartbeatRequest{}},
+		{"deregister", http.MethodDelete, "/api/v1/sandboxes/host1", nil},
+		{"disk-history", http.MethodGet, "/api/v1/sandboxes/host1/disk-history", nil},
+		{"blkio", http.MethodGet, "/api/v1/sandboxes/host1/containers/ses_1/blkio", nil},
+		{"assignment", http.MethodGet, "/api/v1/runner/host1/assignment", nil},
+		{"profile", http.MethodGet, "/api/v1/runner/profiles/p1", nil},
+		{"external-agent-runner ws", http.MethodGet, "/api/v1/ws/external-agent-runner?runnerid=host1&access_token=" + testSharedRunnerToken, nil},
+	} {
+		t.Run("shared/"+tc.name, func(t *testing.T) {
+			resp := f.do(t, tc.method, tc.path, testSharedRunnerToken, tc.body)
+			require.Equal(t, http.StatusForbidden, resp.StatusCode)
+		})
+	}
+	runnerWSURL := "ws" + strings.TrimPrefix(f.srv.URL, "http") + "/api/v1/ws/runner?runnerid=host1"
+	_, wsResp, wsErr := websocket.DefaultDialer.Dial(runnerWSURL, http.Header{"Authorization": []string{"Bearer " + testSharedRunnerToken}})
+	require.Error(t, wsErr)
+	require.NotNil(t, wsResp)
+	require.Equal(t, http.StatusForbidden, wsResp.StatusCode)
+
+	// Per-runner token works for its own bound id and is refused for other ids.
+	require.Equal(t, http.StatusOK,
+		f.do(t, http.MethodPost, "/api/v1/sandboxes/register", testHost1Token, types.SandboxInstance{ID: "host1"}).StatusCode)
+	require.Equal(t, http.StatusOK,
+		f.do(t, http.MethodPost, "/api/v1/sandboxes/host1/heartbeat", testHost1Token, types.SandboxHeartbeatRequest{}).StatusCode)
+	require.Equal(t, http.StatusForbidden,
+		f.do(t, http.MethodPost, "/api/v1/sandboxes/register", testHost1Token, types.SandboxInstance{ID: "host2"}).StatusCode)
+	require.Equal(t, http.StatusForbidden,
+		f.do(t, http.MethodPost, "/api/v1/sandboxes/host2/heartbeat", testHost1Token, types.SandboxHeartbeatRequest{}).StatusCode)
+
+	// Revoked per-runner token is refused with 401.
+	require.Equal(t, http.StatusUnauthorized, f.dialRevDial(t, testRevokedToken, "hydra-host1"))
+	require.Equal(t, http.StatusUnauthorized,
+		f.do(t, http.MethodPost, "/api/v1/sandboxes/register", testRevokedToken, types.SandboxInstance{ID: "host1"}).StatusCode)
+	require.Equal(t, http.StatusUnauthorized,
+		f.do(t, http.MethodPost, "/api/v1/sandboxes/host1/heartbeat", testRevokedToken, types.SandboxHeartbeatRequest{}).StatusCode)
+
+	// Revoking host1's active token closes host1's live tunnels while leaving host2 intact.
+	admin := runnerTokenAdminRouterFor(f.apiServer, testAdmin)
+	require.Equal(t, http.StatusOK, serveJSON(admin, http.MethodDelete, "/admin/runner-tokens/rtok_1", nil).Code)
+	for name, closed := range map[string]<-chan struct{}{"hydra-host1": victimHydra, "sandbox-host1": victimSandbox} {
+		select {
+		case <-closed:
+		case <-time.After(5 * time.Second):
+			t.Fatalf("%s tunnel was not closed on revoke", name)
+		}
+		require.False(t, f.registered(name))
+	}
+	select {
+	case <-host2Hydra:
+		t.Fatal("host2 tunnel was closed when revoking host1 token")
+	default:
+	}
+	require.True(t, f.registered("hydra-host2"))
+}
+
+// Fail-closed guard: a server constructed without Cfg refuses the shared
+// runner token on identity and profile routes.
+func TestAuthorizeRunnerIdentity_NilConfigFailsClosed(t *testing.T) {
+	apiServer := &HelixAPIServer{}
+	shared := &types.User{ID: "runner-system", TokenType: types.TokenTypeRunner, Token: testSharedRunnerToken}
+	require.ErrorIs(t, apiServer.authorizeRunnerIdentity(shared, "hydra-host1"), errSharedRunnerTokenRefused)
+	require.ErrorIs(t, apiServer.authorizeRunnerProfileRead(context.Background(), shared, "p1"), errSharedRunnerTokenRefused)
 }

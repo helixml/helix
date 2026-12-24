@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/helixml/helix/api/pkg/sandbox/compute"
+	"github.com/helixml/helix/api/pkg/types"
 )
 
 // fakeServer is a tiny scriptable httptest server. Handler receives
@@ -168,18 +169,34 @@ func TestTaskBodyShape_BashInline(t *testing.T) {
 		HTTPClient:           f.srv.Client(),
 		AllowInsecureBaseURL: true,
 		HelixURL:             "https://helix.example.com",
-		RunnerToken:          "secret-token-xyz",
 		HelixImage:           "ghcr.io/helixml/helix-sandbox:test-tag",
+		MintRunnerToken: func(_ context.Context, runnerID string) (string, string, error) {
+			if runnerID != "sbx_test123" {
+				t.Errorf("MintRunnerToken runnerID = %q, want sbx_test123", runnerID)
+			}
+			return "rtok_test123", types.RunnerTokenPrefix + "per-host-secret-xyz", nil
+		},
 	}
 	p, err := NewProvider(cfg)
 	if err != nil {
 		t.Fatalf("NewProvider: %v", err)
 	}
-	_, err = p.Provision(context.Background(), compute.Spec{
+	h, err := p.Provision(context.Background(), compute.Spec{
 		Labels: map[string]string{"helix.sandbox_id": "sbx_test123"},
 	})
 	if err != nil {
 		t.Fatalf("Provision: %v", err)
+	}
+	if h.SandboxID != "sbx_test123" {
+		t.Fatalf("Handle.SandboxID = %q, want sbx_test123", h.SandboxID)
+	}
+	if h.Metadata["helix.runner_token_id"] != "rtok_test123" {
+		t.Fatalf("Handle.Metadata[helix.runner_token_id] = %q, want rtok_test123", h.Metadata["helix.runner_token_id"])
+	}
+	for k, v := range h.Metadata {
+		if strings.Contains(v, "per-host-secret-xyz") {
+			t.Fatalf("Handle.Metadata[%q] leaked raw runner token secret", k)
+		}
 	}
 	if taskBody == nil {
 		t.Fatal("task POST body was never captured")
@@ -202,7 +219,7 @@ func TestTaskBodyShape_BashInline(t *testing.T) {
 	}
 
 	// Argument shape: -c, <embedded body>, "yd-inline" ($0),
-	// helix_url ($1), runner_token ($2), helix_image ($3).
+	// helix_url ($1), per-runner token ($2), helix_image ($3).
 	if len(task.Arguments) != 6 {
 		t.Fatalf("expected 6 arguments [-c body $0 $1 $2 $3], got %d: %v", len(task.Arguments), task.Arguments)
 	}
@@ -223,8 +240,8 @@ func TestTaskBodyShape_BashInline(t *testing.T) {
 	if task.Arguments[3] != "https://helix.example.com" {
 		t.Fatalf("Arguments[3] = %q, want helix URL ($1)", task.Arguments[3])
 	}
-	if task.Arguments[4] != "secret-token-xyz" {
-		t.Fatalf("Arguments[4] = %q, want runner token ($2)", task.Arguments[4])
+	if task.Arguments[4] != types.RunnerTokenPrefix+"per-host-secret-xyz" {
+		t.Fatalf("Arguments[4] = %q, want per-runner token ($2)", task.Arguments[4])
 	}
 	if task.Arguments[5] != "ghcr.io/helixml/helix-sandbox:test-tag" {
 		t.Fatalf("Arguments[5] = %q, want image ($3)", task.Arguments[5])
@@ -238,6 +255,142 @@ func TestTaskBodyShape_BashInline(t *testing.T) {
 	}
 }
 
+func TestNewProviderRequiresMintRunnerTokenForLauncher(t *testing.T) {
+	_, err := NewProvider(Config{
+		APIKeyID:      "k",
+		APISecret:     "s",
+		Namespace:     "n",
+		DeploymentTag: "d",
+		WorkerTag:     "w",
+		HelixURL:      "https://helix.example.com",
+		HelixImage:    "ghcr.io/helixml/helix-sandbox:test",
+	})
+	if err == nil || !strings.Contains(err.Error(), "MintRunnerToken") {
+		t.Fatalf("expected MintRunnerToken validation error, got %v", err)
+	}
+}
+
+func TestProvisionPerRunnerTokenGuardsAndRollback(t *testing.T) {
+	t.Run("missing sandbox id fails before upstream call", func(t *testing.T) {
+		f := newFakeServer(t)
+		mintCalled := false
+		p, err := NewProvider(Config{
+			APIKeyID: "k", APISecret: "s", BaseURL: f.srv.URL, Namespace: "n", DeploymentTag: "d", WorkerTag: "w",
+			HTTPClient: f.srv.Client(), AllowInsecureBaseURL: true,
+			HelixURL: "https://helix.example.com", HelixImage: "ghcr.io/helixml/helix-sandbox:test",
+			MintRunnerToken: func(context.Context, string) (string, string, error) {
+				mintCalled = true
+				return "rtok_1", types.RunnerTokenPrefix + "secret", nil
+			},
+		})
+		if err != nil {
+			t.Fatalf("NewProvider: %v", err)
+		}
+		if _, err := p.Provision(context.Background(), compute.Spec{}); err == nil {
+			t.Fatal("expected error when helix.sandbox_id label is missing")
+		}
+		if mintCalled || len(f.requests) != 0 {
+			t.Fatalf("should fail before minting or calling YD (mintCalled=%v, requests=%d)", mintCalled, len(f.requests))
+		}
+	})
+
+	t.Run("rejects non-per-runner token and revokes it", func(t *testing.T) {
+		f := newFakeServer(t)
+		var revokedID string
+		p, err := NewProvider(Config{
+			APIKeyID: "k", APISecret: "s", BaseURL: f.srv.URL, Namespace: "n", DeploymentTag: "d", WorkerTag: "w",
+			HTTPClient: f.srv.Client(), AllowInsecureBaseURL: true,
+			HelixURL: "https://helix.example.com", HelixImage: "ghcr.io/helixml/helix-sandbox:test",
+			MintRunnerToken: func(context.Context, string) (string, string, error) {
+				return "rtok_bad", "shared-token-without-prefix", nil
+			},
+			RevokeRunnerToken: func(_ context.Context, id string) error {
+				revokedID = id
+				return nil
+			},
+		})
+		if err != nil {
+			t.Fatalf("NewProvider: %v", err)
+		}
+		if _, err := p.Provision(context.Background(), compute.Spec{Labels: map[string]string{"helix.sandbox_id": "sbx_1"}}); err == nil {
+			t.Fatal("expected error when minted token lacks per-runner prefix")
+		}
+		if revokedID != "rtok_bad" {
+			t.Fatalf("revokedID = %q, want rtok_bad", revokedID)
+		}
+		if len(f.requests) != 0 {
+			t.Fatalf("expected 0 upstream requests, got %d", len(f.requests))
+		}
+	})
+
+	t.Run("addTask failure revokes minted token", func(t *testing.T) {
+		f := newFakeServer(t)
+		f.handler = func(w http.ResponseWriter, r *http.Request) {
+			switch {
+			case r.Method == http.MethodPost && r.URL.Path == "/work/requirements":
+				_, _ = w.Write([]byte(`{"id":"wr-abc","namespace":"n","name":"x","taskGroups":[{"id":"tg-xyz","name":"tg1"}]}`))
+			case r.Method == http.MethodPost && r.URL.Path == "/work/taskGroups/tg-xyz/tasks":
+				w.WriteHeader(http.StatusBadRequest)
+				_, _ = w.Write([]byte(`{"status":400,"title":"bad task"}`))
+			case r.Method == http.MethodPut && strings.HasPrefix(r.URL.Path, "/work/requirements/wr-abc/transition/CANCELLING"):
+				w.WriteHeader(http.StatusOK)
+				_, _ = w.Write([]byte(`{}`))
+			default:
+				http.Error(w, "unexpected", http.StatusBadRequest)
+			}
+		}
+		var revokedID string
+		p, err := NewProvider(Config{
+			APIKeyID: "k", APISecret: "s", BaseURL: f.srv.URL, Namespace: "n", DeploymentTag: "d", WorkerTag: "w",
+			HTTPClient: f.srv.Client(), AllowInsecureBaseURL: true,
+			HelixURL: "https://helix.example.com", HelixImage: "ghcr.io/helixml/helix-sandbox:test",
+			MintRunnerToken: func(context.Context, string) (string, string, error) {
+				return "rtok_rollback", types.RunnerTokenPrefix + "secret", nil
+			},
+			RevokeRunnerToken: func(_ context.Context, id string) error {
+				revokedID = id
+				return nil
+			},
+		})
+		if err != nil {
+			t.Fatalf("NewProvider: %v", err)
+		}
+		if _, err := p.Provision(context.Background(), compute.Spec{Labels: map[string]string{"helix.sandbox_id": "sbx_1"}}); err == nil {
+			t.Fatal("expected addTask error")
+		}
+		if revokedID != "rtok_rollback" {
+			t.Fatalf("revokedID = %q, want rtok_rollback", revokedID)
+		}
+	})
+
+	t.Run("Deprovision revokes host per-runner tokens", func(t *testing.T) {
+		f := newFakeServer(t)
+		f.handler = func(w http.ResponseWriter, r *http.Request) {
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte(`{}`))
+		}
+		var revokedHost string
+		p, err := NewProvider(Config{
+			APIKeyID: "k", APISecret: "s", BaseURL: f.srv.URL, Namespace: "n", DeploymentTag: "d", WorkerTag: "w",
+			HTTPClient: f.srv.Client(), AllowInsecureBaseURL: true,
+			RevokeRunnerTokens: func(_ context.Context, runnerID string) error {
+				revokedHost = runnerID
+				return nil
+			},
+		})
+		if err != nil {
+			t.Fatalf("NewProvider: %v", err)
+		}
+		err = p.Deprovision(context.Background(), &compute.Handle{ProviderID: "wr-1", SandboxID: "sbx_1"}, compute.DeprovisionOpts{Force: true})
+		if err != nil {
+			t.Fatalf("Deprovision: %v", err)
+		}
+		if revokedHost != "sbx_1" {
+			t.Fatalf("revokedHost = %q, want sbx_1", revokedHost)
+		}
+	})
+}
+
 func TestTaskArgumentsEmptyWhenConfigIncomplete(t *testing.T) {
 	// Defensive: if operator forgets HelixURL/RunnerToken/HelixImage,
 	// taskArguments returns nil so the task fails immediately on the
@@ -247,13 +400,13 @@ func TestTaskArgumentsEmptyWhenConfigIncomplete(t *testing.T) {
 		Namespace:     "n",
 		DeploymentTag: "d",
 		WorkerTag:     "w",
-		// HelixURL, RunnerToken, HelixImage all empty
+		// HelixURL, HelixImage all empty
 	}
 	p, err := NewProvider(cfg)
 	if err != nil {
 		t.Fatalf("NewProvider: %v", err)
 	}
-	if got := p.taskArguments(); got != nil {
+	if got := p.taskArguments(""); got != nil {
 		t.Fatalf("expected nil arguments when config is incomplete, got %v", got)
 	}
 }

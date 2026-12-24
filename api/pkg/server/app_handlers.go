@@ -429,6 +429,13 @@ func (s *HelixAPIServer) createAgent(_ http.ResponseWriter, r *http.Request) (*A
 	user := getRequestUser(r)
 	ctx := r.Context()
 
+	// Keys minted for a project, session or spec task (such as sandbox keys)
+	// are confined to their project's existing agents and may not create new
+	// agents.
+	if isAgentScopedKey(user) {
+		return nil, system.NewHTTPError403("project- and session-scoped keys cannot create agents")
+	}
+
 	body, err := io.ReadAll(r.Body)
 	if err != nil {
 		return nil, system.NewHTTPError400(fmt.Sprintf("failed to read request body, error: %s", err))
@@ -619,6 +626,8 @@ func (s *HelixAPIServer) createAgent(_ http.ResponseWriter, r *http.Request) (*A
 	// Agent kind is assigned by the creation path, not by API callers.
 	app.AgentKind = ""
 
+	toolCtx := oauth.WithPersonalOAuthPolicy(ctx, user)
+
 	// Validate and default tools
 	for idx := range app.Config.Helix.Assistants {
 		assistant := &app.Config.Helix.Assistants[idx]
@@ -634,8 +643,12 @@ func (s *HelixAPIServer) createAgent(_ http.ResponseWriter, r *http.Request) (*A
 
 		for idx := range assistant.Tools {
 			tool := assistant.Tools[idx]
-			err = tools.ValidateTool(user.ID, assistant, tool, s.oauthManager, s.Controller.ToolsPlanner, s.mcpClientGetter, true)
+			err = tools.ValidateTool(toolCtx, user.ID, assistant, tool, s.oauthManager, s.Controller.ToolsPlanner, s.mcpClientGetter, true)
 			if err != nil {
+				var httpErr *system.HTTPError
+				if errors.As(err, &httpErr) {
+					return nil, httpErr
+				}
 				return nil, system.NewHTTPError400(err.Error())
 			}
 		}
@@ -1300,6 +1313,8 @@ func (s *HelixAPIServer) updateAgent(_ http.ResponseWriter, r *http.Request) (*t
 
 	updatedWithTools.Updated = time.Now()
 
+	toolCtx := oauth.WithPersonalOAuthPolicy(r.Context(), user)
+
 	// Validate and default tools
 	for idx := range updatedWithTools.Config.Helix.Assistants {
 		assistant := &updatedWithTools.Config.Helix.Assistants[idx]
@@ -1315,8 +1330,12 @@ func (s *HelixAPIServer) updateAgent(_ http.ResponseWriter, r *http.Request) (*t
 
 		for idx := range assistant.Tools {
 			tool := assistant.Tools[idx]
-			err = tools.ValidateTool(user.ID, assistant, tool, s.oauthManager, s.Controller.ToolsPlanner, s.mcpClientGetter, true)
+			err = tools.ValidateTool(toolCtx, user.ID, assistant, tool, s.oauthManager, s.Controller.ToolsPlanner, s.mcpClientGetter, true)
 			if err != nil {
+				var httpErr *system.HTTPError
+				if errors.As(err, &httpErr) {
+					return nil, httpErr
+				}
 				return nil, system.NewHTTPError400(err.Error())
 			}
 		}
@@ -1532,11 +1551,22 @@ func (s *HelixAPIServer) deleteAppData(ctx context.Context, id string, keepKnowl
 func (s *HelixAPIServer) getAppOAuthTokenEnv(ctx context.Context, user *types.User, appRecord *types.Agent) map[string]string {
 	oauthTokens := make(map[string]string)
 
+	// Personal OAuth connections belong to the human account and must not be
+	// resolved when the caller authenticated with a scoped credential.
+	if !oauth.CanUsePersonalConnections(user) {
+		log.Warn().
+			Str("app_id", appRecord.ID).
+			Msg("Refusing personal OAuth token resolution for scoped credential")
+		return oauthTokens
+	}
+
 	// Skip if OAuth manager is not available
 	if s.oauthManager == nil {
 		log.Debug().Msg("OAuth manager is not available, skipping token retrieval")
 		return oauthTokens
 	}
+
+	oauthCtx := oauth.WithPersonalOAuthPolicy(ctx, user)
 
 	log.Info().
 		Str("app_id", appRecord.ID).
@@ -1631,14 +1661,14 @@ func (s *HelixAPIServer) getAppOAuthTokenEnv(ctx context.Context, user *types.Us
 						}
 					}
 
-					token, err := s.oauthManager.GetTokenForTool(ctx, user.ID, providerName, requiredScopes)
+					token, err := s.oauthManager.GetTokenForTool(oauthCtx, user.ID, providerName, requiredScopes)
 					if err == nil && token != "" {
 						// Add the token directly to the map
 						oauthTokens[providerName] = token
 						log.Info().
 							Str("provider", providerName).
 							Str("provider_key", providerName).
-							Str("token_prefix", token[:10]+"...").
+							Int("token_length", len(token)).
 							Msg("Added OAuth token to app environment")
 					} else {
 						var scopeErr *oauth.ScopeError
@@ -1700,7 +1730,7 @@ func (s *HelixAPIServer) appRunAPIAction(_ http.ResponseWriter, r *http.Request)
 		return nil, system.NewHTTPError500(err.Error())
 	}
 
-	if user.ID != app.Owner && !app.Global {
+	if err := s.authorizeUserToApp(r.Context(), user, app, types.ActionUseAction); err != nil {
 		return nil, system.NewHTTPError403("you do not have permission to run this action")
 	}
 
@@ -1727,6 +1757,10 @@ func (s *HelixAPIServer) appRunAPIAction(_ http.ResponseWriter, r *http.Request)
 
 	req.Tool = tool
 
+	if tool.Config.API != nil && tool.Config.API.OAuthProvider != "" && !oauth.CanUsePersonalConnections(user) {
+		return nil, system.NewHTTPError403("scoped API keys cannot run API actions that use personal OAuth connections")
+	}
+
 	log.Info().
 		Str("app_id", id).
 		Str("user_id", user.ID).
@@ -1735,7 +1769,8 @@ func (s *HelixAPIServer) appRunAPIAction(_ http.ResponseWriter, r *http.Request)
 		Msg("Running API action")
 
 	// Get OAuth tokens directly as a map
-	req.OAuthTokens = s.getAppOAuthTokenEnv(r.Context(), user, app)
+	oauthCtx := oauth.WithPersonalOAuthPolicy(r.Context(), user)
+	req.OAuthTokens = s.getAppOAuthTokenEnv(oauthCtx, user, app)
 
 	log.Info().
 		Str("app_id", id).
@@ -1745,13 +1780,16 @@ func (s *HelixAPIServer) appRunAPIAction(_ http.ResponseWriter, r *http.Request)
 		Interface("oauth_providers", maps.Keys(req.OAuthTokens)).
 		Msg("API action with OAuth tokens")
 
-	response, err := s.Controller.ToolsPlanner.RunAPIActionWithParameters(r.Context(), &req)
+	response, err := s.Controller.ToolsPlanner.RunAPIActionWithParameters(oauthCtx, &req)
 	if err != nil {
 		log.Error().
 			Err(err).
 			Str("app_id", id).
 			Str("action", req.Action).
 			Msg("Failed to run API action")
+		if errors.Is(err, oauth.ErrPersonalOAuthNotAllowed) {
+			return nil, system.NewHTTPError403(err.Error())
+		}
 		if errors.Is(err, netguard.ErrBlockedDestination) {
 			return nil, system.NewHTTPError400("the API action's URL is not an allowed destination: loopback, private-network, link-local and reserved addresses are blocked")
 		}

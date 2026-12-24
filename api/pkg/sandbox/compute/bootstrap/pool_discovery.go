@@ -10,8 +10,12 @@ import (
 	"github.com/helixml/helix/api/pkg/config"
 	"github.com/helixml/helix/api/pkg/sandbox/compute"
 	"github.com/helixml/helix/api/pkg/sandbox/compute/yellowdog"
+	"github.com/helixml/helix/api/pkg/system"
+	"github.com/helixml/helix/api/pkg/types"
 	"github.com/rs/zerolog/log"
 )
+
+const managedComputeTokenActor = "compute-manager"
 
 // ydPoolDiscoverer adapts yellowdog.DiscoverNodePools to the
 // compute.PoolDiscoverer interface the supervisor consumes.
@@ -56,10 +60,10 @@ type ydManagerFactory struct {
 	cfg               config.Compute
 	deploymentTagBase string
 	serverURL         string
-	runnerToken       string
 	sandboxImage      string
 	maxSandboxes      int
-	store             compute.SandboxStore
+	store             Store
+	onTokenRevoked    func(tokenID string)
 }
 
 func (f *ydManagerFactory) NewPoolManager(p compute.DiscoveredPool) (compute.PoolManager, error) {
@@ -67,6 +71,7 @@ func (f *ydManagerFactory) NewPoolManager(p compute.DiscoveredPool) (compute.Poo
 	if vendor == "" {
 		return nil, fmt.Errorf("unclassifiable instance type %q (no accelerator mapping)", p.InstanceType)
 	}
+	depTag := poolDeploymentTag(f.deploymentTagBase, p.Key)
 	provider, err := yellowdog.NewProvider(yellowdog.Config{
 		APIKeyID:  f.cfg.Yellowdog.APIKeyID,
 		APISecret: f.cfg.Yellowdog.APISecret,
@@ -74,16 +79,24 @@ func (f *ydManagerFactory) NewPoolManager(p compute.DiscoveredPool) (compute.Poo
 		Namespace: f.cfg.Yellowdog.Namespace,
 		// Per-pool deployment tag isolates row ownership: Manager.ownedRows
 		// filters by provider.Name() = "yellowdog-"+DeploymentTag.
-		DeploymentTag:           poolDeploymentTag(f.deploymentTagBase, p.Key),
+		DeploymentTag:           depTag,
 		WorkerTag:               p.WorkerTag,
 		TaskTimeout:             f.cfg.Yellowdog.TaskTimeout,
 		MaxRetries:              f.cfg.Yellowdog.MaxRetries,
 		HelixURL:                f.serverURL,
-		RunnerToken:             f.runnerToken,
 		HelixImage:              f.sandboxImage,
 		NeuronCompileCacheURL:   f.cfg.NeuronCompileCacheURL,
 		RunnerReadinessTimeout:  f.cfg.RunnerReadinessTimeout,
 		SandboxEgressAllowCIDRs: f.cfg.SandboxEgressAllowCIDRs,
+		MintRunnerToken: func(ctx context.Context, runnerID string) (string, string, error) {
+			return mintManagedRunnerToken(ctx, f.store, depTag, runnerID)
+		},
+		RevokeRunnerToken: func(ctx context.Context, tokenID string) error {
+			return revokeManagedRunnerTokenByID(ctx, f.store, f.onTokenRevoked, tokenID)
+		},
+		RevokeRunnerTokens: func(ctx context.Context, runnerID string) error {
+			return revokeManagedRunnerTokensForHost(ctx, f.store, f.onTokenRevoked, runnerID)
+		},
 	})
 	if err != nil {
 		return nil, err
@@ -92,6 +105,63 @@ func (f *ydManagerFactory) NewPoolManager(p compute.DiscoveredPool) (compute.Poo
 		MaxSandboxes: f.maxSandboxes,
 		GPUVendor:    vendor,
 	}))
+}
+
+func mintManagedRunnerToken(ctx context.Context, st Store, providerTag, runnerID string) (tokenID, secret string, err error) {
+	runnerID = strings.TrimSpace(runnerID)
+	if runnerID == "" || types.CanonicalRunnerID(runnerID) != runnerID || strings.HasPrefix(runnerID, "desktop-") {
+		return "", "", fmt.Errorf("compute: invalid runner_id %q for per-runner token", runnerID)
+	}
+	secret, err = system.GenerateRunnerToken()
+	if err != nil {
+		return "", "", fmt.Errorf("compute: generate per-runner token: %w", err)
+	}
+	created, err := st.CreateRunnerToken(ctx, &types.RunnerToken{
+		ID:          system.GenerateRunnerTokenID(),
+		RunnerID:    runnerID,
+		Name:        "managed:" + providerTag,
+		TokenHash:   types.HashRunnerToken(secret),
+		TokenPrefix: types.RunnerTokenVisiblePrefix(secret),
+		CreatedBy:   managedComputeTokenActor,
+	})
+	if err != nil {
+		return "", "", fmt.Errorf("compute: store per-runner token for %s: %w", runnerID, err)
+	}
+	return created.ID, secret, nil
+}
+
+func revokeManagedRunnerTokenByID(ctx context.Context, st Store, onTokenRevoked func(string), tokenID string) error {
+	if tokenID == "" {
+		return nil
+	}
+	revoked, err := st.RevokeRunnerToken(ctx, tokenID, managedComputeTokenActor)
+	if err != nil {
+		return err
+	}
+	if onTokenRevoked != nil && revoked != nil {
+		onTokenRevoked(revoked.ID)
+	}
+	return nil
+}
+
+func revokeManagedRunnerTokensForHost(ctx context.Context, st Store, onTokenRevoked func(string), runnerID string) error {
+	if runnerID == "" {
+		return nil
+	}
+	tokens, err := st.ListRunnerTokens(ctx, runnerID)
+	if err != nil {
+		return err
+	}
+	var firstErr error
+	for _, tok := range tokens {
+		if tok == nil || tok.Revoked() {
+			continue
+		}
+		if err := revokeManagedRunnerTokenByID(ctx, st, onTokenRevoked, tok.ID); err != nil && firstErr == nil {
+			firstErr = err
+		}
+	}
+	return firstErr
 }
 
 // poolDeploymentTag derives a per-pool YD deployment tag from the base tag
@@ -128,7 +198,7 @@ func sanitizeTagSegment(s string) string {
 // Validates the required YD config eagerly so a misconfigured install fails
 // fast at boot rather than silently doing nothing at reconcile time.
 // Assumes cfg.DeploymentTag has been resolved by Bootstrap.
-func buildSupervisor(cfg config.Compute, maxSandboxesPerHost int, serverURL, runnerToken string, store compute.SandboxStore) (*compute.PoolSupervisor, error) {
+func buildSupervisor(cfg config.Compute, maxSandboxesPerHost int, serverURL string, store Store, onTokenRevoked func(tokenID string)) (*compute.PoolSupervisor, error) {
 	if cfg.Yellowdog.APIKeyID == "" || cfg.Yellowdog.APISecret == "" {
 		return nil, errors.New("compute: yellowdog APIKeyID and APISecret are required")
 	}
@@ -137,6 +207,9 @@ func buildSupervisor(cfg config.Compute, maxSandboxesPerHost int, serverURL, run
 	// fails boot instead of silently skipping every pool.
 	if cfg.Yellowdog.Namespace == "" {
 		return nil, errors.New("compute: yellowdog Namespace is required")
+	}
+	if strings.TrimSpace(serverURL) == "" {
+		return nil, errors.New("compute: SERVER_URL is required for managed compute hosts")
 	}
 	sandboxImage := cfg.SandboxImage
 	if sandboxImage == "" {
@@ -152,10 +225,10 @@ func buildSupervisor(cfg config.Compute, maxSandboxesPerHost int, serverURL, run
 			cfg:               cfg,
 			deploymentTagBase: cfg.DeploymentTag,
 			serverURL:         serverURL,
-			runnerToken:       runnerToken,
 			sandboxImage:      sandboxImage,
 			maxSandboxes:      maxSandboxesPerHost,
 			store:             store,
+			onTokenRevoked:    onTokenRevoked,
 		},
 		cfg.ReconcileInterval,
 	)

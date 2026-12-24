@@ -1070,10 +1070,14 @@ type WebServer struct {
 	RunnerNATSProxyEnabled bool `envconfig:"RUNNER_NATS_PROXY_ENABLED" default:"false" description:"Expose the embedded NATS bus to runners over /api/v1/runner/{id}/ws (legacy model runners only)."`
 	// RunnerRequirePerHostTokens refuses the shared RUNNER_TOKEN wherever a
 	// caller acts as a particular runner (RevDial host tunnels, runner
-	// websockets, sandbox register/heartbeat, runner assignment). Hosts must
-	// then present a per-runner token minted with `helix runner token create`.
-	// The shared token keeps working for everything else.
-	RunnerRequirePerHostTokens bool `envconfig:"RUNNER_REQUIRE_PER_HOST_TOKENS" default:"false" description:"Refuse the shared RUNNER_TOKEN for runner identity routes; hosts must use per-runner tokens."`
+	// websockets, sandbox register/heartbeat, runner assignment, runner
+	// profile reads, container blkio). Defaults to true so every sandbox host
+	// must present a per-runner token bound to its own runner id (managed
+	// compute hosts mint one automatically at launch; self-registered hosts
+	// use `helix runner token create`). Set to false only as a temporary
+	// migration override for legacy bare-metal hosts. The shared token keeps
+	// working for internal non-identity routes.
+	RunnerRequirePerHostTokens bool `envconfig:"RUNNER_REQUIRE_PER_HOST_TOKENS" default:"true" description:"Refuse the shared RUNNER_TOKEN for runner identity routes; hosts must use per-runner tokens."`
 	// Comma-separated list of user IDs that should be admins, or "all" for dev mode.
 	// If empty, admin status is determined by the user's admin field in the database.
 	// Examples: "all", "user-123,user-456", ""

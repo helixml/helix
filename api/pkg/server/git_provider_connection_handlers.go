@@ -19,8 +19,39 @@ import (
 	"github.com/helixml/helix/api/pkg/agent/skill/github"
 	"github.com/helixml/helix/api/pkg/agent/skill/gitlab"
 	"github.com/helixml/helix/api/pkg/crypto"
+	"github.com/helixml/helix/api/pkg/orgstore"
 	"github.com/helixml/helix/api/pkg/types"
 )
+
+var errScopedKeyPersonalGitConnection = errors.New("scoped credentials cannot access personal git connections")
+
+// authorizePersonalGitConnectionScope refuses any credential scoped to an
+// organization, project, session, spec task, or agent/app from accessing a
+// user's personal git provider or OAuth connections.
+func authorizePersonalGitConnectionScope(user *types.User) error {
+	if user == nil || user.ID == "" {
+		return errors.New("user is required")
+	}
+	if err := orgstore.EnforceKeyOrgScope(user, ""); err != nil {
+		return err
+	}
+	if isAgentScopedKey(user) || holdsAgentKey(user) || user.AppID != "" {
+		return errScopedKeyPersonalGitConnection
+	}
+	return nil
+}
+
+// authorizePersonalGitConnection verifies that user holds an unscoped personal
+// credential belonging to ownerID.
+func authorizePersonalGitConnection(user *types.User, ownerID string) error {
+	if err := authorizePersonalGitConnectionScope(user); err != nil {
+		return err
+	}
+	if !callerOwns(user, ownerID, "") {
+		return errors.New("git connection does not belong to this user")
+	}
+	return nil
+}
 
 // listGitProviderConnections returns all PAT-based git provider connections for the current user
 // @Summary List git provider connections
@@ -36,6 +67,10 @@ func (s *HelixAPIServer) listGitProviderConnections(w http.ResponseWriter, r *ht
 	user := getRequestUser(r)
 	if user == nil {
 		http.Error(w, "Unauthorized", http.StatusUnauthorized)
+		return
+	}
+	if err := authorizePersonalGitConnectionScope(user); err != nil {
+		http.Error(w, err.Error(), http.StatusForbidden)
 		return
 	}
 
@@ -66,6 +101,10 @@ func (s *HelixAPIServer) createGitProviderConnection(w http.ResponseWriter, r *h
 	user := getRequestUser(r)
 	if user == nil {
 		http.Error(w, "Unauthorized", http.StatusUnauthorized)
+		return
+	}
+	if err := authorizePersonalGitConnectionScope(user); err != nil {
+		http.Error(w, err.Error(), http.StatusForbidden)
 		return
 	}
 
@@ -187,6 +226,10 @@ func (s *HelixAPIServer) deleteGitProviderConnection(w http.ResponseWriter, r *h
 		http.Error(w, "Unauthorized", http.StatusUnauthorized)
 		return
 	}
+	if err := authorizePersonalGitConnectionScope(user); err != nil {
+		http.Error(w, err.Error(), http.StatusForbidden)
+		return
+	}
 
 	connectionID := mux.Vars(r)["id"]
 	if connectionID == "" {
@@ -201,7 +244,7 @@ func (s *HelixAPIServer) deleteGitProviderConnection(w http.ResponseWriter, r *h
 		return
 	}
 
-	if connection.UserID != user.ID {
+	if err := authorizePersonalGitConnection(user, connection.UserID); err != nil {
 		http.Error(w, "Connection not found", http.StatusNotFound)
 		return
 	}
@@ -233,6 +276,10 @@ func (s *HelixAPIServer) browseGitProviderConnectionRepositories(w http.Response
 		http.Error(w, "Unauthorized", http.StatusUnauthorized)
 		return
 	}
+	if err := authorizePersonalGitConnectionScope(user); err != nil {
+		http.Error(w, err.Error(), http.StatusForbidden)
+		return
+	}
 
 	connectionID := mux.Vars(r)["id"]
 	if connectionID == "" {
@@ -247,7 +294,7 @@ func (s *HelixAPIServer) browseGitProviderConnectionRepositories(w http.Response
 		return
 	}
 
-	if connection.UserID != user.ID {
+	if err := authorizePersonalGitConnection(user, connection.UserID); err != nil {
 		http.Error(w, "Connection not found", http.StatusNotFound)
 		return
 	}

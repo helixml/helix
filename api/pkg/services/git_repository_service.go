@@ -466,17 +466,9 @@ func (s *GitRepositoryService) CreateRepository(ctx context.Context, request *ty
 	// Generate repository ID
 	repoID := system.GenerateGitRepositoryID(request.RepoType, request.Name)
 
-	// Resolve organization ID
-	// Only set if explicitly provided or if the project has an organization.
-	// Personal projects (no org) should have repos with no organization_id.
+	// OrganizationID must be resolved and authorized by the caller before
+	// CreateRepository; never derive it from an unverified ProjectID here.
 	orgID := request.OrganizationID
-	if orgID == "" && request.ProjectID != "" {
-		// If attached to a project, use project's organization (may be empty for personal projects)
-		project, err := s.store.GetProject(ctx, request.ProjectID)
-		if err == nil && project.OrganizationID != "" {
-			orgID = project.OrganizationID
-		}
-	}
 
 	// Set default branch if not specified
 	// For external repos, leave empty - it will be detected from remote HEAD after clone
@@ -596,11 +588,15 @@ func (s *GitRepositoryService) CreateRepository(ctx context.Context, request *ty
 	// (AttachRepositoryToProject writes to both junction table and legacy project_id column)
 	if request.ProjectID != "" {
 		if err := s.store.AttachRepositoryToProject(ctx, request.ProjectID, gitRepo.ID); err != nil {
-			log.Warn().Err(err).
+			log.Error().Err(err).
 				Str("repo_id", gitRepo.ID).
 				Str("project_id", request.ProjectID).
-				Msg("Failed to attach repository to project via junction table")
-			// Don't fail the request - repo was created, junction is secondary
+				Msg("Failed to attach repository to project")
+			if delErr := s.store.DeleteGitRepository(ctx, gitRepo.ID); delErr != nil {
+				log.Warn().Err(delErr).Str("repo_id", gitRepo.ID).Msg("Failed to clean up git repository after project attach failure")
+			}
+			_ = os.RemoveAll(repoPath)
+			return nil, fmt.Errorf("failed to attach repository to project: %w", err)
 		}
 	}
 

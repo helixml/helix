@@ -6,6 +6,7 @@
 package bootstrap
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"strings"
@@ -13,8 +14,20 @@ import (
 	"github.com/helixml/helix/api/pkg/config"
 	"github.com/helixml/helix/api/pkg/data"
 	"github.com/helixml/helix/api/pkg/sandbox/compute"
+	"github.com/helixml/helix/api/pkg/types"
 	"github.com/rs/zerolog/log"
 )
+
+// Store combines sandbox inventory persistence with per-runner token
+// lifecycle operations so managed compute hosts are always launched with
+// a freshly minted per-runner token bound to their own SANDBOX_INSTANCE_ID
+// (storing only its SHA-256 hash) and have their tokens revoked on teardown.
+type Store interface {
+	compute.SandboxStore
+	CreateRunnerToken(ctx context.Context, t *types.RunnerToken) (*types.RunnerToken, error)
+	ListRunnerTokens(ctx context.Context, runnerID string) ([]*types.RunnerToken, error)
+	RevokeRunnerToken(ctx context.Context, id, revokedBy string) (*types.RunnerToken, error)
+}
 
 // Bootstrap constructs a Manager from operator-supplied config, OR
 // returns (nil, nil) when the compute subsystem is disabled. The
@@ -32,19 +45,19 @@ import (
 // fail fast at boot rather than start with a half-configured
 // Manager.
 //
-// serverURL and runnerToken come from the wider ServerConfig
-// (cfg.WebServer.URL and cfg.WebServer.RunnerToken). Helix already
-// requires these for its own operation; we reuse them rather than
-// introduce parallel env vars. The Provider injects them into the
-// upstream task environment so helix-sandbox knows how to phone
-// home and how to authenticate.
+// serverURL comes from the wider ServerConfig (cfg.WebServer.URL). Each
+// provisioned host receives a freshly minted per-runner token bound to its
+// own SANDBOX_INSTANCE_ID via store (storing only the SHA-256 hash), never
+// the shared RUNNER_TOKEN. onTokenRevoked, when non-nil, is invoked after a
+// host's per-runner token is revoked on teardown/rollback so live RevDial
+// tunnels are closed immediately.
 // Bootstrap signature note: maxSandboxesPerHost is the per-Runner ceiling
 // on inner dev containers, read from ServerConfig.SandboxMaxDevContainers
 // at the call site. Threaded in explicitly rather than via config.Compute
 // because the value originates from ServerConfig (used by both
 // Manager-provisioned and legacy auto-register paths) - putting it in
 // config.Compute would suggest it only affects ComputeManager.
-func Bootstrap(cfg config.Compute, maxSandboxesPerHost int, serverURL, runnerToken string, store compute.SandboxStore) (*compute.PoolSupervisor, error) {
+func Bootstrap(cfg config.Compute, maxSandboxesPerHost int, serverURL string, store Store, onTokenRevoked func(tokenID string)) (*compute.PoolSupervisor, error) {
 	if cfg.Provider == "" {
 		log.Info().Msg("HELIX_COMPUTE_PROVIDER unset; compute subsystem disabled (no Provider, no Manager, no reconcile)")
 		return nil, nil
@@ -85,7 +98,7 @@ func Bootstrap(cfg config.Compute, maxSandboxesPerHost int, serverURL, runnerTok
 	if cfg.Provider != "yellowdog" {
 		return nil, fmt.Errorf("unknown HELIX_COMPUTE_PROVIDER %q (supported: \"yellowdog\")", cfg.Provider)
 	}
-	return buildSupervisor(cfg, maxSandboxesPerHost, serverURL, runnerToken, store)
+	return buildSupervisor(cfg, maxSandboxesPerHost, serverURL, store, onTokenRevoked)
 }
 
 // managerConfig builds the shared ManagerConfig from operator config,

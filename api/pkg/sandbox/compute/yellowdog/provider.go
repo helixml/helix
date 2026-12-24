@@ -28,6 +28,8 @@ import (
 	"time"
 
 	"github.com/helixml/helix/api/pkg/sandbox/compute"
+	"github.com/helixml/helix/api/pkg/types"
+	"github.com/rs/zerolog/log"
 )
 
 // providerKind is the prefix of the value returned by Provider.Name().
@@ -91,26 +93,38 @@ type Config struct {
 	TaskType string
 
 	// TaskArguments overrides the positional argument vector passed
-	// to each task. Empty (the default) uses the auto-built docker
-	// run argument vector constructed from HelixURL + RunnerToken +
-	// HelixImage + the hardware-specific flags. Tests inject a
-	// custom vector to keep assertion shape simple.
+	// to each task. Empty (the default) uses the auto-built bash
+	// launcher argument vector constructed from HelixURL + a freshly
+	// minted per-runner token + HelixImage. Tests inject a custom
+	// vector to keep assertion shape simple.
 	TaskArguments []string
 
 	// HelixURL is the Helix control-plane URL the helix-sandbox
-	// container connects back to. Auto-built docker run args
-	// include "-e HELIX_API_URL=<HelixURL>".
+	// container connects back to. Auto-built launcher args pass it
+	// as $1 -> "-e HELIX_API_URL=<HelixURL>".
 	HelixURL string
 
-	// RunnerToken is the shared secret helix-sandbox uses to
-	// authenticate against the Helix control plane. Auto-built
-	// docker run args include "-e RUNNER_TOKEN=<RunnerToken>".
-	// Same value as Helix's WebServer.RunnerToken; passed through
-	// here rather than having the worker fetch it independently.
-	RunnerToken string
+	// MintRunnerToken mints a fresh per-host per-runner token bound to
+	// runnerID (spec.Labels["helix.sandbox_id"]), storing only its hash
+	// in Helix's store and returning the token's non-secret ID and raw
+	// secret for one-time injection into the launched host. Required
+	// whenever TaskArguments is empty and HelixURL/HelixImage are set:
+	// managed hosts must never be launched with the shared RUNNER_TOKEN.
+	MintRunnerToken func(ctx context.Context, runnerID string) (tokenID, secret string, err error)
+
+	// RevokeRunnerToken revokes a specific per-runner token by id.
+	// Called on Provision rollback if a token was minted before
+	// submitting the work requirement or task failed, and as a fallback
+	// during Deprovision when RevokeRunnerTokens is unset.
+	RevokeRunnerToken func(ctx context.Context, tokenID string) error
+
+	// RevokeRunnerTokens revokes all active per-runner tokens bound to
+	// runnerID. Called when a provisioned host is deprovisioned so a
+	// torn-down host can no longer authenticate or hold live tunnels.
+	RevokeRunnerTokens func(ctx context.Context, runnerID string) error
 
 	// HelixImage is the helix-sandbox container image the YD worker
-	// will docker-run. Last positional in the docker run args.
+	// will docker-run. Passed as $3 to the embedded launcher script.
 	HelixImage string
 
 	// NeuronCompileCacheURL, RunnerReadinessTimeout, and
@@ -182,6 +196,9 @@ func NewProvider(cfg Config) (*Provider, error) {
 	if cfg.WorkerTag == "" {
 		return nil, errors.New("yellowdog: WorkerTag is required")
 	}
+	if len(cfg.TaskArguments) == 0 && (cfg.HelixURL != "" || cfg.HelixImage != "") && cfg.MintRunnerToken == nil {
+		return nil, errors.New("yellowdog: MintRunnerToken is required to launch sandbox hosts with per-runner tokens")
+	}
 	if cfg.TaskType == "" {
 		cfg.TaskType = "bash"
 	}
@@ -247,6 +264,24 @@ func (p *Provider) Name() string { return p.name }
 // seconds, so HTTP handlers should run Provision behind a queue or
 // in a request-scoped goroutine, not inline on the response path.
 func (p *Provider) Provision(ctx context.Context, spec compute.Spec) (*compute.Handle, error) {
+	sandboxID := strings.TrimSpace(spec.Labels["helix.sandbox_id"])
+
+	var runnerTokenID, runnerTokenSecret string
+	if len(p.cfg.TaskArguments) == 0 && p.cfg.MintRunnerToken != nil {
+		if sandboxID == "" {
+			return nil, errors.New("yellowdog: Provision: helix.sandbox_id label is required to mint a per-runner token")
+		}
+		var err error
+		runnerTokenID, runnerTokenSecret, err = p.cfg.MintRunnerToken(ctx, sandboxID)
+		if err != nil {
+			return nil, fmt.Errorf("yellowdog: Provision: mint per-runner token for %s: %w", sandboxID, err)
+		}
+		if !strings.HasPrefix(runnerTokenSecret, types.RunnerTokenPrefix) {
+			p.revokeMintedToken(ctx, runnerTokenID)
+			return nil, errors.New("yellowdog: Provision: minted token must be a per-runner token")
+		}
+	}
+
 	// One TG with one task: the simplest mapping of "one Provision call
 	// = one new sandbox host". Multi-task batches are out of scope.
 	tgName := fmt.Sprintf("tg-%d", time.Now().UnixNano())
@@ -266,9 +301,11 @@ func (p *Provider) Provision(ctx context.Context, spec compute.Spec) (*compute.H
 	}
 	created, err := p.submitWorkRequirement(ctx, &wr)
 	if err != nil {
+		p.revokeMintedToken(ctx, runnerTokenID)
 		return nil, fmt.Errorf("yellowdog: Provision: submit WR: %w", err)
 	}
 	if len(created.TaskGroups) == 0 || created.TaskGroups[0].ID == "" {
+		p.revokeMintedToken(ctx, runnerTokenID)
 		return nil, fmt.Errorf("yellowdog: Provision: WR %s returned with no task groups", created.ID)
 	}
 
@@ -276,30 +313,61 @@ func (p *Provider) Provision(ctx context.Context, spec compute.Spec) (*compute.H
 	task := taskPayload{
 		Name:        fmt.Sprintf("task-%d", time.Now().UnixNano()),
 		TaskType:    p.cfg.TaskType,
-		Arguments:   p.taskArguments(),
+		Arguments:   p.taskArguments(runnerTokenSecret),
 		Environment: p.taskEnvironment(spec),
 		Timeout:     isoMinutes(p.cfg.TaskTimeout),
 	}
 	if err := p.addTask(ctx, tg.ID, &task); err != nil {
-		// Roll back the WR so we don't leak a stuck empty task group.
-		// Best effort - if cancel fails, the reaper will see an orphan
-		// WR with no tasks and clean it up later.
+		// Roll back the WR and minted token so we don't leak a stuck empty
+		// task group or an unused active runner token. Best effort - if
+		// cancel fails, the reaper will see an orphan WR later.
 		_ = p.cancelWorkRequirement(ctx, created.ID, true)
+		p.revokeMintedToken(ctx, runnerTokenID)
 		return nil, fmt.Errorf("yellowdog: Provision: add task to TG %s: %w", tg.ID, err)
+	}
+
+	meta := map[string]string{
+		"yd.namespace":     p.cfg.Namespace,
+		"yd.work_req_name": created.Name,
+		"yd.task_group_id": tg.ID,
+	}
+	if runnerTokenID != "" {
+		meta["helix.runner_token_id"] = runnerTokenID
 	}
 
 	h := &compute.Handle{
 		ProviderName: p.name,
 		ProviderID:   created.ID,
+		SandboxID:    sandboxID,
 		State:        compute.StateProvisioning,
 		CreatedAt:    time.Now(),
-		Metadata: map[string]string{
-			"yd.namespace":     p.cfg.Namespace,
-			"yd.work_req_name": created.Name,
-			"yd.task_group_id": tg.ID,
-		},
+		Metadata:     meta,
 	}
 	return h, nil
+}
+
+func (p *Provider) revokeMintedToken(ctx context.Context, tokenID string) {
+	if p.cfg.RevokeRunnerToken == nil || tokenID == "" {
+		return
+	}
+	if err := p.cfg.RevokeRunnerToken(ctx, tokenID); err != nil {
+		log.Warn().Err(err).Str("runner_token_id", tokenID).Msg("yellowdog: failed to revoke per-runner token during rollback")
+	}
+}
+
+func (p *Provider) revokeHostTokens(ctx context.Context, h *compute.Handle) {
+	if h == nil {
+		return
+	}
+	if p.cfg.RevokeRunnerTokens != nil && h.SandboxID != "" {
+		if err := p.cfg.RevokeRunnerTokens(ctx, h.SandboxID); err != nil {
+			log.Warn().Err(err).Str("sandbox_id", h.SandboxID).Msg("yellowdog: failed to revoke per-runner tokens on deprovision")
+		}
+		return
+	}
+	if h.Metadata != nil {
+		p.revokeMintedToken(ctx, h.Metadata["helix.runner_token_id"])
+	}
 }
 
 // Deprovision cancels the WR identified by handle. Force=true asks the
@@ -313,11 +381,13 @@ func (p *Provider) Deprovision(ctx context.Context, h *compute.Handle, opts comp
 	err := p.cancelWorkRequirement(ctx, h.ProviderID, opts.Force)
 	if err == nil {
 		h.State = compute.StateTerminating
+		p.revokeHostTokens(ctx, h)
 		return nil
 	}
 	if isNotFound(err) {
 		// Already gone - idempotent success.
 		h.State = compute.StateTerminated
+		p.revokeHostTokens(ctx, h)
 		return nil
 	}
 	return fmt.Errorf("yellowdog: Deprovision: %w", err)
@@ -439,11 +509,11 @@ var embeddedBashScript string
 // yellowdog-poc bash-script.sh).
 //
 // Tests can inject cfg.TaskArguments to skip the auto-build.
-func (p *Provider) taskArguments() []string {
+func (p *Provider) taskArguments(runnerToken string) []string {
 	if len(p.cfg.TaskArguments) > 0 {
 		return p.cfg.TaskArguments
 	}
-	if p.cfg.HelixURL == "" || p.cfg.RunnerToken == "" || p.cfg.HelixImage == "" {
+	if p.cfg.HelixURL == "" || runnerToken == "" || p.cfg.HelixImage == "" {
 		// Returning empty produces a task that fails immediately on
 		// the worker - operator sees the failure in YD logs and
 		// notices the missing config. Better than silently
@@ -457,7 +527,7 @@ func (p *Provider) taskArguments() []string {
 		"yd-inline",
 		// $1, $2, $3 — consumed by the embedded script
 		p.cfg.HelixURL,
-		p.cfg.RunnerToken,
+		runnerToken,
 		p.cfg.HelixImage,
 	}
 }

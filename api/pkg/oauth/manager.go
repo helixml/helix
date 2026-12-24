@@ -26,7 +26,53 @@ var (
 	ErrNotImplemented           = errors.New("not implemented")
 	ErrInvalidAuthorizationCode = errors.New("invalid authorization code")
 	ErrAuthorizationFailed      = errors.New("authorization failed")
+	ErrPersonalOAuthNotAllowed  = errors.New("personal OAuth connections are not available to scoped credentials")
 )
+
+type personalOAuthPolicyKey struct{}
+
+// CanUsePersonalConnections reports whether user's credential is entitled to
+// resolve their personal OAuth connections. Scoped API keys (org, project,
+// session, spec-task, task-confined, app, embed, bot-instance) and runner
+// tokens act within a narrower boundary than the account owner and must not
+// draw on personal OAuth tokens.
+func CanUsePersonalConnections(user *types.User) bool {
+	if user == nil || user.ID == "" {
+		return false
+	}
+	if user.TokenType == types.TokenTypeRunner {
+		return false
+	}
+	if user.OrganizationID != "" || user.ProjectID != "" || user.SpecTaskID != "" ||
+		user.SessionID != "" || user.TaskConfined || user.AppID != "" {
+		return false
+	}
+	if user.APIKeyType != "" && user.APIKeyType != types.APIkeytypeAPI && user.APIKeyType != types.APIkeytypeNone {
+		return false
+	}
+	return true
+}
+
+// WithPersonalOAuthPolicy annotates ctx with whether user's credential may
+// resolve personal OAuth connections. GetTokenForTool enforces this policy
+// before querying stored connections.
+func WithPersonalOAuthPolicy(ctx context.Context, user *types.User) context.Context {
+	return context.WithValue(ctx, personalOAuthPolicyKey{}, CanUsePersonalConnections(user))
+}
+
+// PersonalOAuthAllowed reports whether ctx permits personal OAuth token
+// resolution. Contexts without an explicit policy default to true for
+// in-process callers.
+func PersonalOAuthAllowed(ctx context.Context) bool {
+	if ctx == nil {
+		return true
+	}
+	allowed, ok := ctx.Value(personalOAuthPolicyKey{}).(bool)
+	if !ok {
+		return true
+	}
+	return allowed
+}
 
 // ScopeError represents an error when the user doesn't have the required scopes
 type ScopeError struct {
@@ -637,6 +683,14 @@ func (m *Manager) TestGitHubConnection(ctx context.Context, connection *types.OA
 // GetTokenForTool retrieves an OAuth token for a tool's OAuth provider and required scopes
 // This is used during tool execution to inject OAuth tokens
 func (m *Manager) GetTokenForTool(ctx context.Context, userID string, providerName string, requiredScopes []string) (string, error) {
+	if !PersonalOAuthAllowed(ctx) {
+		log.Warn().
+			Str("user_id", userID).
+			Str("provider_name", providerName).
+			Msg("Refusing personal OAuth token lookup for scoped credential")
+		return "", ErrPersonalOAuthNotAllowed
+	}
+
 	log.Trace().Str("user_id", userID).Str("provider_name", providerName).Strs("required_scopes", requiredScopes).Msg("getting token for tool")
 
 	provider, err := m.GetProviderByName(ctx, providerName)
@@ -708,7 +762,7 @@ func (m *Manager) GetTokenForTool(ctx context.Context, userID string, providerNa
 			Str("provider_name", providerName).
 			Str("connection_id", connection.ID).
 			Bool("has_access_token", connection.AccessToken != "").
-			Str("token_prefix", connection.AccessToken[:10]+"...").
+			Int("token_length", len(connection.AccessToken)).
 			Msg("Found valid token for tool")
 
 		return connection.AccessToken, nil

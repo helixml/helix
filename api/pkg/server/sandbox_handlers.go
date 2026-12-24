@@ -324,12 +324,13 @@ func (apiServer *HelixAPIServer) getContainerBlkioStats(rw http.ResponseWriter, 
 	sandboxID := vars["id"]
 	sessionID := vars["session_id"]
 
-	// Admins and the shared runner token may read any container, a
-	// per-runner token only its own host's. Anyone else must be authorised on
-	// the session, and only for the sandbox it is running on.
+	// Admins may read any container; a runner credential is authorized against
+	// sandboxID (per-runner tokens only for their own host; the shared token is
+	// refused by default under RUNNER_REQUIRE_PER_HOST_TOKENS). Anyone else must
+	// be authorised on the session, and only for the sandbox it is running on.
 	user := getRequestUser(req)
-	if isRunner(user) && user.RunnerID != "" && !types.RunnerIDsMatch(user.RunnerID, sandboxID) {
-		http.Error(rw, "Forbidden", http.StatusForbidden)
+	if err := apiServer.authorizeRunnerIdentity(user, sandboxID); err != nil {
+		http.Error(rw, err.Error(), http.StatusForbidden)
 		return
 	}
 	if !isAdmin(user) && !isRunner(user) {

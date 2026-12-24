@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/helixml/helix/api/pkg/oauth"
 	oai "github.com/helixml/helix/api/pkg/openai"
 	"github.com/helixml/helix/api/pkg/types"
 
@@ -282,6 +283,10 @@ func (c *ChainStrategy) RunAPIActionWithParameters(ctx context.Context, req *typ
 	if req.Parameters == nil {
 		// Initialize empty parameters map, some API actions don't require parameters
 		req.Parameters = make(map[string]interface{})
+	}
+
+	if req.Tool.Config.API != nil && req.Tool.Config.API.OAuthProvider != "" && !oauth.PersonalOAuthAllowed(ctx) {
+		return nil, oauth.ErrPersonalOAuthNotAllowed
 	}
 
 	// Process OAuth tokens if provided
