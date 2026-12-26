@@ -653,6 +653,10 @@ func TestMergeSettings_HelixOwnedContextServersWin(t *testing.T) {
 			"helix-desktop": map[string]interface{}{
 				"url": "http://api:8080/api/v1/mcp/desktop?session_id=ses_new",
 			},
+			"helix-secrets": map[string]interface{}{
+				"url":     "http://api:8080/api/v1/mcp/secrets?session_id=ses_new",
+				"headers": map[string]interface{}{"Authorization": "Bearer fresh"},
+			},
 		},
 	}
 
@@ -685,6 +689,21 @@ func TestMergeSettings_HelixOwnedContextServersWin(t *testing.T) {
 		merged := d.mergeSettings(helix, user)
 		got := merged["context_servers"].(map[string]interface{})["helix-session"].(map[string]interface{})
 		assert.Equal(t, "http://api:8080/api/v1/mcp/session?session_id=ses_new", got["url"])
+		assert.Equal(t, "Bearer fresh", got["headers"].(map[string]interface{})["Authorization"])
+	})
+
+	t.Run("force-overwrite helix-secrets when user has stale session_id and auth header", func(t *testing.T) {
+		user := map[string]interface{}{
+			"context_servers": map[string]interface{}{
+				"helix-secrets": map[string]interface{}{
+					"url":     "http://api:8080/api/v1/mcp/secrets?session_id=ses_OLD",
+					"headers": map[string]interface{}{"Authorization": "Bearer STALE"},
+				},
+			},
+		}
+		merged := d.mergeSettings(helix, user)
+		got := merged["context_servers"].(map[string]interface{})["helix-secrets"].(map[string]interface{})
+		assert.Equal(t, "http://api:8080/api/v1/mcp/secrets?session_id=ses_new", got["url"])
 		assert.Equal(t, "Bearer fresh", got["headers"].(map[string]interface{})["Authorization"])
 	})
 

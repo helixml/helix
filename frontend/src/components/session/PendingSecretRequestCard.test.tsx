@@ -4,11 +4,23 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import PendingSecretRequestCard from "./PendingSecretRequestCard";
 
 const submitMutate = vi.fn();
+const submitReset = vi.fn();
 const cancelMutate = vi.fn();
+const invalidateQueries = vi.fn();
+const snackbarError = vi.fn();
+
+vi.mock("@tanstack/react-query", () => ({
+  useQueryClient: () => ({ invalidateQueries }),
+}));
 
 vi.mock("../../services/sessionSecretRequestService", () => ({
+  sessionSecretRequestsQueryKey: (sessionId: string) => [
+    "sessionSecretRequests",
+    sessionId,
+  ],
   useSubmitSessionSecretRequest: () => ({
     mutate: submitMutate,
+    reset: submitReset,
     isPending: false,
   }),
   useCancelSessionSecretRequest: () => ({
@@ -18,18 +30,22 @@ vi.mock("../../services/sessionSecretRequestService", () => ({
 }));
 
 vi.mock("../../hooks/useSnackbar", () => ({
-  default: () => ({ error: vi.fn() }),
+  default: () => ({ error: snackbarError }),
 }));
 
 describe("PendingSecretRequestCard", () => {
   beforeEach(() => {
     submitMutate.mockReset();
+    submitReset.mockReset();
     cancelMutate.mockReset();
+    invalidateQueries.mockReset();
+    snackbarError.mockReset();
   });
 
-  it("collects username and masked password, toggles reveal, submits securely, and clears inputs", () => {
+  it("collects username and masked password, toggles reveal, submits securely, resets mutation cache, and clears inputs", () => {
     submitMutate.mockImplementation((_vars, opts) => {
       opts?.onSuccess?.();
+      opts?.onSettled?.();
     });
 
     render(
@@ -67,8 +83,10 @@ describe("PendingSecretRequestCard", () => {
 
     expect(emailInput.type).toBe("text");
     expect(passwordInput.type).toBe("password");
+    // current-password must be downgraded to off so Helix login isn't autofilled
+    expect(passwordInput.getAttribute("autocomplete")).toBe("off");
     expect(submitBtn).toBeDisabled();
-    expect(screen.getByRole("link", { name: /linkedin\.com\/login/i })).toHaveAttribute(
+    expect(screen.getByRole("link", { name: /www\.linkedin\.com/i })).toHaveAttribute(
       "href",
       "https://www.linkedin.com/login",
     );
@@ -81,7 +99,7 @@ describe("PendingSecretRequestCard", () => {
     fireEvent.change(emailInput, { target: { value: "karolis@helix.ml" } });
     expect(submitBtn).toBeDisabled();
 
-    fireEvent.change(passwordInput, { target: { value: "my-secret-pw-123" } });
+    fireEvent.change(passwordInput, { target: { value: "test-pass-aaaa" } });
     expect(submitBtn).toBeEnabled();
 
     fireEvent.click(submitBtn);
@@ -92,19 +110,19 @@ describe("PendingSecretRequestCard", () => {
         requestId: "ssr_1",
         values: {
           email: "karolis@helix.ml",
-          password: "my-secret-pw-123",
+          password: "test-pass-aaaa",
         },
       },
       expect.any(Object),
     );
+    expect(submitReset).toHaveBeenCalledTimes(1);
 
-    expect(
-      screen.getByText(/Saved securely · Delivering to agent/i),
-    ).toBeInTheDocument();
+    const status = screen.getByRole("status");
+    expect(status).toHaveTextContent(/Saved securely · Delivering to agent/i);
     expect(screen.queryByLabelText(/^Password/i)).not.toBeInTheDocument();
   });
 
-  it("ignores non-https URLs and supports optional fields", () => {
+  it("ignores non-https or userinfo-spoofed URLs and supports optional fields", () => {
     render(
       <PendingSecretRequestCard
         sessionId="ses_1"
@@ -112,7 +130,7 @@ describe("PendingSecretRequestCard", () => {
           id: "ssr_2",
           session_id: "ses_1",
           title: "Service login",
-          url: "javascript:alert(1)",
+          url: "https://linkedin.com@evil.example/login",
           status: "pending",
           fields: [
             { name: "token", label: "API token", secret: true },
@@ -125,7 +143,7 @@ describe("PendingSecretRequestCard", () => {
     expect(screen.queryByRole("link")).not.toBeInTheDocument();
 
     fireEvent.change(screen.getByLabelText(/^API token/i), {
-      target: { value: "tok_abc123" },
+      target: { value: "test-tok-aaaa" },
     });
     fireEvent.click(screen.getByRole("button", { name: /Save securely/i }));
 
@@ -133,7 +151,7 @@ describe("PendingSecretRequestCard", () => {
       {
         sessionId: "ses_1",
         requestId: "ssr_2",
-        values: { token: "tok_abc123" },
+        values: { token: "test-tok-aaaa" },
       },
       expect.any(Object),
     );
@@ -160,6 +178,39 @@ describe("PendingSecretRequestCard", () => {
     );
   });
 
+  it("refetches and reports expiry clearly on 409 conflict", () => {
+    submitMutate.mockImplementation((_vars, opts) => {
+      opts?.onError?.({ status: 409 });
+      opts?.onSettled?.();
+    });
+
+    render(
+      <PendingSecretRequestCard
+        sessionId="ses_1"
+        request={{
+          id: "ssr_5",
+          session_id: "ses_1",
+          title: "Expired login",
+          status: "pending",
+          fields: [{ name: "token", label: "Token", secret: true }],
+        }}
+      />,
+    );
+
+    fireEvent.change(screen.getByLabelText(/^Token/i), {
+      target: { value: "tok_123" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: /Save securely/i }));
+
+    expect(snackbarError).toHaveBeenCalledWith(
+      "This credential request expired or was already handled",
+    );
+    expect(invalidateQueries).toHaveBeenCalledWith({
+      queryKey: ["sessionSecretRequests", "ses_1"],
+    });
+    expect(submitReset).toHaveBeenCalledTimes(1);
+  });
+
   it("renders confirmation state without inputs when already submitted", () => {
     render(
       <PendingSecretRequestCard
@@ -174,9 +225,9 @@ describe("PendingSecretRequestCard", () => {
       />,
     );
 
-    expect(
-      screen.getByText(/Saved securely · Delivering to agent/i),
-    ).toBeInTheDocument();
+    expect(screen.getByRole("status")).toHaveTextContent(
+      /Saved securely · Delivering to agent/i,
+    );
     expect(screen.queryByLabelText(/Password/i)).not.toBeInTheDocument();
   });
 });

@@ -78,10 +78,10 @@ func NewPostgresStore(
 	}
 
 	store := &PostgresStore{
-		cfg:                     cfg,
-		gdb:                     gormDB,
-		pubsub:                  pubsub,
-		Store:                   orgstore.New(gormDB),
+		cfg:                             cfg,
+		gdb:                             gormDB,
+		pubsub:                          pubsub,
+		Store:                           orgstore.New(gormDB),
 		SecretIntakePersistence:         NewSecretIntakePersistence(gormDB),
 		SessionSecretRequestPersistence: NewSessionSecretRequestPersistence(gormDB),
 	}

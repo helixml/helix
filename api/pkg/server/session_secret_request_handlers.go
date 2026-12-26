@@ -21,7 +21,18 @@ import (
 const (
 	sessionSecretPendingTTL = 30 * time.Minute
 	sessionSecretValuesTTL  = 15 * time.Minute
+	sessionSecretMaxBody    = 262144 // 256 KiB: covers up to 8 x 4 KiB fields plus JSON escaping overhead.
 )
+
+// sessionSecretAutocomplete deliberately excludes "current-password" so
+// password managers do not auto-fill the user's Helix login password into a
+// third-party credential card hosted on the Helix origin.
+var sessionSecretAutocomplete = map[string]bool{
+	"off":           true,
+	"username":      true,
+	"new-password":  true,
+	"one-time-code": true,
+}
 
 // SessionSecretRequestView is the metadata-only view returned to the session UI.
 // Encrypted or plaintext secret values are never included in this struct.
@@ -97,8 +108,8 @@ func validateSessionSecretRequest(title, reason, rawURL string, fields []types.S
 			return "", "", "", nil, errors.New("url is too long")
 		}
 		parsed, err := url.Parse(rawURL)
-		if err != nil || parsed.Scheme != "https" || parsed.Host == "" {
-			return "", "", "", nil, errors.New("url must be an absolute https URL")
+		if err != nil || parsed.Scheme != "https" || parsed.Host == "" || parsed.User != nil {
+			return "", "", "", nil, errors.New("url must be an absolute https URL without embedded credentials")
 		}
 	}
 	if len(fields) == 0 || len(fields) > 8 {
@@ -122,13 +133,9 @@ func validateSessionSecretRequest(title, reason, rawURL string, fields []types.S
 			f.Placeholder = f.Placeholder[:120]
 		}
 		if f.Autocomplete == "" {
-			if f.Secret {
-				f.Autocomplete = "current-password"
-			} else {
-				f.Autocomplete = "off"
-			}
+			f.Autocomplete = "off"
 		}
-		if !secretIntakeAutocomplete[f.Autocomplete] {
+		if !sessionSecretAutocomplete[f.Autocomplete] {
 			return "", "", "", nil, fmt.Errorf("invalid autocomplete %q for field %q", f.Autocomplete, f.Name)
 		}
 		cleaned = append(cleaned, f)
@@ -224,17 +231,16 @@ func (s *HelixAPIServer) consumeSessionSecretRequest(ctx context.Context, sessio
 	if err := json.Unmarshal(raw, &values); err != nil {
 		return nil, nil, fmt.Errorf("decode secret request: %w", err)
 	}
-	// Register secret-flagged values with the org's redactor so any accidental
-	// echo in assistant output or tool traces is scrubbed to <redacted>.
-	if session.OrganizationID != "" {
-		secretByName := make(map[string]bool, len(item.Fields))
-		for _, f := range item.Fields {
-			secretByName[f.Name] = f.Secret
-		}
-		for name, val := range values {
-			if secretByName[name] && len(strings.TrimSpace(val)) >= 4 {
-				s.recordCredential(session.OrganizationID, name, val)
-			}
+	// Register secret-flagged values in the bounded session-scoped ephemeral
+	// redactor so any accidental echo in chat transcripts or LLM proxy call logs
+	// (including personal sessions and JSON-escaped variants) is scrubbed.
+	secretByName := make(map[string]bool, len(item.Fields))
+	for _, f := range item.Fields {
+		secretByName[f.Name] = f.Secret
+	}
+	for name, val := range values {
+		if secretByName[name] && strings.TrimSpace(val) != "" {
+			store.RegisterEphemeralSecret(session.ID, val)
 		}
 	}
 	return item, values, nil
@@ -340,7 +346,7 @@ func (s *HelixAPIServer) submitSessionSecretRequestHTTP(w http.ResponseWriter, r
 		http.Error(w, "secret request is no longer pending", http.StatusConflict)
 		return
 	}
-	r.Body = http.MaxBytesReader(w, r.Body, 32768)
+	r.Body = http.MaxBytesReader(w, r.Body, sessionSecretMaxBody)
 	var body SessionSecretSubmitRequest
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 		http.Error(w, "invalid request body", http.StatusBadRequest)
@@ -375,7 +381,17 @@ func (s *HelixAPIServer) submitSessionSecretRequestHTTP(w http.ResponseWriter, r
 		http.Error(w, "secret request is no longer pending", http.StatusConflict)
 		return
 	}
-	s.notifySessionSecretRequestSubmitted(ctx, session, item, valid)
+	if err := s.notifySessionSecretRequestSubmitted(ctx, session, item, valid); err != nil {
+		// Never strand submitted credentials when the agent cannot be woken:
+		// roll the row back to pending (wiping ciphertext) so the user can retry.
+		revertCtx, cancelRevert := detachContext(ctx, 5*time.Second)
+		defer cancelRevert()
+		if revertErr := s.Store.RevertSessionSecretRequestSubmission(revertCtx, session.ID, item.ID, time.Now().UTC()); revertErr != nil {
+			log.Error().Err(revertErr).Str("session_id", session.ID).Str("request_id", item.ID).Msg("failed to revert secret submission after wake failure")
+		}
+		http.Error(w, "failed to notify agent; please try again", http.StatusServiceUnavailable)
+		return
+	}
 	w.Header().Set("Cache-Control", "no-store")
 	w.WriteHeader(http.StatusNoContent)
 }
@@ -435,7 +451,7 @@ func (s *HelixAPIServer) cancelSessionSecretRequestHTTP(w http.ResponseWriter, r
 	w.WriteHeader(http.StatusNoContent)
 }
 
-func (s *HelixAPIServer) notifySessionSecretRequestSubmitted(ctx context.Context, session *types.Session, item *types.SessionSecretRequest, submitted map[string]string) {
+func (s *HelixAPIServer) notifySessionSecretRequestSubmitted(ctx context.Context, session *types.Session, item *types.SessionSecretRequest, submitted map[string]string) error {
 	fieldNames := make([]string, 0, len(item.Fields))
 	for _, f := range item.Fields {
 		if _, ok := submitted[f.Name]; ok {
@@ -446,9 +462,13 @@ func (s *HelixAPIServer) notifySessionSecretRequestSubmitted(ctx context.Context
 		"[helix secret] The user securely submitted %q (request_id: %s, fields: %s). Call consume_secret(request_id=%q) once to retrieve the values and continue. Never print or echo secret values in chat.",
 		item.Title, item.ID, strings.Join(fieldNames, ", "), item.ID,
 	)
-	if _, err := s.enqueueAgentMessage(ctx, session.ID, msg, "", "", types.SystemTurn(types.SystemTurnSecretRequestSubmitted)); err != nil {
+	wakeCtx, cancel := detachContext(ctx, 10*time.Second)
+	defer cancel()
+	if _, err := s.enqueueAgentMessage(wakeCtx, session.ID, msg, "", "", types.SystemTurn(types.SystemTurnSecretRequestSubmitted)); err != nil {
 		log.Warn().Err(err).Str("session_id", session.ID).Str("request_id", item.ID).Msg("session secret request submitted: wake dispatch failed")
+		return err
 	}
+	return nil
 }
 
 func (s *HelixAPIServer) notifySessionSecretRequestCancelled(ctx context.Context, session *types.Session, item *types.SessionSecretRequest) {
@@ -456,7 +476,9 @@ func (s *HelixAPIServer) notifySessionSecretRequestCancelled(ctx context.Context
 		"[helix secret] The user cancelled the secure credential request %q (request_id: %s). Do not re-prompt unless asked.",
 		item.Title, item.ID,
 	)
-	if _, err := s.enqueueAgentMessage(ctx, session.ID, msg, "", "", types.SystemTurn(types.SystemTurnSecretRequestCancelled)); err != nil {
+	wakeCtx, cancel := detachContext(ctx, 10*time.Second)
+	defer cancel()
+	if _, err := s.enqueueAgentMessage(wakeCtx, session.ID, msg, "", "", types.SystemTurn(types.SystemTurnSecretRequestCancelled)); err != nil {
 		log.Warn().Err(err).Str("session_id", session.ID).Str("request_id", item.ID).Msg("session secret request cancelled: wake dispatch failed")
 	}
 }

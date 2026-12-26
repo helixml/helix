@@ -61,7 +61,7 @@ func NewSecretsMCPBackend(s store.Store, svc sessionSecretService, authorize Ses
 		mcp.WithString("placeholder",
 			mcp.Description("Placeholder for single-field requests when `fields` is omitted.")),
 		mcp.WithArray("fields",
-			mcp.Description("1 to 8 fields shown together in one secure card (e.g. [{\"name\":\"email\",\"label\":\"Email or username\",\"secret\":false,\"autocomplete\":\"username\"},{\"name\":\"password\",\"label\":\"Password\",\"secret\":true,\"autocomplete\":\"current-password\"}])."),
+			mcp.Description("1 to 8 single-line fields shown together in one secure card (e.g. [{\"name\":\"email\",\"label\":\"Email or username\",\"secret\":false,\"autocomplete\":\"username\"},{\"name\":\"password\",\"label\":\"Password\",\"secret\":true,\"autocomplete\":\"off\"}]). Multi-line secrets such as PEM keys are not supported in single-line fields."),
 			mcp.Items(map[string]any{
 				"type":     "object",
 				"required": []string{"name", "label"},
@@ -71,7 +71,7 @@ func NewSecretsMCPBackend(s store.Store, svc sessionSecretService, authorize Ses
 					"placeholder":  map[string]any{"type": "string", "description": "Optional input placeholder."},
 					"secret":       map[string]any{"type": "boolean", "description": "Set false for non-secret fields like username/email; default true masks input as password."},
 					"optional":     map[string]any{"type": "boolean", "description": "Set true if the user may leave this field blank."},
-					"autocomplete": map[string]any{"type": "string", "description": "Optional browser autocomplete hint: off, username, current-password, new-password, one-time-code."},
+					"autocomplete": map[string]any{"type": "string", "description": "Optional browser autocomplete hint: off, username, new-password, one-time-code."},
 				},
 			}),
 		),
@@ -108,6 +108,12 @@ func (b *SecretsMCPBackend) updatableSession(ctx context.Context) (*types.Sessio
 	user, ok := ctx.Value("user").(*types.User)
 	if !ok || user == nil {
 		return nil, errors.New("not authorized for this session")
+	}
+	// Require a session-bound agent API key (never an ordinary user/OIDC
+	// credential, org-wide collaborator key, or browser embed key) so only the
+	// live agent inside this exact session can create or consume secret requests.
+	if user.TokenType != types.TokenTypeAPIKey || user.SessionID != sessionID || user.APIKeyType == types.APIkeytypeEmbed {
+		return nil, errors.New("session-scoped agent credential required")
 	}
 	session, err := b.store.GetSession(ctx, sessionID)
 	if err != nil {

@@ -25,6 +25,8 @@ export function useSubmitSessionSecretRequest() {
   const api = useApi();
   const queryClient = useQueryClient();
   return useMutation({
+    // Never retain submitted plaintext credentials in React Query's mutation cache.
+    gcTime: 0,
     mutationFn: ({
       sessionId,
       requestId,

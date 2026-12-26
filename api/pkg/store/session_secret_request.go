@@ -10,6 +10,17 @@ import (
 	"gorm.io/gorm/clause"
 )
 
+const (
+	// MaxActiveSessionSecretRequests caps active (pending or submitted) secret
+	// requests per session so a looping agent cannot flood chat.
+	MaxActiveSessionSecretRequests = 5
+	sessionSecretRetentionWindow   = 24 * time.Hour
+)
+
+// ErrTooManySessionSecretRequests is returned when a session already has
+// MaxActiveSessionSecretRequests active (non-expired pending/submitted) cards.
+var ErrTooManySessionSecretRequests = errors.New("too many active credential requests in this session")
+
 // SessionSecretRequestPersistence owns atomic persistence operations for
 // in-chat session secret requests.
 type SessionSecretRequestPersistence struct{ db *gorm.DB }
@@ -26,16 +37,36 @@ func sessionSecretStoreErr(err error) error {
 }
 
 func (s *SessionSecretRequestPersistence) CreateSessionSecretRequest(ctx context.Context, item *types.SessionSecretRequest) error {
-	return s.db.WithContext(ctx).Create(item).Error
+	now := item.CreatedAt
+	if now.IsZero() {
+		now = time.Now().UTC()
+	}
+	return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		var activeCount int64
+		if err := tx.Model(&types.SessionSecretRequest{}).
+			Where(
+				"session_id = ? AND ((status = ? AND expires_at > ?) OR (status = ? AND values_expires_at > ?))",
+				item.SessionID, "pending", now, "submitted", now,
+			).
+			Count(&activeCount).Error; err != nil {
+			return err
+		}
+		if activeCount >= MaxActiveSessionSecretRequests {
+			return ErrTooManySessionSecretRequests
+		}
+		return tx.Create(item).Error
+	})
 }
 
 func (s *SessionSecretRequestPersistence) ListSessionSecretRequests(ctx context.Context, sessionID string) ([]*types.SessionSecretRequest, error) {
 	var items []*types.SessionSecretRequest
-	// Never select values_encrypted in list queries — list endpoints only return metadata.
+	// Never select values_encrypted in list queries — list endpoints only return
+	// metadata. Order active requests first so older pending/submitted cards are
+	// never displaced by newer terminal rows.
 	err := s.db.WithContext(ctx).
 		Omit("values_encrypted").
 		Where("session_id = ?", sessionID).
-		Order("created_at DESC").
+		Order("CASE WHEN status IN ('pending', 'submitted') THEN 0 ELSE 1 END ASC, created_at DESC").
 		Limit(25).
 		Find(&items).Error
 	if err != nil {
@@ -69,9 +100,28 @@ func (s *SessionSecretRequestPersistence) SubmitSessionSecretRequest(ctx context
 	return res.RowsAffected == 1, res.Error
 }
 
+// RevertSessionSecretRequestSubmission rolls a freshly submitted row back to
+// pending and wipes its ciphertext if waking the agent fails, so the user can
+// retry rather than having credentials stranded until TTL expiry.
+func (s *SessionSecretRequestPersistence) RevertSessionSecretRequestSubmission(ctx context.Context, sessionID, id string, now time.Time) error {
+	return s.db.WithContext(ctx).Model(&types.SessionSecretRequest{}).
+		Where("id = ? AND session_id = ? AND status = ?", id, sessionID, "submitted").
+		Updates(map[string]any{
+			"status":            "pending",
+			"values_encrypted":  "",
+			"values_expires_at": time.Time{},
+			"submitted_at":      nil,
+			"updated_at":        now,
+		}).Error
+}
+
+// CancelSessionSecretRequest transitions only a pending request to cancelled.
+// Submitted requests are already waking the agent for one-time delivery, so
+// keeping pending->submitted and pending->cancelled mutually exclusive prevents
+// contradictory wakeups.
 func (s *SessionSecretRequestPersistence) CancelSessionSecretRequest(ctx context.Context, sessionID, id string, now time.Time) (bool, error) {
 	res := s.db.WithContext(ctx).Model(&types.SessionSecretRequest{}).
-		Where("id = ? AND session_id = ? AND status IN ?", id, sessionID, []string{"pending", "submitted"}).
+		Where("id = ? AND session_id = ? AND status = ?", id, sessionID, "pending").
 		Updates(map[string]any{
 			"status":           "cancelled",
 			"values_encrypted": "",
@@ -127,8 +177,14 @@ func (s *SessionSecretRequestPersistence) ReapExpiredSessionSecretRequests(ctx c
 			Updates(map[string]any{"status": "expired", "values_encrypted": "", "updated_at": now}).Error; err != nil {
 			return err
 		}
-		return tx.Model(&types.SessionSecretRequest{}).
+		if err := tx.Model(&types.SessionSecretRequest{}).
 			Where("status = ? AND expires_at <= ?", "pending", now).
-			Updates(map[string]any{"status": "expired", "values_encrypted": "", "updated_at": now}).Error
+			Updates(map[string]any{"status": "expired", "values_encrypted": "", "updated_at": now}).Error; err != nil {
+			return err
+		}
+		// Purge finished rows older than 24h so the table stays bounded.
+		cutoff := now.Add(-sessionSecretRetentionWindow)
+		return tx.Where("status IN ? AND updated_at < ?", []string{"consumed", "cancelled", "expired"}, cutoff).
+			Delete(&types.SessionSecretRequest{}).Error
 	})
 }

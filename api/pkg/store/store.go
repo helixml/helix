@@ -1180,6 +1180,7 @@ type SessionSecretRequestStore interface {
 	ListSessionSecretRequests(context.Context, string) ([]*types.SessionSecretRequest, error)
 	GetSessionSecretRequest(context.Context, string, string) (*types.SessionSecretRequest, error)
 	SubmitSessionSecretRequest(context.Context, string, string, string, time.Time, time.Time) (bool, error)
+	RevertSessionSecretRequestSubmission(context.Context, string, string, time.Time) error
 	CancelSessionSecretRequest(context.Context, string, string, time.Time) (bool, error)
 	TakeSessionSecretRequest(context.Context, string, string, time.Time) (*types.SessionSecretRequest, string, error)
 	ReapExpiredSessionSecretRequests(context.Context, time.Time) error

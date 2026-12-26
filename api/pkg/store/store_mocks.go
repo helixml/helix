@@ -7248,6 +7248,20 @@ func (mr *MockStoreMockRecorder) RevertPromptToPending(ctx, promptID any) *gomoc
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "RevertPromptToPending", reflect.TypeOf((*MockStore)(nil).RevertPromptToPending), ctx, promptID)
 }
 
+// RevertSessionSecretRequestSubmission mocks base method.
+func (m *MockStore) RevertSessionSecretRequestSubmission(arg0 context.Context, arg1, arg2 string, arg3 time.Time) error {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "RevertSessionSecretRequestSubmission", arg0, arg1, arg2, arg3)
+	ret0, _ := ret[0].(error)
+	return ret0
+}
+
+// RevertSessionSecretRequestSubmission indicates an expected call of RevertSessionSecretRequestSubmission.
+func (mr *MockStoreMockRecorder) RevertSessionSecretRequestSubmission(arg0, arg1, arg2, arg3 any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "RevertSessionSecretRequestSubmission", reflect.TypeOf((*MockStore)(nil).RevertSessionSecretRequestSubmission), arg0, arg1, arg2, arg3)
+}
+
 // RevokeRunnerToken mocks base method.
 func (m *MockStore) RevokeRunnerToken(ctx context.Context, id, revokedBy string) (*types.RunnerToken, error) {
 	m.ctrl.T.Helper()
@@ -9245,6 +9259,20 @@ func (m *MockSessionSecretRequestStore) ReapExpiredSessionSecretRequests(arg0 co
 func (mr *MockSessionSecretRequestStoreMockRecorder) ReapExpiredSessionSecretRequests(arg0, arg1 any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ReapExpiredSessionSecretRequests", reflect.TypeOf((*MockSessionSecretRequestStore)(nil).ReapExpiredSessionSecretRequests), arg0, arg1)
+}
+
+// RevertSessionSecretRequestSubmission mocks base method.
+func (m *MockSessionSecretRequestStore) RevertSessionSecretRequestSubmission(arg0 context.Context, arg1, arg2 string, arg3 time.Time) error {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "RevertSessionSecretRequestSubmission", arg0, arg1, arg2, arg3)
+	ret0, _ := ret[0].(error)
+	return ret0
+}
+
+// RevertSessionSecretRequestSubmission indicates an expected call of RevertSessionSecretRequestSubmission.
+func (mr *MockSessionSecretRequestStoreMockRecorder) RevertSessionSecretRequestSubmission(arg0, arg1, arg2, arg3 any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "RevertSessionSecretRequestSubmission", reflect.TypeOf((*MockSessionSecretRequestStore)(nil).RevertSessionSecretRequestSubmission), arg0, arg1, arg2, arg3)
 }
 
 // SubmitSessionSecretRequest mocks base method.

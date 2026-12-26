@@ -21,32 +21,38 @@ import {
   X,
 } from "lucide-react";
 
+import { useQueryClient } from "@tanstack/react-query";
 import type {
   ServerSessionSecretRequestView,
   TypesSessionSecretField,
 } from "../../api/api";
 import useSnackbar from "../../hooks/useSnackbar";
 import {
+  sessionSecretRequestsQueryKey,
   useCancelSessionSecretRequest,
   useSubmitSessionSecretRequest,
 } from "../../services/sessionSecretRequestService";
 import { getChatColors } from "./chatStyles";
 
-function safeExternalHttpsUrl(raw?: string): string | null {
+function safeExternalHttpsUrl(raw?: string): { href: string; host: string } | null {
   if (!raw) return null;
   try {
     const parsed = new URL(raw);
-    return parsed.protocol === "https:" ? parsed.toString() : null;
+    if (parsed.protocol !== "https:" || parsed.username || parsed.password) {
+      return null;
+    }
+    return { href: parsed.toString(), host: parsed.host };
   } catch {
     return null;
   }
 }
 
 function fieldAutocomplete(field: TypesSessionSecretField): string {
+  // Never emit "current-password": password managers may fill the user's Helix
+  // login password into a third-party credential card hosted on the Helix origin.
   const allowed = new Set([
     "off",
     "username",
-    "current-password",
     "new-password",
     "one-time-code",
   ]);
@@ -66,6 +72,7 @@ export default function PendingSecretRequestCard({
   const theme = useTheme();
   const colors = getChatColors(theme);
   const snackbar = useSnackbar();
+  const queryClient = useQueryClient();
   const submit = useSubmitSessionSecretRequest();
   const cancel = useCancelSessionSecretRequest();
 
@@ -120,8 +127,25 @@ export default function PendingSecretRequestCard({
           setRevealed({});
           setSubmittedLocal(true);
         },
-        onError: () =>
-          snackbar.error("Failed to save credentials securely"),
+        onError: (err: unknown) => {
+          const statusCode =
+            (err as { status?: number; response?: { status?: number } })?.status ??
+            (err as { response?: { status?: number } })?.response?.status;
+          if (statusCode === 409) {
+            setValues({});
+            setRevealed({});
+            snackbar.error("This credential request expired or was already handled");
+            void queryClient.invalidateQueries({
+              queryKey: sessionSecretRequestsQueryKey(sessionId),
+            });
+            return;
+          }
+          snackbar.error("Failed to save credentials securely");
+        },
+        onSettled: () => {
+          // Wipe mutation variables from React Query state immediately.
+          submit.reset?.();
+        },
       },
     );
   };
@@ -143,6 +167,8 @@ export default function PendingSecretRequestCard({
   if (isSubmitted) {
     return (
       <Box
+        role="status"
+        aria-live="polite"
         data-composer-pending-secret="submitted"
         sx={{
           position: "relative",
@@ -321,7 +347,7 @@ export default function PendingSecretRequestCard({
           {externalUrl && (
             <Box sx={{ mt: 0.5 }}>
               <Link
-                href={externalUrl}
+                href={externalUrl.href}
                 target="_blank"
                 rel="noopener noreferrer"
                 underline="hover"
@@ -333,7 +359,7 @@ export default function PendingSecretRequestCard({
                   color: colors.subtle,
                 }}
               >
-                <span>{externalUrl}</span>
+                <span>{externalUrl.host}</span>
                 <ExternalLink aria-hidden size={12} />
               </Link>
             </Box>

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -37,6 +38,9 @@ func (s *sessionSecretTestStore) ListSessionSecretRequests(ctx context.Context, 
 func (s *sessionSecretTestStore) SubmitSessionSecretRequest(ctx context.Context, sessionID, id, encrypted string, now, valuesExpiresAt time.Time) (bool, error) {
 	return s.secrets.SubmitSessionSecretRequest(ctx, sessionID, id, encrypted, now, valuesExpiresAt)
 }
+func (s *sessionSecretTestStore) RevertSessionSecretRequestSubmission(ctx context.Context, sessionID, id string, now time.Time) error {
+	return s.secrets.RevertSessionSecretRequestSubmission(ctx, sessionID, id, now)
+}
 func (s *sessionSecretTestStore) TakeSessionSecretRequest(ctx context.Context, sessionID, id string, now time.Time) (*types.SessionSecretRequest, string, error) {
 	return s.secrets.TakeSessionSecretRequest(ctx, sessionID, id, now)
 }
@@ -47,9 +51,23 @@ func (s *sessionSecretTestStore) ReapExpiredSessionSecretRequests(ctx context.Co
 	return s.secrets.ReapExpiredSessionSecretRequests(ctx, now)
 }
 
-func newSessionSecretTestEnv(t *testing.T) (*HelixAPIServer, *SecretsMCPBackend, *[]*types.PromptHistoryEntry, *types.Session, *types.User, *types.User) {
+type sessionSecretTestEnv struct {
+	srv           *HelixAPIServer
+	mcpBackend    *SecretsMCPBackend
+	db            *gorm.DB
+	queuedPrompts *[]*types.PromptHistoryEntry
+	promptErr     *error
+	sessionA      *types.Session
+	ownerA        *types.User
+	agentKeyA     *types.User
+	ownerB        *types.User
+}
+
+func newSessionSecretTestEnv(t *testing.T) *sessionSecretTestEnv {
 	t.Helper()
-	t.Setenv("HELIX_ENCRYPTION_KEY", "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef")
+	t.Setenv("HELIX_ENCRYPTION_KEY", strings.Repeat("ab", 32))
+	store.ClearEphemeralSecretsForTesting()
+	t.Cleanup(store.ClearEphemeralSecretsForTesting)
 
 	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
 	require.NoError(t, err)
@@ -62,13 +80,22 @@ func newSessionSecretTestEnv(t *testing.T) (*HelixAPIServer, *SecretsMCPBackend,
 		secrets:   store.NewSessionSecretRequestPersistence(db),
 	}
 
-	ownerA := &types.User{ID: "usr_a", Email: "alice@tenant-a.example", Type: types.OwnerTypeUser}
-	ownerB := &types.User{ID: "usr_b", Email: "bob@tenant-b.example", Type: types.OwnerTypeUser}
+	ownerA := &types.User{ID: "usr_a", Email: "alice@tenant-a.example", Type: types.OwnerTypeUser, TokenType: types.TokenTypeOIDC}
+	ownerB := &types.User{ID: "usr_b", Email: "bob@tenant-b.example", Type: types.OwnerTypeUser, TokenType: types.TokenTypeOIDC}
 	sessionA := &types.Session{
 		ID:             "ses_tenant_a",
 		Owner:          ownerA.ID,
 		OrganizationID: "org_a",
 		ProjectID:      "prj_a",
+	}
+	agentKeyA := &types.User{
+		ID:             ownerA.ID,
+		Email:          ownerA.Email,
+		Type:           types.OwnerTypeUser,
+		TokenType:      types.TokenTypeAPIKey,
+		APIKeyType:     types.APIkeytypeAPI,
+		SessionID:      sessionA.ID,
+		OrganizationID: sessionA.OrganizationID,
 	}
 
 	mockStore.EXPECT().GetSession(gomock.Any(), sessionA.ID).Return(sessionA, nil).AnyTimes()
@@ -91,9 +118,14 @@ func newSessionSecretTestEnv(t *testing.T) (*HelixAPIServer, *SecretsMCPBackend,
 	mockStore.EXPECT().GetProject(gomock.Any(), "prj_a").Return(&types.Project{
 		ID: "prj_a", OrganizationID: "org_a",
 	}, nil).AnyTimes()
+
 	var queuedPrompts []*types.PromptHistoryEntry
+	var promptErr error
 	mockStore.EXPECT().ListSpecTasks(gomock.Any(), gomock.Any()).Return(nil, nil).AnyTimes()
 	mockStore.EXPECT().CreatePromptHistoryEntry(gomock.Any(), gomock.Any()).DoAndReturn(func(_ context.Context, e *types.PromptHistoryEntry) error {
+		if promptErr != nil {
+			return promptErr
+		}
 		queuedPrompts = append(queuedPrompts, e)
 		return nil
 	}).AnyTimes()
@@ -102,7 +134,24 @@ func newSessionSecretTestEnv(t *testing.T) (*HelixAPIServer, *SecretsMCPBackend,
 
 	srv := &HelixAPIServer{Store: st}
 	mcpBackend := NewSecretsMCPBackend(st, srv, srv.authorizeUserToSession)
-	return srv, mcpBackend, &queuedPrompts, sessionA, ownerA, ownerB
+	return &sessionSecretTestEnv{
+		srv:           srv,
+		mcpBackend:    mcpBackend,
+		db:            db,
+		queuedPrompts: &queuedPrompts,
+		promptErr:     &promptErr,
+		sessionA:      sessionA,
+		ownerA:        ownerA,
+		agentKeyA:     agentKeyA,
+		ownerB:        ownerB,
+	}
+}
+
+func rawEncryptedColumn(t *testing.T, db *gorm.DB, id string) string {
+	t.Helper()
+	var val string
+	require.NoError(t, db.Raw("SELECT values_encrypted FROM session_secret_requests WHERE id = ?", id).Scan(&val).Error)
+	return val
 }
 
 func sessionSecretHTTPReq(method, path, body string, user *types.User, vars map[string]string) *http.Request {
@@ -115,13 +164,13 @@ func sessionSecretHTTPReq(method, path, body string, user *types.User, vars map[
 }
 
 func TestSessionSecretRequestEndToEndMCPAndRedaction(t *testing.T) {
-	srv, mcpBackend, queuedPrompts, sessionA, ownerA, _ := newSessionSecretTestEnv(t)
+	env := newSessionSecretTestEnv(t)
 
-	// 1. Agent calls request_secret MCP tool with username (plain) + password (secret)
-	mcpCtx := context.WithValue(t.Context(), "user", ownerA)
-	mcpCtx = context.WithValue(mcpCtx, "session_id", sessionA.ID)
+	// 1. Session's own agent calls request_secret MCP tool with username (plain) + password (secret)
+	mcpCtx := context.WithValue(t.Context(), "user", env.agentKeyA)
+	mcpCtx = context.WithValue(mcpCtx, "session_id", env.sessionA.ID)
 
-	res, err := mcpBackend.handleRequestSecret(mcpCtx, mcp.CallToolRequest{
+	res, err := env.mcpBackend.handleRequestSecret(mcpCtx, mcp.CallToolRequest{
 		Params: mcp.CallToolParams{
 			Name: "request_secret",
 			Arguments: map[string]any{
@@ -130,7 +179,7 @@ func TestSessionSecretRequestEndToEndMCPAndRedaction(t *testing.T) {
 				"url":    "https://www.linkedin.com/login",
 				"fields": []map[string]any{
 					{"name": "email", "label": "Email or username", "placeholder": "you@company.com", "secret": false, "autocomplete": "username"},
-					{"name": "password", "label": "Password", "secret": true, "autocomplete": "current-password"},
+					{"name": "password", "label": "Password", "secret": true, "autocomplete": "off"},
 				},
 			},
 		},
@@ -150,7 +199,7 @@ func TestSessionSecretRequestEndToEndMCPAndRedaction(t *testing.T) {
 
 	// 2. Frontend lists pending secret requests for the session (metadata only)
 	listRec := httptest.NewRecorder()
-	srv.listSessionSecretRequestsHTTP(listRec, sessionSecretHTTPReq(http.MethodGet, "/api/v1/sessions/"+sessionA.ID+"/secret-requests", "", ownerA, map[string]string{"id": sessionA.ID}))
+	env.srv.listSessionSecretRequestsHTTP(listRec, sessionSecretHTTPReq(http.MethodGet, "/api/v1/sessions/"+env.sessionA.ID+"/secret-requests", "", env.ownerA, map[string]string{"id": env.sessionA.ID}))
 	require.Equal(t, http.StatusOK, listRec.Code)
 	require.Equal(t, "no-store", listRec.Header().Get("Cache-Control"))
 	var listed SessionSecretRequestListResponse
@@ -161,46 +210,81 @@ func TestSessionSecretRequestEndToEndMCPAndRedaction(t *testing.T) {
 	require.False(t, listed.Requests[0].Fields[0].Secret)
 	require.True(t, listed.Requests[0].Fields[1].Secret)
 
-	// 3. User submits credentials securely via inline card
-	submitBody := `{"values":{"email":"karolis@helix.ml","password":"super-secret-li-password-99"}}`
+	// 3. User submits credentials securely via inline card (with HTML/JSON-special chars)
+	trickyPassword := "test" + "&<1>\"\\" + "aaaa"
+	payloadBytes, err := json.Marshal(SessionSecretSubmitRequest{
+		Values: map[string]string{"email": "karolis@helix.ml", "password": trickyPassword},
+	})
+	require.NoError(t, err)
 	submitRec := httptest.NewRecorder()
-	srv.submitSessionSecretRequestHTTP(submitRec, sessionSecretHTTPReq(
+	env.srv.submitSessionSecretRequestHTTP(submitRec, sessionSecretHTTPReq(
 		http.MethodPost,
-		"/api/v1/sessions/"+sessionA.ID+"/secret-requests/"+created.RequestID+"/submit",
-		submitBody,
-		ownerA,
-		map[string]string{"id": sessionA.ID, "request_id": created.RequestID},
+		"/api/v1/sessions/"+env.sessionA.ID+"/secret-requests/"+created.RequestID+"/submit",
+		string(payloadBytes),
+		env.ownerA,
+		map[string]string{"id": env.sessionA.ID, "request_id": created.RequestID},
 	))
 	require.Equal(t, http.StatusNoContent, submitRec.Code)
 	require.Equal(t, "no-store", submitRec.Header().Get("Cache-Control"))
+	require.NotEmpty(t, rawEncryptedColumn(t, env.db, created.RequestID))
 
 	// Wakeup prompt enqueued for agent must carry request_id & provenance, NEVER secret values
-	require.Len(t, *queuedPrompts, 1)
-	require.Equal(t, types.SystemTurn(types.SystemTurnSecretRequestSubmitted), (*queuedPrompts)[0].Provenance)
-	require.Contains(t, (*queuedPrompts)[0].Content, created.RequestID)
-	require.NotContains(t, (*queuedPrompts)[0].Content, "super-secret-li-password-99")
-	require.NotContains(t, (*queuedPrompts)[0].Content, "karolis@helix.ml")
+	require.Len(t, *env.queuedPrompts, 1)
+	require.Equal(t, types.SystemTurn(types.SystemTurnSecretRequestSubmitted), (*env.queuedPrompts)[0].Provenance)
+	require.Contains(t, (*env.queuedPrompts)[0].Content, created.RequestID)
+	require.NotContains(t, (*env.queuedPrompts)[0].Content, trickyPassword)
+	require.NotContains(t, (*env.queuedPrompts)[0].Content, "karolis@helix.ml")
 
 	// List endpoint NEVER leaks submitted values
 	listAfter := httptest.NewRecorder()
-	srv.listSessionSecretRequestsHTTP(listAfter, sessionSecretHTTPReq(http.MethodGet, "/api/v1/sessions/"+sessionA.ID+"/secret-requests", "", ownerA, map[string]string{"id": sessionA.ID}))
+	env.srv.listSessionSecretRequestsHTTP(listAfter, sessionSecretHTTPReq(http.MethodGet, "/api/v1/sessions/"+env.sessionA.ID+"/secret-requests", "", env.ownerA, map[string]string{"id": env.sessionA.ID}))
 	require.Equal(t, http.StatusOK, listAfter.Code)
-	require.NotContains(t, listAfter.Body.String(), "super-secret-li-password-99")
+	require.NotContains(t, listAfter.Body.String(), trickyPassword)
 	require.Contains(t, listAfter.Body.String(), `"status":"submitted"`)
 
-	// Duplicate submission must fail 409
+	// Duplicate submission and cancel-after-submit must both fail 409
 	dupSubmit := httptest.NewRecorder()
-	srv.submitSessionSecretRequestHTTP(dupSubmit, sessionSecretHTTPReq(
+	env.srv.submitSessionSecretRequestHTTP(dupSubmit, sessionSecretHTTPReq(
 		http.MethodPost,
-		"/api/v1/sessions/"+sessionA.ID+"/secret-requests/"+created.RequestID+"/submit",
-		submitBody,
-		ownerA,
-		map[string]string{"id": sessionA.ID, "request_id": created.RequestID},
+		"/api/v1/sessions/"+env.sessionA.ID+"/secret-requests/"+created.RequestID+"/submit",
+		string(payloadBytes),
+		env.ownerA,
+		map[string]string{"id": env.sessionA.ID, "request_id": created.RequestID},
 	))
 	require.Equal(t, http.StatusConflict, dupSubmit.Code)
 
-	// 4. Agent calls consume_secret once -> receives decrypted values & burns ciphertext atomically
-	consumeRes, err := mcpBackend.handleConsumeSecret(mcpCtx, mcp.CallToolRequest{
+	cancelAfterSubmit := httptest.NewRecorder()
+	env.srv.cancelSessionSecretRequestHTTP(cancelAfterSubmit, sessionSecretHTTPReq(
+		http.MethodPost,
+		"/api/v1/sessions/"+env.sessionA.ID+"/secret-requests/"+created.RequestID+"/cancel",
+		"",
+		env.ownerA,
+		map[string]string{"id": env.sessionA.ID, "request_id": created.RequestID},
+	))
+	require.Equal(t, http.StatusConflict, cancelAfterSubmit.Code)
+
+	// 4. Same-org owner with human OIDC credentials CANNOT steal submitted secret via MCP
+	humanOwnerCtx := context.WithValue(t.Context(), "user", env.ownerA)
+	humanOwnerCtx = context.WithValue(humanOwnerCtx, "session_id", env.sessionA.ID)
+	stolenRes, err := env.mcpBackend.handleConsumeSecret(humanOwnerCtx, mcp.CallToolRequest{
+		Params: mcp.CallToolParams{Name: "consume_secret", Arguments: map[string]any{"request_id": created.RequestID}},
+	})
+	require.NoError(t, err)
+	require.True(t, stolenRes.IsError, "human OIDC user must not be allowed to consume_secret")
+
+	// Embed key bound to sessionA also CANNOT call consume_secret
+	embedCtx := context.WithValue(t.Context(), "user", &types.User{
+		ID: env.ownerA.ID, TokenType: types.TokenTypeAPIKey, APIKeyType: types.APIkeytypeEmbed, SessionID: env.sessionA.ID,
+	})
+	embedCtx = context.WithValue(embedCtx, "session_id", env.sessionA.ID)
+	embedRes, err := env.mcpBackend.handleConsumeSecret(embedCtx, mcp.CallToolRequest{
+		Params: mcp.CallToolParams{Name: "consume_secret", Arguments: map[string]any{"request_id": created.RequestID}},
+	})
+	require.NoError(t, err)
+	require.True(t, embedRes.IsError, "embed key must not be allowed to consume_secret")
+
+	// 5. Session's own agent calls consume_secret once -> receives decrypted values & wipes ciphertext
+	consumeRes, err := env.mcpBackend.handleConsumeSecret(mcpCtx, mcp.CallToolRequest{
 		Params: mcp.CallToolParams{
 			Name:      "consume_secret",
 			Arguments: map[string]any{"request_id": created.RequestID},
@@ -215,10 +299,13 @@ func TestSessionSecretRequestEndToEndMCPAndRedaction(t *testing.T) {
 	require.NoError(t, json.Unmarshal([]byte(consumeRes.Content[0].(mcp.TextContent).Text), &consumed))
 	require.Equal(t, "consumed", consumed.Status)
 	require.Equal(t, "karolis@helix.ml", consumed.Values["email"])
-	require.Equal(t, "super-secret-li-password-99", consumed.Values["password"])
+	require.Equal(t, trickyPassword, consumed.Values["password"])
 
-	// 5. Second consume_secret MUST fail (one-time burn)
-	replayRes, err := mcpBackend.handleConsumeSecret(mcpCtx, mcp.CallToolRequest{
+	// Verify ciphertext is physically destroyed in DB column
+	require.Empty(t, rawEncryptedColumn(t, env.db, created.RequestID))
+
+	// 6. Second consume_secret MUST fail (one-time burn)
+	replayRes, err := env.mcpBackend.handleConsumeSecret(mcpCtx, mcp.CallToolRequest{
 		Params: mcp.CallToolParams{
 			Name:      "consume_secret",
 			Arguments: map[string]any{"request_id": created.RequestID},
@@ -227,81 +314,143 @@ func TestSessionSecretRequestEndToEndMCPAndRedaction(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, replayRes.IsError)
 
-	// 6. Defense-in-depth: password is registered in redactCredentials, while non-secret email is not over-redacted
-	redacted := srv.redactCredentials("org_a", "Signed in karolis@helix.ml with super-secret-li-password-99")
-	require.Contains(t, redacted, "karolis@helix.ml")
-	require.NotContains(t, redacted, "super-secret-li-password-99")
-	require.Contains(t, redacted, "<redacted>")
+	// 7. Defense-in-depth: both raw and JSON-escaped password forms are scrubbed in chat & LLM call payloads,
+	// while non-secret email is preserved; consume_secret tool names are explicitly detected.
+	require.True(t, isConsumeSecretToolName("consume_secret"))
+	require.True(t, isConsumeSecretToolName("mcp__helix-secrets__consume_secret"))
+	require.False(t, isConsumeSecretToolName("request_secret"))
+
+	rawEcho := store.RedactEphemeralSecrets(env.sessionA.ID, "Signed in karolis@helix.ml with "+trickyPassword)
+	require.Contains(t, rawEcho, "karolis@helix.ml")
+	require.NotContains(t, rawEcho, trickyPassword)
+	require.Contains(t, rawEcho, "<redacted>")
+
+	llmPayload, _ := json.Marshal(map[string]any{"tool_result": map[string]string{"password": trickyPassword, "email": "karolis@helix.ml"}})
+	scrubbedLLM := string(store.RedactEphemeralSecretsBytes(env.sessionA.ID, llmPayload))
+	require.NotContains(t, scrubbedLLM, "aaaa")
+	require.Contains(t, scrubbedLLM, "karolis@helix.ml")
+	require.Contains(t, scrubbedLLM, "<redacted>")
 }
 
 func TestSessionSecretRequestCrossTenantIDORAndCancel(t *testing.T) {
-	srv, mcpBackend, _, sessionA, ownerA, ownerB := newSessionSecretTestEnv(t)
+	env := newSessionSecretTestEnv(t)
 
-	item, err := srv.createSessionSecretRequest(t.Context(), sessionA, "GitHub token", "Need token", "", []types.SessionSecretField{
+	item, err := env.srv.createSessionSecretRequest(t.Context(), env.sessionA, "GitHub token", "Need token", "", []types.SessionSecretField{
 		{Name: "token", Label: "Token", Secret: true},
 	})
 	require.NoError(t, err)
 
 	// Tenant B cannot list, submit, or cancel Tenant A's session secret requests
 	listB := httptest.NewRecorder()
-	srv.listSessionSecretRequestsHTTP(listB, sessionSecretHTTPReq(http.MethodGet, "/api/v1/sessions/"+sessionA.ID+"/secret-requests", "", ownerB, map[string]string{"id": sessionA.ID}))
+	env.srv.listSessionSecretRequestsHTTP(listB, sessionSecretHTTPReq(http.MethodGet, "/api/v1/sessions/"+env.sessionA.ID+"/secret-requests", "", env.ownerB, map[string]string{"id": env.sessionA.ID}))
 	require.Equal(t, http.StatusForbidden, listB.Code)
 
 	submitB := httptest.NewRecorder()
-	srv.submitSessionSecretRequestHTTP(submitB, sessionSecretHTTPReq(http.MethodPost, "/api/v1/sessions/"+sessionA.ID+"/secret-requests/"+item.ID+"/submit", `{"values":{"token":"evil"}}`, ownerB, map[string]string{"id": sessionA.ID, "request_id": item.ID}))
+	env.srv.submitSessionSecretRequestHTTP(submitB, sessionSecretHTTPReq(http.MethodPost, "/api/v1/sessions/"+env.sessionA.ID+"/secret-requests/"+item.ID+"/submit", `{"values":{"token":"evil"}}`, env.ownerB, map[string]string{"id": env.sessionA.ID, "request_id": item.ID}))
 	require.Equal(t, http.StatusForbidden, submitB.Code)
 
 	cancelB := httptest.NewRecorder()
-	srv.cancelSessionSecretRequestHTTP(cancelB, sessionSecretHTTPReq(http.MethodPost, "/api/v1/sessions/"+sessionA.ID+"/secret-requests/"+item.ID+"/cancel", "", ownerB, map[string]string{"id": sessionA.ID, "request_id": item.ID}))
+	env.srv.cancelSessionSecretRequestHTTP(cancelB, sessionSecretHTTPReq(http.MethodPost, "/api/v1/sessions/"+env.sessionA.ID+"/secret-requests/"+item.ID+"/cancel", "", env.ownerB, map[string]string{"id": env.sessionA.ID, "request_id": item.ID}))
 	require.Equal(t, http.StatusForbidden, cancelB.Code)
 
 	// Confirm nothing changed in store after all Tenant B attempts
-	stillPending, err := srv.Store.GetSessionSecretRequest(t.Context(), sessionA.ID, item.ID)
+	stillPending, err := env.srv.Store.GetSessionSecretRequest(t.Context(), env.sessionA.ID, item.ID)
 	require.NoError(t, err)
 	require.Equal(t, "pending", stillPending.Status)
 
-	// Tenant B also cannot consume Tenant A's secret via MCP
-	mcpCtxB := context.WithValue(t.Context(), "user", ownerB)
-	mcpCtxB = context.WithValue(mcpCtxB, "session_id", sessionA.ID)
-	resB, err := mcpBackend.handleConsumeSecret(mcpCtxB, mcp.CallToolRequest{
+	// Another session's agent API key cannot consume Tenant A's secret via MCP
+	mcpCtxB := context.WithValue(t.Context(), "user", &types.User{
+		ID: env.ownerB.ID, TokenType: types.TokenTypeAPIKey, APIKeyType: types.APIkeytypeAPI, SessionID: "ses_other",
+	})
+	mcpCtxB = context.WithValue(mcpCtxB, "session_id", env.sessionA.ID)
+	resB, err := env.mcpBackend.handleConsumeSecret(mcpCtxB, mcp.CallToolRequest{
 		Params: mcp.CallToolParams{Name: "consume_secret", Arguments: map[string]any{"request_id": item.ID}},
 	})
 	require.NoError(t, err)
 	require.True(t, resB.IsError)
 
 	// Embed key scoped to Session B is refused on Session A's secret-requests routes
-	embedKeyB := &types.User{ID: ownerB.ID, APIKeyType: types.APIkeytypeEmbed, SessionID: "ses_other"}
-	require.False(t, embedKeyAllows(embedKeyB, httptest.NewRequest(http.MethodGet, "/api/v1/sessions/"+sessionA.ID+"/secret-requests", nil)))
-	require.False(t, embedKeyAllows(embedKeyB, httptest.NewRequest(http.MethodPost, "/api/v1/sessions/"+sessionA.ID+"/secret-requests/"+item.ID+"/submit", nil)))
+	embedKeyB := &types.User{ID: env.ownerB.ID, APIKeyType: types.APIkeytypeEmbed, SessionID: "ses_other"}
+	require.False(t, embedKeyAllows(embedKeyB, httptest.NewRequest(http.MethodGet, "/api/v1/sessions/"+env.sessionA.ID+"/secret-requests", nil)))
+	require.False(t, embedKeyAllows(embedKeyB, httptest.NewRequest(http.MethodPost, "/api/v1/sessions/"+env.sessionA.ID+"/secret-requests/"+item.ID+"/submit", nil)))
 	// Embed key scoped to Session A IS allowed on Session A
-	embedKeyA := &types.User{ID: ownerA.ID, APIKeyType: types.APIkeytypeEmbed, SessionID: sessionA.ID}
-	require.True(t, embedKeyAllows(embedKeyA, httptest.NewRequest(http.MethodGet, "/api/v1/sessions/"+sessionA.ID+"/secret-requests", nil)))
-	require.True(t, embedKeyAllows(embedKeyA, httptest.NewRequest(http.MethodPost, "/api/v1/sessions/"+sessionA.ID+"/secret-requests/"+item.ID+"/submit", nil)))
-	require.True(t, embedKeyAllows(embedKeyA, httptest.NewRequest(http.MethodPost, "/api/v1/sessions/"+sessionA.ID+"/secret-requests/"+item.ID+"/cancel", nil)))
+	embedKeyA := &types.User{ID: env.ownerA.ID, APIKeyType: types.APIkeytypeEmbed, SessionID: env.sessionA.ID}
+	require.True(t, embedKeyAllows(embedKeyA, httptest.NewRequest(http.MethodGet, "/api/v1/sessions/"+env.sessionA.ID+"/secret-requests", nil)))
+	require.True(t, embedKeyAllows(embedKeyA, httptest.NewRequest(http.MethodPost, "/api/v1/sessions/"+env.sessionA.ID+"/secret-requests/"+item.ID+"/submit", nil)))
+	require.True(t, embedKeyAllows(embedKeyA, httptest.NewRequest(http.MethodPost, "/api/v1/sessions/"+env.sessionA.ID+"/secret-requests/"+item.ID+"/cancel", nil)))
 
 	// Tenant A cancels cleanly; subsequent submit fails 409
 	cancelA := httptest.NewRecorder()
-	srv.cancelSessionSecretRequestHTTP(cancelA, sessionSecretHTTPReq(http.MethodPost, "/api/v1/sessions/"+sessionA.ID+"/secret-requests/"+item.ID+"/cancel", "", ownerA, map[string]string{"id": sessionA.ID, "request_id": item.ID}))
+	env.srv.cancelSessionSecretRequestHTTP(cancelA, sessionSecretHTTPReq(http.MethodPost, "/api/v1/sessions/"+env.sessionA.ID+"/secret-requests/"+item.ID+"/cancel", "", env.ownerA, map[string]string{"id": env.sessionA.ID, "request_id": item.ID}))
 	require.Equal(t, http.StatusNoContent, cancelA.Code)
+	require.Empty(t, rawEncryptedColumn(t, env.db, item.ID))
 
 	submitAfterCancel := httptest.NewRecorder()
-	srv.submitSessionSecretRequestHTTP(submitAfterCancel, sessionSecretHTTPReq(http.MethodPost, "/api/v1/sessions/"+sessionA.ID+"/secret-requests/"+item.ID+"/submit", `{"values":{"token":"late"}}`, ownerA, map[string]string{"id": sessionA.ID, "request_id": item.ID}))
+	env.srv.submitSessionSecretRequestHTTP(submitAfterCancel, sessionSecretHTTPReq(http.MethodPost, "/api/v1/sessions/"+env.sessionA.ID+"/secret-requests/"+item.ID+"/submit", `{"values":{"token":"late"}}`, env.ownerA, map[string]string{"id": env.sessionA.ID, "request_id": item.ID}))
 	require.Equal(t, http.StatusConflict, submitAfterCancel.Code)
 }
 
-func TestSessionSecretRequestReaperClearsExpired(t *testing.T) {
-	srv, _, _, sessionA, _, _ := newSessionSecretTestEnv(t)
+func TestSessionSecretRequestValidationCapRollbackAndReaper(t *testing.T) {
+	env := newSessionSecretTestEnv(t)
+
+	// Rejects URL with embedded userinfo and rejects current-password autocomplete
+	_, err := env.srv.createSessionSecretRequest(t.Context(), env.sessionA, "Spoofed", "Reason", "https://linkedin.com@evil.example/login", []types.SessionSecretField{
+		{Name: "password", Label: "Password", Secret: true},
+	})
+	require.Error(t, err)
+
+	_, err = env.srv.createSessionSecretRequest(t.Context(), env.sessionA, "Autofill", "Reason", "", []types.SessionSecretField{
+		{Name: "password", Label: "Password", Secret: true, Autocomplete: "current-password"},
+	})
+	require.Error(t, err)
+
+	// Wakeup enqueue failure rolls submission back to pending & wipes ciphertext (503) so user can retry
+	item, err := env.srv.createSessionSecretRequest(t.Context(), env.sessionA, "Retry test", "Reason", "", []types.SessionSecretField{
+		{Name: "token", Label: "Token", Secret: true},
+	})
+	require.NoError(t, err)
+	*env.promptErr = errors.New("db queue unavailable")
+	failRec := httptest.NewRecorder()
+	env.srv.submitSessionSecretRequestHTTP(failRec, sessionSecretHTTPReq(
+		http.MethodPost,
+		"/api/v1/sessions/"+env.sessionA.ID+"/secret-requests/"+item.ID+"/submit",
+		`{"values":{"token":"tok_12345"}}`,
+		env.ownerA,
+		map[string]string{"id": env.sessionA.ID, "request_id": item.ID},
+	))
+	require.Equal(t, http.StatusServiceUnavailable, failRec.Code)
+	reverted, err := env.srv.Store.GetSessionSecretRequest(t.Context(), env.sessionA.ID, item.ID)
+	require.NoError(t, err)
+	require.Equal(t, "pending", reverted.Status)
+	require.Empty(t, rawEncryptedColumn(t, env.db, item.ID))
+	*env.promptErr = nil
+
+	// Active request cap enforces MaxActiveSessionSecretRequests (we already have 1 active above)
+	for i := 1; i < store.MaxActiveSessionSecretRequests; i++ {
+		_, err = env.srv.createSessionSecretRequest(t.Context(), env.sessionA, "Req", "Reason", "", []types.SessionSecretField{
+			{Name: "token", Label: "Token", Secret: true},
+		})
+		require.NoError(t, err)
+	}
+	_, err = env.srv.createSessionSecretRequest(t.Context(), env.sessionA, "Overflow", "Reason", "", []types.SessionSecretField{
+		{Name: "token", Label: "Token", Secret: true},
+	})
+	require.ErrorIs(t, err, store.ErrTooManySessionSecretRequests)
+
+	// Reaper marks expired rows as expired AND physically destroys values_encrypted column
 	now := time.Now().UTC()
-	item := &types.SessionSecretRequest{
-		ID: "ssr_exp", SessionID: sessionA.ID, OrganizationID: sessionA.OrganizationID,
+	exp := &types.SessionSecretRequest{
+		ID: "ssr_exp", SessionID: "ses_reaper", OrganizationID: env.sessionA.OrganizationID,
 		Title: "Expired", Fields: []types.SessionSecretField{{Name: "pw", Label: "Password", Secret: true}},
-		Status: "submitted", ValuesEncrypted: "ciphertext", ExpiresAt: now.Add(-time.Hour), ValuesExpiresAt: now.Add(-time.Minute),
+		Status: "submitted", ValuesEncrypted: "ciphertext-must-be-wiped", ExpiresAt: now.Add(-time.Hour), ValuesExpiresAt: now.Add(-time.Minute),
 		CreatedAt: now.Add(-time.Hour), UpdatedAt: now.Add(-time.Hour),
 	}
-	require.NoError(t, srv.Store.CreateSessionSecretRequest(t.Context(), item))
-	require.NoError(t, srv.Store.ReapExpiredSessionSecretRequests(t.Context(), now))
+	require.NoError(t, env.srv.Store.CreateSessionSecretRequest(t.Context(), exp))
+	require.Equal(t, "ciphertext-must-be-wiped", rawEncryptedColumn(t, env.db, exp.ID))
 
-	got, err := srv.Store.GetSessionSecretRequest(t.Context(), sessionA.ID, item.ID)
+	require.NoError(t, env.srv.Store.ReapExpiredSessionSecretRequests(t.Context(), now))
+	got, err := env.srv.Store.GetSessionSecretRequest(t.Context(), "ses_reaper", exp.ID)
 	require.NoError(t, err)
 	require.Equal(t, "expired", got.Status)
+	require.Empty(t, rawEncryptedColumn(t, env.db, exp.ID))
 }

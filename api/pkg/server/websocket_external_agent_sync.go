@@ -1309,8 +1309,14 @@ func (apiServer *HelixAPIServer) handleMessageAdded(sessionID string, syncMsg *t
 		}
 
 		helixSession := sctx.session
-		content = apiServer.redactCredentials(helixSession.OrganizationID, content)
+		if isConsumeSecretToolName(toolName) {
+			content = "[secret values delivered securely — hidden from transcript]"
+		} else {
+			content = apiServer.redactCredentials(helixSession.OrganizationID, content)
+			content = store.RedactEphemeralSecrets(helixSessionID, content)
+		}
 		toolName = apiServer.redactCredentials(helixSession.OrganizationID, toolName)
+		toolName = store.RedactEphemeralSecrets(helixSessionID, toolName)
 		syncMsg.Data["content"] = content
 		syncMsg.Data["tool_name"] = toolName
 		targetInteraction := sctx.interaction
@@ -1608,6 +1614,14 @@ func (apiServer *HelixAPIServer) handleMessageAdded(sessionID string, syncMsg *t
 	}
 
 	return nil
+}
+
+func isConsumeSecretToolName(toolName string) bool {
+	lower := strings.ToLower(strings.TrimSpace(toolName))
+	return lower == "consume_secret" ||
+		strings.HasSuffix(lower, "__consume_secret") ||
+		strings.HasSuffix(lower, "/consume_secret") ||
+		strings.HasSuffix(lower, ":consume_secret")
 }
 
 func (apiServer *HelixAPIServer) recordCredential(orgID, _ string, token string) {

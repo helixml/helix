@@ -71,9 +71,14 @@ vi.mock("../../services/specTaskService", () => ({
   useRefreshSpecTaskStatus: () => vi.fn(),
 }));
 
+vi.mock("@tanstack/react-query", () => ({
+  useQueryClient: () => ({ invalidateQueries: vi.fn() }),
+}));
+
 vi.mock("../../services/sessionSecretRequestService", () => ({
+  sessionSecretRequestsQueryKey: (sessionId: string) => ["sessionSecretRequests", sessionId],
   useSessionSecretRequests: () => ({ data: { data: { requests: secretRequests.current } } }),
-  useSubmitSessionSecretRequest: () => ({ mutate: vi.fn(), isPending: false }),
+  useSubmitSessionSecretRequest: () => ({ mutate: vi.fn(), reset: vi.fn(), isPending: false }),
   useCancelSessionSecretRequest: () => ({ mutate: vi.fn(), isPending: false }),
 }));
 
@@ -531,5 +536,22 @@ describe("AgentChat action card collapse", () => {
     expect(screen.getByText("LinkedIn sign-in")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /Save securely/i })).toBeInTheDocument();
     expect(screen.queryByText("Old token")).not.toBeInTheDocument();
+  });
+
+  it("suppresses the welcome screen when an active secret request arrives on an empty minimal chat", () => {
+    latestInteractions.current = { totalCount: 0, interactions: [] };
+    secretRequests.current = [
+      {
+        id: "ssr_welcome",
+        title: "LinkedIn sign-in",
+        status: "pending",
+        fields: [{ name: "password", label: "Password", secret: true }],
+      },
+    ];
+
+    render(<AgentChat sessionId="session-1" minimal />);
+
+    expect(screen.queryByText("What would you like to know?")).not.toBeInTheDocument();
+    expect(screen.getByText("LinkedIn sign-in")).toBeInTheDocument();
   });
 });

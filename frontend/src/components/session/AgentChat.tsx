@@ -217,6 +217,7 @@ const AgentChatContent: FC<AgentChatProps> = ({
   // covers the gap between clicking send and the count catching up on the next
   // poll, which would otherwise flash the welcome screen back for a moment.
   const showWelcome = pendingQuestionInteractions.length === 0
+    && activeSecretRequests.length === 0
     && (!welcomeWhenEmpty || !hasSessionQueue)
     && !botWelcomeBlocked
     && shouldShowWelcome(

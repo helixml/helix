@@ -29,7 +29,10 @@ func (s *PostgresStore) CreateLLMCall(ctx context.Context, call *types.LLMCall) 
 		if err := ensurePayloadDay(tx, call.Created); err != nil {
 			return err
 		}
-		return tx.Create(&llmCallPayload{ID: call.ID, Created: call.Created, OriginalRequest: call.OriginalRequest, Request: call.Request, Response: call.Response}).Error
+		origReq := RedactEphemeralSecretsBytes(call.SessionID, call.OriginalRequest)
+		reqBody := RedactEphemeralSecretsBytes(call.SessionID, call.Request)
+		respBody := RedactEphemeralSecretsBytes(call.SessionID, call.Response)
+		return tx.Create(&llmCallPayload{ID: call.ID, Created: call.Created, OriginalRequest: origReq, Request: reqBody, Response: respBody}).Error
 	})
 	if err != nil {
 		return nil, err
