@@ -52,24 +52,51 @@ const apiClientSingleton = new Api({
 })
 
 // Embed auth: pages loaded via /embed/* (e.g. inside an iframe in a third-party
-// app like the Gatewaze newsletter editor) carry a Helix API key as
+// app like the Gatewaze newsletter editor or HelixOS) carry a Helix API key as
 // ?access_token=... in the URL. The browser cookie won't be present in that
 // context, so wire the token into Authorization headers for both axios and the
 // generated API client. Strip the token from the visible URL afterwards so it
-// doesn't leak via screenshots, history, or referrer.
+// doesn't leak via screenshots, history, or referrer, and persist it in
+// sessionStorage keyed by the embed pathname so reloads inside the iframe
+// (Reload button, Vite HMR, mobile Safari tab reload, chunk recovery) do not
+// drop auth and trap the user on 401 Unauthorized.
+const EMBED_TOKEN_STORAGE_PREFIX = 'helix:embed_token:'
+
+const isEmbedPath = (pathname: string): boolean => pathname.startsWith('/embed/')
+
+const embedTokenStorageKey = (pathname: string): string =>
+  `${EMBED_TOKEN_STORAGE_PREFIX}${pathname}`
+
 const embedToken = (() => {
   if (typeof window === 'undefined') return null
+  const pathname = window.location.pathname
   const params = new URLSearchParams(window.location.search)
   const token = params.get('access_token')
-  if (!token) return null
-  params.delete('access_token')
-  const search = params.toString()
-  window.history.replaceState(
-    {},
-    '',
-    window.location.pathname + (search ? '?' + search : '') + window.location.hash,
-  )
-  return token
+  if (token) {
+    if (isEmbedPath(pathname)) {
+      try {
+        window.sessionStorage.setItem(embedTokenStorageKey(pathname), token)
+      } catch {
+        // Blocked storage (e.g. strict sandbox) — token still works for this load.
+      }
+    }
+    params.delete('access_token')
+    const search = params.toString()
+    window.history.replaceState(
+      {},
+      '',
+      pathname + (search ? '?' + search : '') + window.location.hash,
+    )
+    return token
+  }
+  if (isEmbedPath(pathname)) {
+    try {
+      return window.sessionStorage.getItem(embedTokenStorageKey(pathname))
+    } catch {
+      return null
+    }
+  }
+  return null
 })()
 
 // The embed token, for URLs the page cannot attach a header to (an iframe src).
