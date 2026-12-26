@@ -212,10 +212,12 @@ var desktopKeyMCPBackends = map[desktopKeyKind]map[string]bool{
 	desktopKeySandbox: {
 		"desktop":                     true,
 		types.MCPBackendVisualization: true,
+		types.MCPBackendSecrets:       true,
 	},
 	desktopKeySession: {
 		"desktop":                     true,
 		types.MCPBackendVisualization: true,
+		types.MCPBackendSecrets:       true,
 		// Its tools read sessions through authorizeUserToSession, which
 		// confines the key to its own session.
 		"session": true,

@@ -1,0 +1,470 @@
+import { FormEvent, useEffect, useState } from "react";
+import Box from "@mui/material/Box";
+import Button from "@mui/material/Button";
+import Collapse from "@mui/material/Collapse";
+import IconButton from "@mui/material/IconButton";
+import InputAdornment from "@mui/material/InputAdornment";
+import Link from "@mui/material/Link";
+import Stack from "@mui/material/Stack";
+import TextField from "@mui/material/TextField";
+import Tooltip from "@mui/material/Tooltip";
+import Typography from "@mui/material/Typography";
+import { alpha, useTheme } from "@mui/material/styles";
+import {
+  ChevronDown,
+  ChevronRight,
+  ExternalLink,
+  Eye,
+  EyeOff,
+  Lock,
+  ShieldCheck,
+  X,
+} from "lucide-react";
+
+import type {
+  ServerSessionSecretRequestView,
+  TypesSessionSecretField,
+} from "../../api/api";
+import useSnackbar from "../../hooks/useSnackbar";
+import {
+  useCancelSessionSecretRequest,
+  useSubmitSessionSecretRequest,
+} from "../../services/sessionSecretRequestService";
+import { getChatColors } from "./chatStyles";
+
+function safeExternalHttpsUrl(raw?: string): string | null {
+  if (!raw) return null;
+  try {
+    const parsed = new URL(raw);
+    return parsed.protocol === "https:" ? parsed.toString() : null;
+  } catch {
+    return null;
+  }
+}
+
+function fieldAutocomplete(field: TypesSessionSecretField): string {
+  const allowed = new Set([
+    "off",
+    "username",
+    "current-password",
+    "new-password",
+    "one-time-code",
+  ]);
+  if (field.autocomplete && allowed.has(field.autocomplete)) {
+    return field.autocomplete;
+  }
+  return field.secret === false ? "username" : "off";
+}
+
+export default function PendingSecretRequestCard({
+  sessionId,
+  request,
+}: {
+  sessionId: string;
+  request: ServerSessionSecretRequestView;
+}) {
+  const theme = useTheme();
+  const colors = getChatColors(theme);
+  const snackbar = useSnackbar();
+  const submit = useSubmitSessionSecretRequest();
+  const cancel = useCancelSessionSecretRequest();
+
+  const requestId = request.id ?? "";
+  const status = request.status ?? "pending";
+  const fields = request.fields ?? [];
+
+  const [expanded, setExpanded] = useState(true);
+  const [values, setValues] = useState<Record<string, string>>({});
+  const [revealed, setRevealed] = useState<Record<string, boolean>>({});
+  const [submittedLocal, setSubmittedLocal] = useState(false);
+
+  useEffect(() => {
+    setExpanded(true);
+    setValues({});
+    setRevealed({});
+    setSubmittedLocal(false);
+  }, [requestId]);
+
+  if (!sessionId || !requestId) return null;
+  if (status !== "pending" && status !== "submitted") return null;
+
+  const isSubmitted = status === "submitted" || submittedLocal;
+  const isBusy = submit.isPending || cancel.isPending;
+  const externalUrl = safeExternalHttpsUrl(request.url);
+
+  const missingRequired = fields.some((field) => {
+    const name = field.name ?? "";
+    if (!name || field.optional) return false;
+    return !(values[name] ?? "").trim();
+  });
+
+  const handleSubmit = (event: FormEvent) => {
+    event.preventDefault();
+    if (isBusy || isSubmitted || missingRequired) return;
+
+    const payload: Record<string, string> = {};
+    for (const field of fields) {
+      const name = field.name ?? "";
+      if (!name) continue;
+      const val = values[name] ?? "";
+      if (val !== "" || !field.optional) {
+        payload[name] = val;
+      }
+    }
+
+    submit.mutate(
+      { sessionId, requestId, values: payload },
+      {
+        onSuccess: () => {
+          setValues({});
+          setRevealed({});
+          setSubmittedLocal(true);
+        },
+        onError: () =>
+          snackbar.error("Failed to save credentials securely"),
+      },
+    );
+  };
+
+  const handleCancel = () => {
+    if (isBusy || isSubmitted) return;
+    cancel.mutate(
+      { sessionId, requestId },
+      {
+        onSuccess: () => {
+          setValues({});
+          setRevealed({});
+        },
+        onError: () => snackbar.error("Failed to cancel credential request"),
+      },
+    );
+  };
+
+  if (isSubmitted) {
+    return (
+      <Box
+        data-composer-pending-secret="submitted"
+        sx={{
+          position: "relative",
+          zIndex: 0,
+          flexShrink: 0,
+          border: "1px solid",
+          borderColor: colors.border,
+          borderRadius: "16px",
+          backgroundColor: colors.composerSurface,
+          color: colors.foreground,
+          px: 1.5,
+          py: 1,
+        }}
+      >
+        <Stack direction="row" alignItems="center" spacing={1}>
+          <ShieldCheck
+            aria-hidden
+            size={15}
+            color={theme.palette.success.main}
+          />
+          <Typography
+            variant="caption"
+            sx={{ color: colors.foreground, fontWeight: 500 }}
+          >
+            {request.title || "Credentials"}
+          </Typography>
+          <Typography variant="caption" sx={{ color: colors.subtle }}>
+            Saved securely · Delivering to agent…
+          </Typography>
+        </Stack>
+      </Box>
+    );
+  }
+
+  return (
+    <Box
+      data-composer-pending-secret="pending"
+      sx={{
+        position: "relative",
+        zIndex: 0,
+        overflow: "hidden",
+        flexShrink: 0,
+        border: "1px solid",
+        borderColor: colors.border,
+        borderRadius: "16px",
+        backgroundColor: colors.composerSurface,
+        color: colors.foreground,
+      }}
+    >
+      <Box
+        sx={{
+          display: "grid",
+          gridTemplateColumns: "minmax(0, 1fr) auto",
+          alignItems: "center",
+          minHeight: 34,
+          px: 0.5,
+          py: 0.5,
+        }}
+      >
+        <Box
+          component="button"
+          type="button"
+          aria-expanded={expanded}
+          title={
+            expanded
+              ? "Hide secure credential fields"
+              : "Show secure credential fields"
+          }
+          onClick={() => setExpanded((prev) => !prev)}
+          sx={{
+            minWidth: 0,
+            alignSelf: "stretch",
+            display: "grid",
+            gridTemplateColumns: "24px minmax(0, 1fr) auto",
+            alignItems: "center",
+            gap: 0.5,
+            p: 0,
+            border: 0,
+            borderRadius: "8px",
+            background: "transparent",
+            color: "inherit",
+            font: "inherit",
+            textAlign: "left",
+            cursor: "pointer",
+            "&:hover": {
+              backgroundColor: alpha(theme.palette.text.primary, 0.025),
+            },
+            "&:focus-visible": {
+              outline: `2px solid ${theme.palette.primary.main}`,
+              outlineOffset: -2,
+            },
+          }}
+        >
+          <Box
+            component="span"
+            aria-hidden
+            sx={{
+              width: 24,
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "center",
+            }}
+          >
+            <Lock size={14} color={colors.subtle} />
+          </Box>
+          <Box
+            component="span"
+            sx={{
+              minWidth: 0,
+              display: "flex",
+              alignItems: "center",
+              gap: 0.75,
+            }}
+          >
+            <Typography
+              component="span"
+              variant="caption"
+              sx={{ flexShrink: 0, color: colors.foreground, fontWeight: 600 }}
+            >
+              {request.title || "Secure credentials needed"}
+            </Typography>
+            {!expanded && request.reason && (
+              <Typography
+                component="span"
+                variant="caption"
+                sx={{
+                  minWidth: 0,
+                  overflow: "hidden",
+                  textOverflow: "ellipsis",
+                  whiteSpace: "nowrap",
+                  color: colors.subtle,
+                  opacity: 0.72,
+                }}
+              >
+                {request.reason}
+              </Typography>
+            )}
+          </Box>
+          <Box sx={{ pr: 0.25, display: "flex", alignItems: "center" }}>
+            {expanded ? (
+              <ChevronDown aria-hidden size={14} color={colors.subtle} />
+            ) : (
+              <ChevronRight aria-hidden size={14} color={colors.subtle} />
+            )}
+          </Box>
+        </Box>
+        <Tooltip title="Cancel credential request">
+          <span>
+            <IconButton
+              aria-label="Cancel credential request"
+              disabled={isBusy}
+              onClick={handleCancel}
+              sx={{ width: 30, height: 30, color: colors.subtle }}
+            >
+              <X size={18} />
+            </IconButton>
+          </span>
+        </Tooltip>
+      </Box>
+
+      <Collapse in={expanded}>
+        <Box
+          component="form"
+          onSubmit={handleSubmit}
+          sx={{ pl: 4, pr: 1.5, pb: 1.5 }}
+        >
+          {request.reason && (
+            <Typography
+              variant="body2"
+              sx={{ color: alpha(colors.foreground, 0.85) }}
+            >
+              {request.reason}
+            </Typography>
+          )}
+
+          {externalUrl && (
+            <Box sx={{ mt: 0.5 }}>
+              <Link
+                href={externalUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                underline="hover"
+                variant="caption"
+                sx={{
+                  display: "inline-flex",
+                  alignItems: "center",
+                  gap: 0.5,
+                  color: colors.subtle,
+                }}
+              >
+                <span>{externalUrl}</span>
+                <ExternalLink aria-hidden size={12} />
+              </Link>
+            </Box>
+          )}
+
+          <Stack spacing={1} sx={{ mt: 1.25 }}>
+            {fields.map((field) => {
+              const name = field.name ?? "";
+              if (!name) return null;
+              const isSecret = field.secret !== false;
+              const isRevealed = Boolean(revealed[name]);
+              const label = field.optional
+                ? `${field.label || name} (optional)`
+                : field.label || name;
+
+              return (
+                <TextField
+                  key={name}
+                  fullWidth
+                  size="small"
+                  name={name}
+                  label={label}
+                  type={isSecret && !isRevealed ? "password" : "text"}
+                  placeholder={field.placeholder || undefined}
+                  required={!field.optional}
+                  disabled={isBusy}
+                  value={values[name] ?? ""}
+                  autoComplete={fieldAutocomplete(field)}
+                  onChange={(event) =>
+                    setValues((prev) => ({
+                      ...prev,
+                      [name]: event.target.value,
+                    }))
+                  }
+                  InputProps={
+                    isSecret
+                      ? {
+                          endAdornment: (
+                            <InputAdornment position="end">
+                              <IconButton
+                                aria-label={
+                                  isRevealed
+                                    ? `Hide ${field.label || name}`
+                                    : `Show ${field.label || name}`
+                                }
+                                edge="end"
+                                size="small"
+                                disabled={isBusy}
+                                onClick={() =>
+                                  setRevealed((prev) => ({
+                                    ...prev,
+                                    [name]: !prev[name],
+                                  }))
+                                }
+                                sx={{ color: colors.subtle }}
+                              >
+                                {isRevealed ? (
+                                  <EyeOff size={15} />
+                                ) : (
+                                  <Eye size={15} />
+                                )}
+                              </IconButton>
+                            </InputAdornment>
+                          ),
+                        }
+                      : undefined
+                  }
+                  sx={{
+                    "& .MuiOutlinedInput-root": {
+                      borderRadius: "8px",
+                      backgroundColor: alpha(
+                        theme.palette.background.default,
+                        0.45,
+                      ),
+                    },
+                  }}
+                />
+              );
+            })}
+          </Stack>
+
+          <Stack
+            direction={{ xs: "column", sm: "row" }}
+            alignItems={{ xs: "stretch", sm: "center" }}
+            justifyContent="space-between"
+            spacing={1}
+            sx={{ mt: 1.25 }}
+          >
+            <Typography
+              variant="caption"
+              sx={{ color: colors.subtle, display: "flex", alignItems: "center", gap: 0.5 }}
+            >
+              <Lock aria-hidden size={12} />
+              <span>Encrypted · One-time delivery · Never stored in chat</span>
+            </Typography>
+            <Stack direction="row" spacing={0.75} justifyContent="flex-end">
+              <Button
+                type="button"
+                size="small"
+                variant="text"
+                disabled={isBusy}
+                onClick={handleCancel}
+                sx={{
+                  minHeight: 30,
+                  borderRadius: 999,
+                  px: 1.25,
+                  textTransform: "none",
+                  color: colors.subtle,
+                }}
+              >
+                Cancel
+              </Button>
+              <Button
+                type="submit"
+                size="small"
+                variant="contained"
+                disabled={isBusy || missingRequired}
+                startIcon={<Lock size={13} />}
+                sx={{
+                  minHeight: 30,
+                  borderRadius: 999,
+                  px: 1.75,
+                  textTransform: "none",
+                }}
+              >
+                {submit.isPending ? "Saving…" : "Save securely"}
+              </Button>
+            </Stack>
+          </Stack>
+        </Box>
+      </Collapse>
+    </Box>
+  );
+}

@@ -252,6 +252,7 @@ var (
 
 type Store interface {
 	SecretIntakeStore
+	SessionSecretRequestStore
 	//  Auth + Authz
 	CreateOrganization(ctx context.Context, org *types.Organization) (*types.Organization, error)
 	GetOrganization(ctx context.Context, q *GetOrganizationQuery) (*types.Organization, error)
@@ -1170,4 +1171,16 @@ type SecretIntakeStore interface {
 	RevokeSecretIntake(context.Context, string, string) error
 	TakeSecretIntake(context.Context, string, string, time.Time) (string, error)
 	ReapExpiredSecretIntakes(context.Context, time.Time) error
+}
+
+// SessionSecretRequestStore owns atomic persistence for in-chat session secret
+// requests created by agents via request_secret and consumed once via consume_secret.
+type SessionSecretRequestStore interface {
+	CreateSessionSecretRequest(context.Context, *types.SessionSecretRequest) error
+	ListSessionSecretRequests(context.Context, string) ([]*types.SessionSecretRequest, error)
+	GetSessionSecretRequest(context.Context, string, string) (*types.SessionSecretRequest, error)
+	SubmitSessionSecretRequest(context.Context, string, string, string, time.Time, time.Time) (bool, error)
+	CancelSessionSecretRequest(context.Context, string, string, time.Time) (bool, error)
+	TakeSessionSecretRequest(context.Context, string, string, time.Time) (*types.SessionSecretRequest, string, error)
+	ReapExpiredSessionSecretRequests(context.Context, time.Time) error
 }

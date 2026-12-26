@@ -3169,7 +3169,7 @@ const docTemplate = `{
                 }
             },
             "delete": {
-                "description": "Delete an API key",
+                "description": "Delete an API key by its ID or secret",
                 "tags": [
                     "api-keys"
                 ],
@@ -3177,7 +3177,7 @@ const docTemplate = `{
                 "parameters": [
                     {
                         "type": "string",
-                        "description": "API key to delete",
+                        "description": "API key ID or secret to delete",
                         "name": "key",
                         "in": "query",
                         "required": true
@@ -21481,6 +21481,176 @@ const docTemplate = `{
                 }
             }
         },
+        "/api/v1/sessions/{id}/secret-requests": {
+            "get": {
+                "security": [
+                    {
+                        "ApiKeyAuth": []
+                    }
+                ],
+                "description": "Lists pending and recent secure credential requests for a session (metadata only; values are never returned).",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Sessions"
+                ],
+                "summary": "List session secret requests",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Session ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/server.SessionSecretRequestListResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/system.HTTPError"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/system.HTTPError"
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v1/sessions/{id}/secret-requests/{request_id}/cancel": {
+            "post": {
+                "security": [
+                    {
+                        "ApiKeyAuth": []
+                    }
+                ],
+                "description": "Cancels a pending secret request and notifies the session's agent.",
+                "tags": [
+                    "Sessions"
+                ],
+                "summary": "Cancel session secret request",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Session ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "Secret Request ID",
+                        "name": "request_id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "204": {
+                        "description": "No Content"
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/system.HTTPError"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/system.HTTPError"
+                        }
+                    },
+                    "409": {
+                        "description": "Conflict",
+                        "schema": {
+                            "$ref": "#/definitions/system.HTTPError"
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v1/sessions/{id}/secret-requests/{request_id}/submit": {
+            "post": {
+                "security": [
+                    {
+                        "ApiKeyAuth": []
+                    }
+                ],
+                "description": "Encrypts and stores submitted credential values for one-time retrieval by the session's agent, then wakes the agent. Values are never written to chat history or audit logs.",
+                "consumes": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Sessions"
+                ],
+                "summary": "Submit session secret request values",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Session ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "Secret Request ID",
+                        "name": "request_id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "Submitted field values",
+                        "name": "request",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/server.SessionSecretSubmitRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "204": {
+                        "description": "No Content"
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/system.HTTPError"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/system.HTTPError"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/system.HTTPError"
+                        }
+                    },
+                    "409": {
+                        "description": "Conflict",
+                        "schema": {
+                            "$ref": "#/definitions/system.HTTPError"
+                        }
+                    }
+                }
+            }
+        },
         "/api/v1/sessions/{id}/step-info": {
             "get": {
                 "security": [
@@ -31689,6 +31859,72 @@ const docTemplate = `{
                 }
             }
         },
+        "server.SessionSecretRequestListResponse": {
+            "type": "object",
+            "properties": {
+                "requests": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/server.SessionSecretRequestView"
+                    }
+                }
+            }
+        },
+        "server.SessionSecretRequestView": {
+            "type": "object",
+            "properties": {
+                "consumed_at": {
+                    "type": "string"
+                },
+                "created_at": {
+                    "type": "string"
+                },
+                "expires_at": {
+                    "type": "string"
+                },
+                "fields": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/types.SessionSecretField"
+                    }
+                },
+                "id": {
+                    "type": "string"
+                },
+                "reason": {
+                    "type": "string"
+                },
+                "session_id": {
+                    "type": "string"
+                },
+                "status": {
+                    "type": "string"
+                },
+                "submitted_at": {
+                    "type": "string"
+                },
+                "title": {
+                    "type": "string"
+                },
+                "url": {
+                    "type": "string"
+                },
+                "values_expires_at": {
+                    "type": "string"
+                }
+            }
+        },
+        "server.SessionSecretSubmitRequest": {
+            "type": "object",
+            "properties": {
+                "values": {
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string"
+                    }
+                }
+            }
+        },
         "server.SessionTOCEntry": {
             "type": "object",
             "properties": {
@@ -32448,23 +32684,23 @@ const docTemplate = `{
         "transport.Kind": {
             "type": "string",
             "enum": [
-                "local",
-                "helix_events",
                 "webhook",
-                "cron",
-                "gitlab",
-                "email",
+                "helix_events",
                 "slack",
+                "local",
+                "gitlab",
+                "cron",
+                "email",
                 "github"
             ],
             "x-enum-varnames": [
-                "KindLocal",
-                "KindHelixEvents",
                 "KindWebhook",
-                "KindCron",
-                "KindGitLab",
-                "KindEmail",
+                "KindHelixEvents",
                 "KindSlack",
+                "KindLocal",
+                "KindGitLab",
+                "KindCron",
+                "KindEmail",
                 "KindGitHub"
             ]
         },
@@ -33125,7 +33361,13 @@ const docTemplate = `{
                     "description": "EmbedInteractive lets an embed key also DRIVE its one session's desktop\n(keyboard, mouse, clipboard). Off for public embeds; set for an operator\nthat embeds a tenant's own agent for that tenant. Ignored on other types.",
                     "type": "boolean"
                 },
+                "id": {
+                    "type": "string"
+                },
                 "key": {
+                    "type": "string"
+                },
+                "key_prefix": {
                     "type": "string"
                 },
                 "name": {
@@ -44052,6 +44294,29 @@ const docTemplate = `{
                 }
             }
         },
+        "types.SessionSecretField": {
+            "type": "object",
+            "properties": {
+                "autocomplete": {
+                    "type": "string"
+                },
+                "label": {
+                    "type": "string"
+                },
+                "name": {
+                    "type": "string"
+                },
+                "optional": {
+                    "type": "boolean"
+                },
+                "placeholder": {
+                    "type": "string"
+                },
+                "secret": {
+                    "type": "boolean"
+                }
+            }
+        },
         "types.SessionSummary": {
             "type": "object",
             "properties": {
@@ -46510,6 +46775,8 @@ const docTemplate = `{
                 "ci_status",
                 "review_comment",
                 "secret_intake_submitted",
+                "secret_request_submitted",
+                "secret_request_cancelled",
                 "session_forked",
                 "fork_handoff",
                 "agent_switched",
@@ -46546,6 +46813,8 @@ const docTemplate = `{
                 "SystemTurnCIStatus",
                 "SystemTurnReviewComment",
                 "SystemTurnSecretIntakeSubmitted",
+                "SystemTurnSecretRequestSubmitted",
+                "SystemTurnSecretRequestCancelled",
                 "SystemTurnSessionForked",
                 "SystemTurnForkHandoff",
                 "SystemTurnAgentSwitched",

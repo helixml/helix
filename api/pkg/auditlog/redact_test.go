@@ -217,6 +217,8 @@ func TestIsSensitiveBodyRoute(t *testing.T) {
 		"/api/v1/organizations/org_1/sandboxes/sbx_1/commands",
 		"/api/v1/organizations/org_1/sandboxes/sbx_1/files",
 		"/api/v1/projects/prj_1/secret-intakes/sci_1/submissions",
+		"/api/v1/sessions/ses_1/secret-requests/ssr_1/submit",
+		"/api/v1/sessions/ses_1/secret-requests/ssr_1/cancel",
 		"/connect/intake/redeem",
 		"/connect/intake/submit",
 		"/api/v1/identity/attestations",

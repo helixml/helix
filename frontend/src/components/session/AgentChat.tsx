@@ -11,6 +11,7 @@ import { useStreaming } from '../../contexts/streaming'
 import useApi from '../../hooks/useApi'
 import useSnackbar from '../../hooks/useSnackbar'
 import { useGetSession, useListInteractions } from '../../services/sessionService'
+import { useSessionSecretRequests } from '../../services/sessionSecretRequestService'
 import { useRefreshSpecTaskStatus } from '../../services/specTaskService'
 import { SESSION_TYPE_TEXT } from '../../types'
 import RobustPromptInput from '../common/RobustPromptInput'
@@ -20,6 +21,7 @@ import EmbeddedSessionView, { EmbeddedSessionViewHandle } from './EmbeddedSessio
 import type { ResponseEntry } from './InteractionInference'
 import { ComposerPlanProgress, planStepsFromResponseEntries } from './PlanProgress'
 import PendingQuestionCard from './PendingQuestionCard'
+import PendingSecretRequestCard from './PendingSecretRequestCard'
 import SessionPromptQueue from './SessionPromptQueue'
 import { useSessionPromptQueue } from './useSessionPromptQueue'
 import { ActionCardCollapseScope, useNotifyUserMessage } from './actionCardCollapse'
@@ -155,6 +157,16 @@ const AgentChatContent: FC<AgentChatProps> = ({
   // composer carries its own backend-backed queue instead.
   const sessionQueue = useSessionPromptQueue(showSessionPromptQueue || welcomeWhenEmpty ? sessionId : '', isAgentBusy)
   const hasSessionQueue = showSessionPromptQueue && sessionQueue.entries.length > 0
+  const { data: secretRequestsResponse } = useSessionSecretRequests(sessionId, {
+    enabled: !!sessionId,
+  })
+  const activeSecretRequests = useMemo(
+    () =>
+      (secretRequestsResponse?.data?.requests ?? []).filter(
+        (req) => req.status === 'pending' || req.status === 'submitted',
+      ),
+    [secretRequestsResponse?.data?.requests],
+  )
   const latestInteraction = latestInteractionsResponse?.data?.interactions?.[0]
   const latestInteractionId = latestInteraction?.id || null
   useEffect(() => {
@@ -446,7 +458,9 @@ const AgentChatContent: FC<AgentChatProps> = ({
             assistantPortraitIndex={orgBot?.portrait_index}
             onInteractionsChange={onInteractionsChange}
             trailingContent={
-              actionCards || pendingQuestionInteractions.length > 0 ? (
+              actionCards ||
+              pendingQuestionInteractions.length > 0 ||
+              activeSecretRequests.length > 0 ? (
                 <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1 }}>
                   {actionCards}
                   {pendingQuestionInteractions.map((interaction) =>
@@ -455,6 +469,15 @@ const AgentChatContent: FC<AgentChatProps> = ({
                         key={interaction.id}
                         interactionId={interaction.id}
                         pendingQuestion={interaction.pending_question}
+                      />
+                    ) : null,
+                  )}
+                  {activeSecretRequests.map((secretRequest) =>
+                    secretRequest.id ? (
+                      <PendingSecretRequestCard
+                        key={secretRequest.id}
+                        sessionId={sessionId}
+                        request={secretRequest}
                       />
                     ) : null,
                   )}

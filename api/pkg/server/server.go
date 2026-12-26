@@ -708,6 +708,10 @@ func NewServer(
 	// every agent config as helix-viz, independent of instance profiles.
 	apiServer.mcpGateway.RegisterBackend(types.MCPBackendVisualization, NewVisualizationMCPBackend(store, appController))
 
+	// Register Secrets MCP backend (request_secret / consume_secret inline cards).
+	// Wired into every agent config as helix-secrets, independent of instance profiles.
+	apiServer.mcpGateway.RegisterBackend(types.MCPBackendSecrets, NewSecretsMCPBackend(store, apiServer, apiServer.authorizeUserToSession))
+
 	// Register External MCP backend (user-configured MCP servers)
 	// This proxies requests from Zed to external MCP servers configured in agents
 	// Route: /api/v1/mcp/external/{mcp_name}/{path...}
@@ -917,6 +921,7 @@ func (apiServer *HelixAPIServer) ListenAndServe(ctx context.Context, _ *system.C
 	if apiServer.Cfg.ConnectPortal.SecretIntakeEnabled {
 		go apiServer.runSecretIntakeReaper(ctx)
 	}
+	go apiServer.runSessionSecretRequestReaper(ctx)
 
 	go func() {
 		if err := hosthistory.Run(ctx, apiServer.hostHistoryDir()); err != nil {
@@ -1687,6 +1692,7 @@ func (apiServer *HelixAPIServer) registerRoutes(ctx context.Context) (*mux.Route
 	artifactViewerHandler := apiServer.authMiddleware.extractMiddleware(http.HandlerFunc(apiServer.getArtifactViewer))
 	insecureRouter.Handle("/public/artifacts/{artifact_id}", artifactViewerHandler).Methods(http.MethodGet)
 	apiServer.registerSecretIntakeRoutes(router, authRouter)
+	apiServer.registerSessionSecretRequestRoutes(authRouter)
 
 	// Set a custom NotFoundHandler for /api/v1/ routes to log unknown paths
 	subRouter.NotFoundHandler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

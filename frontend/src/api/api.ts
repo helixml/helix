@@ -2259,6 +2259,29 @@ export interface ServerSessionSandboxStateResponse {
   state?: string;
 }
 
+export interface ServerSessionSecretRequestListResponse {
+  requests?: ServerSessionSecretRequestView[];
+}
+
+export interface ServerSessionSecretRequestView {
+  consumed_at?: string;
+  created_at?: string;
+  expires_at?: string;
+  fields?: TypesSessionSecretField[];
+  id?: string;
+  reason?: string;
+  session_id?: string;
+  status?: string;
+  submitted_at?: string;
+  title?: string;
+  url?: string;
+  values_expires_at?: string;
+}
+
+export interface ServerSessionSecretSubmitRequest {
+  values?: Record<string, string>;
+}
+
 export interface ServerSessionTOCEntry {
   /** When this turn happened */
   created?: string;
@@ -2622,13 +2645,13 @@ export enum TransportFieldType {
 }
 
 export enum TransportKind {
-  KindLocal = "local",
-  KindHelixEvents = "helix_events",
   KindWebhook = "webhook",
-  KindCron = "cron",
-  KindGitLab = "gitlab",
-  KindEmail = "email",
+  KindHelixEvents = "helix_events",
   KindSlack = "slack",
+  KindLocal = "local",
+  KindGitLab = "gitlab",
+  KindCron = "cron",
+  KindEmail = "email",
   KindGitHub = "github",
 }
 
@@ -2913,7 +2936,9 @@ export interface TypesApiKey {
    * that embeds a tenant's own agent for that tenant. Ignored on other types.
    */
   embed_interactive?: boolean;
+  id?: string;
   key?: string;
+  key_prefix?: string;
   name?: string;
   /** Used for isolation and metrics tracking */
   organization_id?: string;
@@ -8209,6 +8234,15 @@ export interface TypesSessionResources {
   summary?: TypesSessionResourceSummary;
 }
 
+export interface TypesSessionSecretField {
+  autocomplete?: string;
+  label?: string;
+  name?: string;
+  optional?: boolean;
+  placeholder?: string;
+  secret?: boolean;
+}
+
 export interface TypesSessionSummary {
   app_id?: string;
   archived?: boolean;
@@ -9373,6 +9407,8 @@ export enum TypesSystemTurnKind {
   SystemTurnCIStatus = "ci_status",
   SystemTurnReviewComment = "review_comment",
   SystemTurnSecretIntakeSubmitted = "secret_intake_submitted",
+  SystemTurnSecretRequestSubmitted = "secret_request_submitted",
+  SystemTurnSecretRequestCancelled = "secret_request_cancelled",
   SystemTurnSessionForked = "session_forked",
   SystemTurnForkHandoff = "fork_handoff",
   SystemTurnAgentSwitched = "agent_switched",
@@ -12479,7 +12515,7 @@ export class Api<SecurityDataType extends unknown> extends HttpClient<SecurityDa
       }),
 
     /**
-     * @description Delete an API key
+     * @description Delete an API key by its ID or secret
      *
      * @tags api-keys
      * @name V1ApiKeysDelete
@@ -12488,7 +12524,7 @@ export class Api<SecurityDataType extends unknown> extends HttpClient<SecurityDa
      */
     v1ApiKeysDelete: (
       query: {
-        /** API key to delete */
+        /** API key ID or secret to delete */
         key: string;
       },
       params: RequestParams = {},
@@ -21040,6 +21076,65 @@ export class Api<SecurityDataType extends unknown> extends HttpClient<SecurityDa
         secure: true,
         type: ContentType.Json,
         format: "json",
+        ...params,
+      }),
+
+    /**
+     * @description Lists pending and recent secure credential requests for a session (metadata only; values are never returned).
+     *
+     * @tags Sessions
+     * @name V1SessionsSecretRequestsDetail
+     * @summary List session secret requests
+     * @request GET:/api/v1/sessions/{id}/secret-requests
+     * @secure
+     */
+    v1SessionsSecretRequestsDetail: (id: string, params: RequestParams = {}) =>
+      this.request<ServerSessionSecretRequestListResponse, SystemHTTPError>({
+        path: `/api/v1/sessions/${id}/secret-requests`,
+        method: "GET",
+        secure: true,
+        format: "json",
+        ...params,
+      }),
+
+    /**
+     * @description Cancels a pending secret request and notifies the session's agent.
+     *
+     * @tags Sessions
+     * @name V1SessionsSecretRequestsCancelCreate
+     * @summary Cancel session secret request
+     * @request POST:/api/v1/sessions/{id}/secret-requests/{request_id}/cancel
+     * @secure
+     */
+    v1SessionsSecretRequestsCancelCreate: (id: string, requestId: string, params: RequestParams = {}) =>
+      this.request<void, SystemHTTPError>({
+        path: `/api/v1/sessions/${id}/secret-requests/${requestId}/cancel`,
+        method: "POST",
+        secure: true,
+        ...params,
+      }),
+
+    /**
+     * @description Encrypts and stores submitted credential values for one-time retrieval by the session's agent, then wakes the agent. Values are never written to chat history or audit logs.
+     *
+     * @tags Sessions
+     * @name V1SessionsSecretRequestsSubmitCreate
+     * @summary Submit session secret request values
+     * @request POST:/api/v1/sessions/{id}/secret-requests/{request_id}/submit
+     * @secure
+     */
+    v1SessionsSecretRequestsSubmitCreate: (
+      id: string,
+      requestId: string,
+      request: ServerSessionSecretSubmitRequest,
+      params: RequestParams = {},
+    ) =>
+      this.request<void, SystemHTTPError>({
+        path: `/api/v1/sessions/${id}/secret-requests/${requestId}/submit`,
+        method: "POST",
+        body: request,
+        secure: true,
+        type: ContentType.Json,
         ...params,
       }),
 

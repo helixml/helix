@@ -318,6 +318,17 @@ func GenerateZedMCPConfig(
 		},
 	}
 
+	// Secrets MCP server: request_secret / consume_secret, which opens an inline
+	// encrypted credential card in this session's chat. Kept for every bot
+	// instance profile so bots can collect login credentials without secrets
+	// entering chat history.
+	config.ContextServers[types.MCPServerHelixSecrets] = ContextServerConfig{
+		URL: fmt.Sprintf("%s/api/v1/mcp/%s?session_id=%s", helixAPIURL, types.MCPBackendSecrets, sessionID),
+		Headers: map[string]string{
+			"Authorization": fmt.Sprintf("Bearer %s", helixToken),
+		},
+	}
+
 	// 5. Add Chrome DevTools MCP server for browser automation and debugging
 	// Provides 26 tools for browser control: navigation, DOM/CSS inspection, performance tracing,
 	// console access, network analysis, and input automation.
@@ -944,6 +955,7 @@ func (c *ZedMCPConfig) ApplyBotInstanceProfile(profile *types.BotInstanceProfile
 	}
 	keep[types.InstanceMCPServerHelixOrg] = len(profile.Tools) > 0
 	keep[types.MCPServerHelixViz] = true
+	keep[types.MCPServerHelixSecrets] = true
 	for name := range c.ContextServers {
 		if !keep[name] {
 			delete(c.ContextServers, name)
