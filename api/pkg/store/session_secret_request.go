@@ -130,9 +130,10 @@ func (s *SessionSecretRequestPersistence) CancelSessionSecretRequest(ctx context
 	return res.RowsAffected == 1, res.Error
 }
 
-// TakeSessionSecretRequest atomically reads and wipes the encrypted payload
-// inside a row-locked transaction so a secret can only be consumed once.
-func (s *SessionSecretRequestPersistence) TakeSessionSecretRequest(ctx context.Context, sessionID, id string, now time.Time) (*types.SessionSecretRequest, string, error) {
+// TakeSessionSecretRequest atomically verifies (e.g. decrypts/decodes) and wipes
+// the encrypted payload inside a row-locked transaction so a secret can only be
+// consumed once, without burning the ciphertext if decryption fails.
+func (s *SessionSecretRequestPersistence) TakeSessionSecretRequest(ctx context.Context, sessionID, id string, now time.Time, verify func(cipher string) error) (*types.SessionSecretRequest, string, error) {
 	var item types.SessionSecretRequest
 	var cipher string
 	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
@@ -145,6 +146,11 @@ func (s *SessionSecretRequestPersistence) TakeSessionSecretRequest(ctx context.C
 			return ErrConflict
 		}
 		cipher = item.ValuesEncrypted
+		if verify != nil {
+			if err := verify(cipher); err != nil {
+				return err
+			}
+		}
 		res := tx.Model(&types.SessionSecretRequest{}).
 			Where("id = ? AND session_id = ? AND status = ?", id, sessionID, "submitted").
 			Updates(map[string]any{

@@ -7756,9 +7756,9 @@ func (mr *MockStoreMockRecorder) TakeSecretIntake(arg0, arg1, arg2, arg3 any) *g
 }
 
 // TakeSessionSecretRequest mocks base method.
-func (m *MockStore) TakeSessionSecretRequest(arg0 context.Context, arg1, arg2 string, arg3 time.Time) (*types.SessionSecretRequest, string, error) {
+func (m *MockStore) TakeSessionSecretRequest(arg0 context.Context, arg1, arg2 string, arg3 time.Time, arg4 func(string) error) (*types.SessionSecretRequest, string, error) {
 	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "TakeSessionSecretRequest", arg0, arg1, arg2, arg3)
+	ret := m.ctrl.Call(m, "TakeSessionSecretRequest", arg0, arg1, arg2, arg3, arg4)
 	ret0, _ := ret[0].(*types.SessionSecretRequest)
 	ret1, _ := ret[1].(string)
 	ret2, _ := ret[2].(error)
@@ -7766,9 +7766,9 @@ func (m *MockStore) TakeSessionSecretRequest(arg0 context.Context, arg1, arg2 st
 }
 
 // TakeSessionSecretRequest indicates an expected call of TakeSessionSecretRequest.
-func (mr *MockStoreMockRecorder) TakeSessionSecretRequest(arg0, arg1, arg2, arg3 any) *gomock.Call {
+func (mr *MockStoreMockRecorder) TakeSessionSecretRequest(arg0, arg1, arg2, arg3, arg4 any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "TakeSessionSecretRequest", reflect.TypeOf((*MockStore)(nil).TakeSessionSecretRequest), arg0, arg1, arg2, arg3)
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "TakeSessionSecretRequest", reflect.TypeOf((*MockStore)(nil).TakeSessionSecretRequest), arg0, arg1, arg2, arg3, arg4)
 }
 
 // TouchSession mocks base method.
@@ -9291,9 +9291,9 @@ func (mr *MockSessionSecretRequestStoreMockRecorder) SubmitSessionSecretRequest(
 }
 
 // TakeSessionSecretRequest mocks base method.
-func (m *MockSessionSecretRequestStore) TakeSessionSecretRequest(arg0 context.Context, arg1, arg2 string, arg3 time.Time) (*types.SessionSecretRequest, string, error) {
+func (m *MockSessionSecretRequestStore) TakeSessionSecretRequest(arg0 context.Context, arg1, arg2 string, arg3 time.Time, arg4 func(string) error) (*types.SessionSecretRequest, string, error) {
 	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "TakeSessionSecretRequest", arg0, arg1, arg2, arg3)
+	ret := m.ctrl.Call(m, "TakeSessionSecretRequest", arg0, arg1, arg2, arg3, arg4)
 	ret0, _ := ret[0].(*types.SessionSecretRequest)
 	ret1, _ := ret[1].(string)
 	ret2, _ := ret[2].(error)
@@ -9301,7 +9301,7 @@ func (m *MockSessionSecretRequestStore) TakeSessionSecretRequest(arg0 context.Co
 }
 
 // TakeSessionSecretRequest indicates an expected call of TakeSessionSecretRequest.
-func (mr *MockSessionSecretRequestStoreMockRecorder) TakeSessionSecretRequest(arg0, arg1, arg2, arg3 any) *gomock.Call {
+func (mr *MockSessionSecretRequestStoreMockRecorder) TakeSessionSecretRequest(arg0, arg1, arg2, arg3, arg4 any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "TakeSessionSecretRequest", reflect.TypeOf((*MockSessionSecretRequestStore)(nil).TakeSessionSecretRequest), arg0, arg1, arg2, arg3)
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "TakeSessionSecretRequest", reflect.TypeOf((*MockSessionSecretRequestStore)(nil).TakeSessionSecretRequest), arg0, arg1, arg2, arg3, arg4)
 }

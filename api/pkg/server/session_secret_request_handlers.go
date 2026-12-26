@@ -178,14 +178,21 @@ func validateSessionSecretSubmission(fields []types.SessionSecretField, values m
 	return valid, nil
 }
 
+func (s *HelixAPIServer) sessionSecretEncryptionKey() ([]byte, error) {
+	if helixcrypto.UsingDefaultEncryptionKey() {
+		return nil, errors.New("secure secret collection requires a non-default HELIX_ENCRYPTION_KEY on the server")
+	}
+	return s.getEncryptionKey()
+}
+
 func (s *HelixAPIServer) createSessionSecretRequest(
 	ctx context.Context,
 	session *types.Session,
 	title, reason, rawURL string,
 	fields []types.SessionSecretField,
 ) (*types.SessionSecretRequest, error) {
-	if _, err := s.getEncryptionKey(); err != nil {
-		return nil, errors.New("secure secret collection requires HELIX_ENCRYPTION_KEY on the server")
+	if _, err := s.sessionSecretEncryptionKey(); err != nil {
+		return nil, err
 	}
 	title, reason, rawURL, cleaned, err := validateSessionSecretRequest(title, reason, rawURL, fields)
 	if err != nil {
@@ -215,21 +222,25 @@ func (s *HelixAPIServer) createSessionSecretRequest(
 // request for the owning session, registering secret-flagged values in the
 // server's redaction filter so they are never leaked into stored chat logs.
 func (s *HelixAPIServer) consumeSessionSecretRequest(ctx context.Context, session *types.Session, requestID string) (*types.SessionSecretRequest, map[string]string, error) {
-	key, err := s.getEncryptionKey()
-	if err != nil {
-		return nil, nil, errors.New("encryption key unavailable")
-	}
-	item, cipher, err := s.Store.TakeSessionSecretRequest(ctx, session.ID, requestID, time.Now().UTC())
+	key, err := s.sessionSecretEncryptionKey()
 	if err != nil {
 		return nil, nil, err
 	}
-	raw, err := helixcrypto.DecryptAES256GCM(cipher, key)
-	if err != nil {
-		return nil, nil, fmt.Errorf("decrypt secret request: %w", err)
-	}
 	var values map[string]string
-	if err := json.Unmarshal(raw, &values); err != nil {
-		return nil, nil, fmt.Errorf("decode secret request: %w", err)
+	item, _, err := s.Store.TakeSessionSecretRequest(ctx, session.ID, requestID, time.Now().UTC(), func(cipher string) error {
+		raw, derr := helixcrypto.DecryptAES256GCM(cipher, key)
+		if derr != nil {
+			return fmt.Errorf("decrypt secret request: %w", derr)
+		}
+		var decoded map[string]string
+		if uerr := json.Unmarshal(raw, &decoded); uerr != nil {
+			return fmt.Errorf("decode secret request: %w", uerr)
+		}
+		values = decoded
+		return nil
+	})
+	if err != nil {
+		return nil, nil, err
 	}
 	// Register secret-flagged values in the bounded session-scoped ephemeral
 	// redactor so any accidental echo in chat transcripts or LLM proxy call logs
@@ -357,7 +368,7 @@ func (s *HelixAPIServer) submitSessionSecretRequestHTTP(w http.ResponseWriter, r
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
-	key, err := s.getEncryptionKey()
+	key, err := s.sessionSecretEncryptionKey()
 	if err != nil {
 		http.Error(w, "server encryption key unavailable", http.StatusServiceUnavailable)
 		return

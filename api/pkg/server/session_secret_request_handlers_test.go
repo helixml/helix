@@ -41,8 +41,8 @@ func (s *sessionSecretTestStore) SubmitSessionSecretRequest(ctx context.Context,
 func (s *sessionSecretTestStore) RevertSessionSecretRequestSubmission(ctx context.Context, sessionID, id string, now time.Time) error {
 	return s.secrets.RevertSessionSecretRequestSubmission(ctx, sessionID, id, now)
 }
-func (s *sessionSecretTestStore) TakeSessionSecretRequest(ctx context.Context, sessionID, id string, now time.Time) (*types.SessionSecretRequest, string, error) {
-	return s.secrets.TakeSessionSecretRequest(ctx, sessionID, id, now)
+func (s *sessionSecretTestStore) TakeSessionSecretRequest(ctx context.Context, sessionID, id string, now time.Time, verify func(cipher string) error) (*types.SessionSecretRequest, string, error) {
+	return s.secrets.TakeSessionSecretRequest(ctx, sessionID, id, now, verify)
 }
 func (s *sessionSecretTestStore) CancelSessionSecretRequest(ctx context.Context, sessionID, id string, now time.Time) (bool, error) {
 	return s.secrets.CancelSessionSecretRequest(ctx, sessionID, id, now)
@@ -453,4 +453,57 @@ func TestSessionSecretRequestValidationCapRollbackAndReaper(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, "expired", got.Status)
 	require.Empty(t, rawEncryptedColumn(t, env.db, exp.ID))
+}
+
+func TestSessionSecretRequestRejectsDefaultKeyAndPreservesOnDecryptFailure(t *testing.T) {
+	env := newSessionSecretTestEnv(t)
+
+	// 1. Refuse creation when HELIX_ENCRYPTION_KEY is unset or set to the public default
+	t.Setenv("HELIX_ENCRYPTION_KEY", "")
+	_, err := env.srv.createSessionSecretRequest(t.Context(), env.sessionA, "Blocked", "Reason", "", []types.SessionSecretField{
+		{Name: "token", Label: "Token", Secret: true},
+	})
+	require.Error(t, err)
+
+	t.Setenv("HELIX_ENCRYPTION_KEY", "helix-default-encryption-key")
+	_, err = env.srv.createSessionSecretRequest(t.Context(), env.sessionA, "Blocked", "Reason", "", []types.SessionSecretField{
+		{Name: "token", Label: "Token", Secret: true},
+	})
+	require.Error(t, err)
+
+	// 2. Submit under key A, attempt consume under rotated key B -> decrypt fails WITHOUT burning ciphertext
+	t.Setenv("HELIX_ENCRYPTION_KEY", strings.Repeat("ab", 32))
+	item, err := env.srv.createSessionSecretRequest(t.Context(), env.sessionA, "Rotate test", "Reason", "", []types.SessionSecretField{
+		{Name: "token", Label: "Token", Secret: true},
+	})
+	require.NoError(t, err)
+
+	submitRec := httptest.NewRecorder()
+	env.srv.submitSessionSecretRequestHTTP(submitRec, sessionSecretHTTPReq(
+		http.MethodPost,
+		"/api/v1/sessions/"+env.sessionA.ID+"/secret-requests/"+item.ID+"/submit",
+		`{"values":{"token":"test-tok-aaaa"}}`,
+		env.ownerA,
+		map[string]string{"id": env.sessionA.ID, "request_id": item.ID},
+	))
+	require.Equal(t, http.StatusNoContent, submitRec.Code)
+	origCipher := rawEncryptedColumn(t, env.db, item.ID)
+	require.NotEmpty(t, origCipher)
+
+	t.Setenv("HELIX_ENCRYPTION_KEY", strings.Repeat("cd", 32))
+	_, _, err = env.srv.consumeSessionSecretRequest(t.Context(), env.sessionA, item.ID)
+	require.Error(t, err)
+
+	// Row must still be submitted with original ciphertext intact
+	stillSubmitted, err := env.srv.Store.GetSessionSecretRequest(t.Context(), env.sessionA.ID, item.ID)
+	require.NoError(t, err)
+	require.Equal(t, "submitted", stillSubmitted.Status)
+	require.Equal(t, origCipher, rawEncryptedColumn(t, env.db, item.ID))
+
+	// Restoring key A allows clean one-time consume and burns ciphertext
+	t.Setenv("HELIX_ENCRYPTION_KEY", strings.Repeat("ab", 32))
+	_, vals, err := env.srv.consumeSessionSecretRequest(t.Context(), env.sessionA, item.ID)
+	require.NoError(t, err)
+	require.Equal(t, "test-tok-aaaa", vals["token"])
+	require.Empty(t, rawEncryptedColumn(t, env.db, item.ID))
 }
