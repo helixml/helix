@@ -12,16 +12,18 @@ const (
 	ephemeralSecretTTL            = 2 * time.Hour
 	maxEphemeralSecretsPerSession = 64
 	maxEphemeralSecretsTotal      = 2048
+	maxJSONRedactDepth            = 4
 )
 
 type ephemeralSecretEntry struct {
 	sessionID string
 	expiresAt time.Time
-	// substrings are replaced directly everywhere in text/JSON payloads (len >= 4).
+	// substrings are replaced directly in string values and text payloads (len >= 4).
 	substrings []string
-	// jsonValues are short (<4 byte) secrets scrubbed only in JSON value shapes
-	// so short values (e.g. "ab" or "42") don't corrupt ordinary prose.
-	jsonValues []string
+	// shortValues are short (<4 byte) trimmed secrets scrubbed in JSON value
+	// positions (e.g. inside a "values" object or JSON key-value text) so they
+	// don't corrupt ordinary prose.
+	shortValues []string
 }
 
 var (
@@ -58,7 +60,7 @@ func RegisterEphemeralSecret(sessionID, value string) {
 		if len(trimmed) >= 4 {
 			entry.substrings = append(entry.substrings, s)
 		} else {
-			entry.jsonValues = append(entry.jsonValues, s)
+			entry.shortValues = append(entry.shortValues, s)
 		}
 	}
 
@@ -80,14 +82,13 @@ func RegisterEphemeralSecret(sessionID, value string) {
 		}
 	}
 
-	if len(entry.substrings) == 0 && len(entry.jsonValues) == 0 {
+	if len(entry.substrings) == 0 && len(entry.shortValues) == 0 {
 		return
 	}
 
 	ephemeralSecretsMu.Lock()
 	defer ephemeralSecretsMu.Unlock()
 
-	// Evict expired entries first.
 	kept := ephemeralSecrets[:0]
 	perSession := 0
 	for _, e := range ephemeralSecrets {
@@ -99,7 +100,6 @@ func RegisterEphemeralSecret(sessionID, value string) {
 			perSession++
 		}
 	}
-	// Enforce per-session cap by dropping oldest entry for this session.
 	if perSession >= maxEphemeralSecretsPerSession {
 		for i, e := range kept {
 			if e.sessionID == sessionID {
@@ -108,7 +108,6 @@ func RegisterEphemeralSecret(sessionID, value string) {
 			}
 		}
 	}
-	// Enforce global cap by dropping oldest overall.
 	if len(kept) >= maxEphemeralSecretsTotal {
 		kept = kept[len(kept)-maxEphemeralSecretsTotal+1:]
 	}
@@ -122,58 +121,184 @@ func ClearEphemeralSecretsForTesting() {
 	ephemeralSecrets = nil
 }
 
-// RedactEphemeralSecrets scrubs active ephemeral secrets from content.
-// When sessionID is non-empty, only entries for that session (or global entries)
-// are applied; when sessionID is empty, all active entries are applied.
-func RedactEphemeralSecrets(sessionID, content string) string {
-	if content == "" {
-		return content
-	}
+func collectActiveEphemeralSecrets(sessionIDs []string) ([]string, []string) {
 	now := time.Now()
 	ephemeralSecretsMu.RLock()
+	defer ephemeralSecretsMu.RUnlock()
 	if len(ephemeralSecrets) == 0 {
-		ephemeralSecretsMu.RUnlock()
-		return content
+		return nil, nil
+	}
+	filterBySession := false
+	for _, id := range sessionIDs {
+		if id != "" {
+			filterBySession = true
+			break
+		}
 	}
 	var subs []string
-	var jvals []string
+	var shorts []string
 	for _, e := range ephemeralSecrets {
 		if !e.expiresAt.After(now) {
 			continue
 		}
-		if sessionID != "" && e.sessionID != "" && e.sessionID != sessionID {
-			continue
+		if filterBySession && e.sessionID != "" {
+			matched := false
+			for _, id := range sessionIDs {
+				if id != "" && e.sessionID == id {
+					matched = true
+					break
+				}
+			}
+			if !matched {
+				continue
+			}
 		}
 		subs = append(subs, e.substrings...)
-		jvals = append(jvals, e.jsonValues...)
+		shorts = append(shorts, e.shortValues...)
 	}
-	ephemeralSecretsMu.RUnlock()
+	return subs, shorts
+}
 
+func redactTextWithSecrets(content string, subs, shorts []string) string {
 	for _, tok := range subs {
 		content = strings.ReplaceAll(content, tok, "<redacted>")
 	}
-	for _, v := range jvals {
+	for _, v := range shorts {
 		content = strings.ReplaceAll(content, `:"`+v+`"`, `:"<redacted>"`)
 		content = strings.ReplaceAll(content, `: "`+v+`"`, `: "<redacted>"`)
 		content = strings.ReplaceAll(content, `:\"`+v+`\"`, `:\"<redacted>\"`)
+		content = strings.ReplaceAll(content, `: \"`+v+`\"`, `: \"<redacted>\"`)
 	}
 	return content
 }
 
-// RedactEphemeralSecretsBytes scrubs active ephemeral secrets from a raw payload
-// byte slice, returning the original slice unchanged with zero allocations when
-// no secrets are active.
+func marshalJSONNoEscapeHTML(v any) ([]byte, error) {
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode(v); err != nil {
+		return nil, err
+	}
+	return bytes.TrimRight(buf.Bytes(), "\n"), nil
+}
+
+func decodeJSONWithNumbers(raw []byte) (any, bool) {
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 || (trimmed[0] != '{' && trimmed[0] != '[') {
+		return nil, false
+	}
+	dec := json.NewDecoder(bytes.NewReader(trimmed))
+	dec.UseNumber()
+	var root any
+	if err := dec.Decode(&root); err != nil {
+		return nil, false
+	}
+	return root, true
+}
+
+func redactJSONNode(node any, subs, shorts []string, inValuesMap bool, depth int) (any, bool) {
+	switch val := node.(type) {
+	case map[string]any:
+		changed := false
+		for k, v := range val {
+			childInValues := inValuesMap || k == "values"
+			next, c := redactJSONNode(v, subs, shorts, childInValues, depth)
+			if c {
+				val[k] = next
+				changed = true
+			}
+		}
+		return val, changed
+	case []any:
+		changed := false
+		for i, item := range val {
+			next, c := redactJSONNode(item, subs, shorts, inValuesMap, depth)
+			if c {
+				val[i] = next
+				changed = true
+			}
+		}
+		return val, changed
+	case string:
+		orig := val
+		// Recurse into JSON-encoded strings (e.g. MCP tool_result text inside
+		// LLM request bodies) so double/triple-escaped characters (&, <, >, ", \)
+		// are decoded, scrubbed, and re-encoded as valid JSON.
+		if depth < maxJSONRedactDepth {
+			if nested, ok := decodeJSONWithNumbers([]byte(val)); ok {
+				if redactedNested, c := redactJSONNode(nested, subs, shorts, inValuesMap, depth+1); c {
+					if encoded, err := marshalJSONNoEscapeHTML(redactedNested); err == nil {
+						val = string(encoded)
+					}
+				}
+			}
+		}
+		if inValuesMap {
+			trimmed := strings.TrimSpace(val)
+			for _, sv := range shorts {
+				if val == sv || trimmed == sv {
+					val = "<redacted>"
+					break
+				}
+			}
+		}
+		val = redactTextWithSecrets(val, subs, shorts)
+		return val, val != orig
+	default:
+		// Numbers (json.Number), booleans, and nulls are never altered so
+		// numeric JSON fields like {"max_tokens": 48210} remain valid JSONB.
+		return node, false
+	}
+}
+
+// RedactEphemeralSecrets scrubs active ephemeral secrets for sessionID from content.
+func RedactEphemeralSecrets(sessionID, content string) string {
+	return RedactEphemeralSecretsForSessions(content, sessionID)
+}
+
+// RedactEphemeralSecretsForSessions scrubs active ephemeral secrets belonging to
+// any of sessionIDs (e.g. both a child thread session and its parent sandbox
+// session). When all sessionIDs are empty, all active entries are applied.
+func RedactEphemeralSecretsForSessions(content string, sessionIDs ...string) string {
+	if content == "" {
+		return content
+	}
+	subs, shorts := collectActiveEphemeralSecrets(sessionIDs)
+	if len(subs) == 0 && len(shorts) == 0 {
+		return content
+	}
+	if root, ok := decodeJSONWithNumbers([]byte(content)); ok {
+		if redacted, changed := redactJSONNode(root, subs, shorts, false, 0); changed {
+			if encoded, err := marshalJSONNoEscapeHTML(redacted); err == nil {
+				return string(encoded)
+			}
+		}
+	}
+	return redactTextWithSecrets(content, subs, shorts)
+}
+
+// RedactEphemeralSecretsBytes scrubs active ephemeral secrets from a JSON or
+// text payload byte slice using JSON-aware string traversal so nested/double-
+// escaped tool results are scrubbed without ever breaking numeric JSONB fields.
+// Returns the original slice with zero allocations when no secrets are active.
 func RedactEphemeralSecretsBytes(sessionID string, payload []byte) []byte {
 	if len(payload) == 0 {
 		return payload
 	}
-	ephemeralSecretsMu.RLock()
-	empty := len(ephemeralSecrets) == 0
-	ephemeralSecretsMu.RUnlock()
-	if empty {
+	subs, shorts := collectActiveEphemeralSecrets([]string{sessionID})
+	if len(subs) == 0 && len(shorts) == 0 {
 		return payload
 	}
-	redacted := RedactEphemeralSecrets(sessionID, string(payload))
+	if root, ok := decodeJSONWithNumbers(payload); ok {
+		redacted, changed := redactJSONNode(root, subs, shorts, false, 0)
+		if !changed {
+			return payload
+		}
+		if encoded, err := marshalJSONNoEscapeHTML(redacted); err == nil {
+			return encoded
+		}
+	}
+	redacted := redactTextWithSecrets(string(payload), subs, shorts)
 	if len(redacted) == len(payload) && redacted == string(payload) {
 		return payload
 	}

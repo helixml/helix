@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -1309,14 +1310,14 @@ func (apiServer *HelixAPIServer) handleMessageAdded(sessionID string, syncMsg *t
 		}
 
 		helixSession := sctx.session
-		if isConsumeSecretToolName(toolName) {
+		if isConsumeSecretToolName(toolName) || isConsumeSecretToolName(toolCallName) {
 			content = "[secret values delivered securely — hidden from transcript]"
 		} else {
 			content = apiServer.redactCredentials(helixSession.OrganizationID, content)
-			content = store.RedactEphemeralSecrets(helixSessionID, content)
+			content = store.RedactEphemeralSecretsForSessions(content, helixSessionID, sessionID)
 		}
 		toolName = apiServer.redactCredentials(helixSession.OrganizationID, toolName)
-		toolName = store.RedactEphemeralSecrets(helixSessionID, toolName)
+		toolName = store.RedactEphemeralSecretsForSessions(toolName, helixSessionID, sessionID)
 		syncMsg.Data["content"] = content
 		syncMsg.Data["tool_name"] = toolName
 		targetInteraction := sctx.interaction
@@ -1616,12 +1617,10 @@ func (apiServer *HelixAPIServer) handleMessageAdded(sessionID string, syncMsg *t
 	return nil
 }
 
+var consumeSecretToolPattern = regexp.MustCompile(`(?i)(^|[^a-z0-9]|_)consume_secret($|[^a-z0-9])`)
+
 func isConsumeSecretToolName(toolName string) bool {
-	lower := strings.ToLower(strings.TrimSpace(toolName))
-	return lower == "consume_secret" ||
-		strings.HasSuffix(lower, "__consume_secret") ||
-		strings.HasSuffix(lower, "/consume_secret") ||
-		strings.HasSuffix(lower, ":consume_secret")
+	return consumeSecretToolPattern.MatchString(toolName)
 }
 
 func (apiServer *HelixAPIServer) recordCredential(orgID, _ string, token string) {

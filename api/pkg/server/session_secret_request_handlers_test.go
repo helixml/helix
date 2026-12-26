@@ -318,6 +318,9 @@ func TestSessionSecretRequestEndToEndMCPAndRedaction(t *testing.T) {
 	// while non-secret email is preserved; consume_secret tool names are explicitly detected.
 	require.True(t, isConsumeSecretToolName("consume_secret"))
 	require.True(t, isConsumeSecretToolName("mcp__helix-secrets__consume_secret"))
+	require.True(t, isConsumeSecretToolName("helix-secrets_consume_secret"))
+	require.True(t, isConsumeSecretToolName("helix-secrets.consume_secret"))
+	require.True(t, isConsumeSecretToolName("Run MCP tool `consume_secret` ssr_123"))
 	require.False(t, isConsumeSecretToolName("request_secret"))
 
 	rawEcho := store.RedactEphemeralSecrets(env.sessionA.ID, "Signed in karolis@helix.ml with "+trickyPassword)
@@ -325,11 +328,18 @@ func TestSessionSecretRequestEndToEndMCPAndRedaction(t *testing.T) {
 	require.NotContains(t, rawEcho, trickyPassword)
 	require.Contains(t, rawEcho, "<redacted>")
 
-	llmPayload, _ := json.Marshal(map[string]any{"tool_result": map[string]string{"password": trickyPassword, "email": "karolis@helix.ml"}})
-	scrubbedLLM := string(store.RedactEphemeralSecretsBytes(env.sessionA.ID, llmPayload))
-	require.NotContains(t, scrubbedLLM, "aaaa")
-	require.Contains(t, scrubbedLLM, "karolis@helix.ml")
-	require.Contains(t, scrubbedLLM, "<redacted>")
+	// Double-encoded LLM payload shape (actual handleConsumeSecret JSON output as a string inside tool_result)
+	llmPayload, _ := json.Marshal(map[string]any{
+		"max_tokens": 4096,
+		"messages": []map[string]any{
+			{"role": "user", "content": []map[string]any{{"type": "tool_result", "content": consumeRes.Content[0].(mcp.TextContent).Text}}},
+		},
+	})
+	scrubbedLLM := store.RedactEphemeralSecretsBytes(env.sessionA.ID, llmPayload)
+	require.True(t, json.Valid(scrubbedLLM))
+	require.NotContains(t, string(scrubbedLLM), "aaaa")
+	require.Contains(t, string(scrubbedLLM), "karolis@helix.ml")
+	require.Contains(t, string(scrubbedLLM), "<redacted>")
 }
 
 func TestSessionSecretRequestCrossTenantIDORAndCancel(t *testing.T) {
