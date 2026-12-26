@@ -13,6 +13,9 @@ import CollapsibleSystemPrefix, {
   splitSystemPrefix,
 } from "./CollapsibleSystemPrefix";
 import ChangedFilesCard from "./ChangedFilesCard";
+import SecretSubmissionMessage, {
+  parseSecretSubmissionMessage,
+} from "./SecretSubmissionMessage";
 import { parseMessageWithAttachments } from "../common/chatAttachments";
 import { workspaceReviewMessageCopyText } from "./workspaceReviewMessageParser";
 
@@ -395,6 +398,10 @@ export const Interaction: FC<InteractionProps> = ({
   // entire message and replaces the bubble.
   const isPureSystemMessage = !!systemPrefix && userMessageBody.length === 0;
   const workspaceReviewCopyText = workspaceReviewMessageCopyText(userMessageBody);
+  const secretSubmission = useMemo(
+    () => (systemPrefix ? null : parseSecretSubmissionMessage(userMessageBody)),
+    [systemPrefix, userMessageBody],
+  );
 
   const [isEditing, setIsEditing] = React.useState(false);
   const [editedMessage, setEditedMessage] = React.useState(userMessage || "");
@@ -528,36 +535,40 @@ export const Interaction: FC<InteractionProps> = ({
                   </Box>
                 </Tooltip>
               )}
-              <InteractionContainer
-                buttons={headerButtons}
-                background={true}
-                align="right"
-                border={true}
-                isAssistant={false}
-                messageRole="user"
-              >
-                <InteractionInference
-                  serverConfig={serverConfig}
-                  session={session}
-                  interaction={interaction}
-                  imageURLs={imageURLs}
-                  workspaceAttachments={displayData.workspaceAttachments}
-                  message={isEditing ? userMessage : userMessageBody}
-                  isFromAssistant={false}
-                  onFilterDocument={onFilterDocument}
-                  onRegenerate={onRegenerate}
-                  isEditing={isEditing}
-                  editedMessage={editedMessage}
-                  setEditedMessage={setEditedMessage}
-                  handleCancel={handleCancel}
-                  handleSave={handleSave}
-                  isLastInteraction={isLastInteraction}
-                  sessionSteps={sessionSteps}
-                  enableDebugCopy={false}
-                />
-              </InteractionContainer>
+              {secretSubmission && !isEditing ? (
+                <SecretSubmissionMessage submission={secretSubmission} />
+              ) : (
+                <InteractionContainer
+                  buttons={headerButtons}
+                  background={true}
+                  align="right"
+                  border={true}
+                  isAssistant={false}
+                  messageRole="user"
+                >
+                  <InteractionInference
+                    serverConfig={serverConfig}
+                    session={session}
+                    interaction={interaction}
+                    imageURLs={imageURLs}
+                    workspaceAttachments={displayData.workspaceAttachments}
+                    message={isEditing ? userMessage : userMessageBody}
+                    isFromAssistant={false}
+                    onFilterDocument={onFilterDocument}
+                    onRegenerate={onRegenerate}
+                    isEditing={isEditing}
+                    editedMessage={editedMessage}
+                    setEditedMessage={setEditedMessage}
+                    handleCancel={handleCancel}
+                    handleSave={handleSave}
+                    isLastInteraction={isLastInteraction}
+                    sessionSteps={sessionSteps}
+                    enableDebugCopy={false}
+                  />
+                </InteractionContainer>
+              )}
               {/* Edit button floating below and right-aligned, only for user messages, not editing, and message present */}
-              {!isEditing && userMessage && (
+              {!isEditing && userMessage && !secretSubmission && (
                 <Box
                   sx={{
                     width: "100%",

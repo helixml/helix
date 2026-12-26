@@ -6,6 +6,7 @@ import {
   ChevronDown,
   ChevronRight,
   Check,
+  Lock,
   MessageCircle,
   Minus,
   Terminal,
@@ -172,7 +173,22 @@ const extractCommand = (body: string) => {
   return firstLine || "";
 };
 
+const secretToolPattern = /(?:^|[:_./-])(request_secret|consume_secret)$/i;
+
 export const getToolCallPresentation = (toolName: string, body: string) => {
+  const secretMatch = toolName.trim().match(secretToolPattern);
+  if (secretMatch) {
+    const action = secretMatch[1].toLowerCase();
+    return {
+      kind: "secret" as const,
+      label:
+        action === "request_secret"
+          ? "Requested credentials securely"
+          : "Retrieved credentials securely",
+      preview: "",
+    };
+  }
+
   const toolMatch = toolName.match(commandToolPattern);
   const isTerminalResult = /(?:^|\n)Terminal:\s*/im.test(body);
   const bodyCommand = extractCommand(body);
@@ -341,6 +357,8 @@ export const CollapsibleToolCall: FC<CollapsibleToolCallProps> = ({
         >
           {presentation.kind === "question" ? (
             <MessageCircle size={14} strokeWidth={1.8} aria-hidden="true" />
+          ) : presentation.kind === "secret" ? (
+            <Lock size={14} strokeWidth={1.8} aria-hidden="true" />
           ) : presentation.kind === "command" ? (
             <Terminal size={14} strokeWidth={1.8} aria-hidden="true" />
           ) : (

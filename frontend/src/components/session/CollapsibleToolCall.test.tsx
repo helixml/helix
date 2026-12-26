@@ -65,6 +65,24 @@ describe('CollapsibleToolCall', () => {
     })
   })
 
+  it('presents helix-secrets tool calls with clean human-readable labels', () => {
+    expect(getToolCallPresentation('helix-secrets_request_secret', '')).toEqual({
+      kind: 'secret',
+      label: 'Requested credentials securely',
+      preview: '',
+    })
+    expect(getToolCallPresentation('helix-secrets_consume_secret', '')).toEqual({
+      kind: 'secret',
+      label: 'Retrieved credentials securely',
+      preview: '',
+    })
+    expect(getToolCallPresentation('mcp__helix-secrets__consume_secret', '')).toEqual({
+      kind: 'secret',
+      label: 'Retrieved credentials securely',
+      preview: '',
+    })
+  })
+
   it('marks disclosure growth so the chat keeps the header in place', () => {
     const { container } = render(
       <div data-session-scroll-container>
