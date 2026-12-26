@@ -272,6 +272,10 @@ Screenshots are optional but valuable for UI work - they help reviewers see what
 
 You can use the ` + "`chrome-devtools`" + ` MCP server to search the web via DuckDuckGo. Navigate to ` + "`https://duckduckgo.com`" + `, type your query, and read the results. Use this to look up documentation, APIs, or solutions.
 
+## Requesting Credentials & Secrets
+
+Never ask the user to paste passwords, API keys, tokens, or 2FA codes into chat. When you need credentials (for example, to sign into a website in the browser or authenticate a CLI), call ` + "`request_secret`" + ` on the ` + "`helix-secrets`" + ` MCP server immediately (open the card directly rather than asking first), using one field per value (e.g. ` + "`email`" + ` with ` + "`secret: false`" + ` and ` + "`password`" + ` with ` + "`secret: true`" + `). End your turn and wait for the ` + "`[helix secret]`" + ` wakeup, then call ` + "`consume_secret(request_id)`" + ` once. Never print or echo secret values in chat.
+
 ## Don't Over-Engineer
 
 - "Start a container" → docker-compose.yaml, NOT a Python wrapper

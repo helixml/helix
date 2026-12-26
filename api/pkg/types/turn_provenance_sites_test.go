@@ -63,6 +63,8 @@ var expectedSystemTurnSites = map[string][]string{
 	"server/helix_org_inproc.go:StartSession":                                    {"SystemTurnOrgActivation"},
 	"server/org_bot_instances.go:Create":                                         {"SystemTurnOrgBotInstanceMessage"},
 	"server/secret_intake_handlers.go:notifySecretIntakeSubmitted":               {"SystemTurnSecretIntakeSubmitted"},
+	"server/session_secret_request_handlers.go:notifySessionSecretRequestSubmitted": {"SystemTurnSecretRequestSubmitted"},
+	"server/session_secret_request_handlers.go:notifySessionSecretRequestCancelled": {"SystemTurnSecretRequestCancelled"},
 	"server/session_fork_handlers.go:forkSessionFromParent":                      {"SystemTurnForkHandoff", "SystemTurnSessionForked"},
 	"server/session_switch_agent_handlers.go:switchAgentInPlaceForNextTurn":      {"SystemTurnAgentSwitchHandoff", "SystemTurnAgentSwitched"},
 	"server/session_switch_agent_handlers.go:transitionSpecTaskToImplementation": {"SystemTurnImplementationPrompt"},

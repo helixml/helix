@@ -50,11 +50,13 @@ var sensitiveBodyPaths = []string{
 	"/organizations/*/sandboxes/*/commands",
 	"/organizations/*/sandboxes/*/files",
 
-	// Secret intake: the whole point of the form is collecting credentials.
+	// Secret intake & in-chat session secret requests: the whole point is collecting credentials.
 	"/projects/*/secret-intakes",
 	"/projects/*/secret-intakes/**",
 	"/connect/intake/redeem",
 	"/connect/intake/submit",
+	"/sessions/*/secret-requests",
+	"/sessions/*/secret-requests/**",
 
 	// Antigravity's refresh token and the sign-in code that exchanges for it
 	// (pasted as "code" or inside a callback URL) stay out of the log entirely.

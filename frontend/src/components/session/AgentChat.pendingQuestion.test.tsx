@@ -17,7 +17,7 @@ const pendingQuestion = {
     },
   ],
 };
-const { latestInteractions, newInference, pendingQuestionInteractions, sessionQueueEntries, promptHistory } = vi.hoisted(() => ({
+const { latestInteractions, newInference, pendingQuestionInteractions, sessionQueueEntries, promptHistory, secretRequests } = vi.hoisted(() => ({
   promptHistory: { current: { hasHistory: false, historySettled: true } },
   latestInteractions: {
     current: {
@@ -28,6 +28,7 @@ const { latestInteractions, newInference, pendingQuestionInteractions, sessionQu
   newInference: vi.fn(),
   pendingQuestionInteractions: { current: [] as TypesInteraction[] },
   sessionQueueEntries: { current: [] as Array<{ id: string }> },
+  secretRequests: { current: [] as Array<{ id: string; title: string; status: string; fields: Array<{ name: string; label: string; secret?: boolean }> }> },
 }));
 
 vi.mock("../../contexts/streaming", () => ({
@@ -68,6 +69,17 @@ vi.mock("../../services/sessionService", () => ({
 
 vi.mock("../../services/specTaskService", () => ({
   useRefreshSpecTaskStatus: () => vi.fn(),
+}));
+
+vi.mock("@tanstack/react-query", () => ({
+  useQueryClient: () => ({ invalidateQueries: vi.fn() }),
+}));
+
+vi.mock("../../services/sessionSecretRequestService", () => ({
+  sessionSecretRequestsQueryKey: (sessionId: string) => ["sessionSecretRequests", sessionId],
+  useSessionSecretRequests: () => ({ data: { data: { requests: secretRequests.current } } }),
+  useSubmitSessionSecretRequest: () => ({ mutate: vi.fn(), reset: vi.fn(), isPending: false }),
+  useCancelSessionSecretRequest: () => ({ mutate: vi.fn(), isPending: false }),
 }));
 
 vi.mock("../common/RobustPromptInput", () => ({
@@ -129,6 +141,7 @@ describe("AgentChat pending question placement", () => {
     newInference.mockResolvedValue(undefined);
     sessionQueueEntries.current = [];
     promptHistory.current = { hasHistory: false, historySettled: true };
+    secretRequests.current = [];
     pendingQuestionInteractions.current = [{
       id: "interaction-old",
       state: TypesInteractionState.InteractionStateWaiting,
@@ -498,5 +511,47 @@ describe("AgentChat action card collapse", () => {
     fireEvent.click(screen.getByTestId("composer"));
 
     expect(screen.getByTestId("beside-chat")).toHaveAttribute("data-expanded", "false");
+  });
+
+  it("renders active pending secret request cards and hides consumed ones", () => {
+    secretRequests.current = [
+      {
+        id: "ssr_active",
+        title: "LinkedIn sign-in",
+        status: "pending",
+        fields: [
+          { name: "email", label: "Email", secret: false },
+          { name: "password", label: "Password", secret: true },
+        ],
+      },
+      {
+        id: "ssr_done",
+        title: "Old token",
+        status: "consumed",
+        fields: [{ name: "token", label: "Token", secret: true }],
+      },
+    ];
+    render(<AgentChat sessionId="session-1" />);
+
+    expect(screen.getByText("LinkedIn sign-in")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Save securely/i })).toBeInTheDocument();
+    expect(screen.queryByText("Old token")).not.toBeInTheDocument();
+  });
+
+  it("suppresses the welcome screen when an active secret request arrives on an empty minimal chat", () => {
+    latestInteractions.current = { totalCount: 0, interactions: [] };
+    secretRequests.current = [
+      {
+        id: "ssr_welcome",
+        title: "LinkedIn sign-in",
+        status: "pending",
+        fields: [{ name: "password", label: "Password", secret: true }],
+      },
+    ];
+
+    render(<AgentChat sessionId="session-1" minimal />);
+
+    expect(screen.queryByText("What would you like to know?")).not.toBeInTheDocument();
+    expect(screen.getByText("LinkedIn sign-in")).toBeInTheDocument();
   });
 });

@@ -47,6 +47,8 @@ const (
 	SystemTurnCIStatus                 SystemTurnKind = "ci_status"
 	SystemTurnReviewComment            SystemTurnKind = "review_comment"
 	SystemTurnSecretIntakeSubmitted    SystemTurnKind = "secret_intake_submitted"
+	SystemTurnSecretRequestSubmitted   SystemTurnKind = "secret_request_submitted"
+	SystemTurnSecretRequestCancelled   SystemTurnKind = "secret_request_cancelled"
 	SystemTurnSessionForked            SystemTurnKind = "session_forked"
 	SystemTurnForkHandoff              SystemTurnKind = "fork_handoff"
 	SystemTurnAgentSwitched            SystemTurnKind = "agent_switched"

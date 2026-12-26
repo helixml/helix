@@ -31,6 +31,7 @@ import (
 type PostgresStore struct {
 	cfg config.Store
 	*SecretIntakePersistence
+	*SessionSecretRequestPersistence
 
 	gdb    *gorm.DB
 	pubsub pubsub.PubSub
@@ -77,11 +78,12 @@ func NewPostgresStore(
 	}
 
 	store := &PostgresStore{
-		cfg:                     cfg,
-		gdb:                     gormDB,
-		pubsub:                  pubsub,
-		Store:                   orgstore.New(gormDB),
-		SecretIntakePersistence: NewSecretIntakePersistence(gormDB),
+		cfg:                             cfg,
+		gdb:                             gormDB,
+		pubsub:                          pubsub,
+		Store:                           orgstore.New(gormDB),
+		SecretIntakePersistence:         NewSecretIntakePersistence(gormDB),
+		SessionSecretRequestPersistence: NewSessionSecretRequestPersistence(gormDB),
 	}
 
 	if cfg.AutoMigrate {
@@ -287,6 +289,7 @@ func (s *PostgresStore) runMigrations() error {
 		&types.Artifact{},
 		&types.ArtifactVersion{},
 		&types.SecretIntake{},
+		&types.SessionSecretRequest{},
 		&types.WebhookEndpoint{},
 		&types.WebhookEvent{},
 		&types.WebhookDelivery{},

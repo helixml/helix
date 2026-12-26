@@ -59,11 +59,19 @@ const (
 	// MCPServerHelixViz serves html_render (inline visualizations). Every
 	// instance keeps it: it only writes a page into the instance's own chat.
 	MCPServerHelixViz = "helix-viz"
+	// MCPServerHelixSecrets serves request_secret and consume_secret (inline
+	// encrypted credential cards). Every instance keeps it: it only operates on
+	// the instance's own session.
+	MCPServerHelixSecrets = "helix-secrets"
 )
 
 // MCPBackendVisualization is the MCP gateway backend behind MCPServerHelixViz
 // (/api/v1/mcp/visualization).
 const MCPBackendVisualization = "visualization"
+
+// MCPBackendSecrets is the MCP gateway backend behind MCPServerHelixSecrets
+// (/api/v1/mcp/secrets).
+const MCPBackendSecrets = "secrets"
 
 // BotInstanceProfile configures the sessions an org bot starts as instances.
 // Instances are minimal by default: a browser and the bot's own instructions,

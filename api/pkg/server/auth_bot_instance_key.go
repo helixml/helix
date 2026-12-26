@@ -121,9 +121,9 @@ func (auth *authMiddleware) botInstanceMCPAllows(ctx context.Context, sessionID,
 	if server == "helix-org" {
 		return true
 	}
-	// Every instance keeps helix-viz; it only writes into its own chat, so the
-	// request must name the key's session explicitly.
-	if server == types.MCPBackendVisualization {
+	// Every instance keeps helix-viz and helix-secrets; each only acts on its
+	// own chat/session, so the request must name the key's session explicitly.
+	if server == types.MCPBackendVisualization || server == types.MCPBackendSecrets {
 		return querySessionID == sessionID
 	}
 	session, err := auth.store.GetSession(ctx, sessionID)

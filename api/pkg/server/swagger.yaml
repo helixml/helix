@@ -3482,6 +3482,54 @@ definitions:
         description: '"absent", "running", "starting"'
         type: string
     type: object
+  server.SessionSecretRequestListResponse:
+    properties:
+      requests:
+        items:
+          $ref: '#/definitions/server.SessionSecretRequestView'
+        type: array
+    type: object
+  server.SessionSecretRequestView:
+    properties:
+      consumed_at:
+        type: string
+      created_at:
+        type: string
+      expires_at:
+        type: string
+      fields:
+        items:
+          $ref: '#/definitions/types.SessionSecretField'
+        type: array
+      id:
+        type: string
+      reason:
+        type: string
+      session_id:
+        type: string
+      status:
+        type: string
+      submitted_at:
+        type: string
+      title:
+        type: string
+      url:
+        type: string
+      values_expires_at:
+        type: string
+    type: object
+  server.SessionSecretSubmitRequest:
+    properties:
+      ttl_seconds:
+        description: |-
+          TTLSeconds optionally overrides how long submitted values remain
+          consumable before automatic expiry (60..86400 seconds; default 900 = 15m).
+        type: integer
+      values:
+        additionalProperties:
+          type: string
+        type: object
+    type: object
   server.SessionTOCEntry:
     properties:
       created:
@@ -4041,24 +4089,24 @@ definitions:
     - FieldSlackChannel
   transport.Kind:
     enum:
-    - local
-    - helix_events
+    - github
     - webhook
-    - cron
+    - local
     - gitlab
+    - cron
     - email
     - slack
-    - github
+    - helix_events
     type: string
     x-enum-varnames:
-    - KindLocal
-    - KindHelixEvents
+    - KindGitHub
     - KindWebhook
-    - KindCron
+    - KindLocal
     - KindGitLab
+    - KindCron
     - KindEmail
     - KindSlack
-    - KindGitHub
+    - KindHelixEvents
   transport.ResolvedActivation:
     properties:
       address:
@@ -4522,7 +4570,11 @@ definitions:
           (keyboard, mouse, clipboard). Off for public embeds; set for an operator
           that embeds a tenant's own agent for that tenant. Ignored on other types.
         type: boolean
+      id:
+        type: string
       key:
+        type: string
+      key_prefix:
         type: string
       name:
         type: string
@@ -12779,6 +12831,21 @@ definitions:
       summary:
         $ref: '#/definitions/types.SessionResourceSummary'
     type: object
+  types.SessionSecretField:
+    properties:
+      autocomplete:
+        type: string
+      label:
+        type: string
+      name:
+        type: string
+      optional:
+        type: boolean
+      placeholder:
+        type: string
+      secret:
+        type: boolean
+    type: object
   types.SessionSummary:
     properties:
       app_id:
@@ -14662,6 +14729,8 @@ definitions:
     - ci_status
     - review_comment
     - secret_intake_submitted
+    - secret_request_submitted
+    - secret_request_cancelled
     - session_forked
     - fork_handoff
     - agent_switched
@@ -14698,6 +14767,8 @@ definitions:
     - SystemTurnCIStatus
     - SystemTurnReviewComment
     - SystemTurnSecretIntakeSubmitted
+    - SystemTurnSecretRequestSubmitted
+    - SystemTurnSecretRequestCancelled
     - SystemTurnSessionForked
     - SystemTurnForkHandoff
     - SystemTurnAgentSwitched
@@ -19218,9 +19289,9 @@ paths:
       - Antigravity
   /api/v1/api_keys:
     delete:
-      description: Delete an API key
+      description: Delete an API key by its ID or secret
       parameters:
-      - description: API key to delete
+      - description: API key ID or secret to delete
         in: query
         name: key
         required: true
@@ -31119,6 +31190,118 @@ paths:
       security:
       - ApiKeyAuth: []
       summary: Search session interactions
+      tags:
+      - Sessions
+  /api/v1/sessions/{id}/secret-requests:
+    get:
+      description: Lists pending and recent secure credential requests for a session
+        (metadata only; values are never returned).
+      parameters:
+      - description: Session ID
+        in: path
+        name: id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/server.SessionSecretRequestListResponse'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/system.HTTPError'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/system.HTTPError'
+      security:
+      - ApiKeyAuth: []
+      summary: List session secret requests
+      tags:
+      - Sessions
+  /api/v1/sessions/{id}/secret-requests/{request_id}/cancel:
+    post:
+      description: Cancels a pending secret request and notifies the session's agent.
+      parameters:
+      - description: Session ID
+        in: path
+        name: id
+        required: true
+        type: string
+      - description: Secret Request ID
+        in: path
+        name: request_id
+        required: true
+        type: string
+      responses:
+        "204":
+          description: No Content
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/system.HTTPError'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/system.HTTPError'
+        "409":
+          description: Conflict
+          schema:
+            $ref: '#/definitions/system.HTTPError'
+      security:
+      - ApiKeyAuth: []
+      summary: Cancel session secret request
+      tags:
+      - Sessions
+  /api/v1/sessions/{id}/secret-requests/{request_id}/submit:
+    post:
+      consumes:
+      - application/json
+      description: Encrypts and stores submitted credential values for one-time retrieval
+        by the session's agent, then wakes the agent. Values are never written to
+        chat history or audit logs.
+      parameters:
+      - description: Session ID
+        in: path
+        name: id
+        required: true
+        type: string
+      - description: Secret Request ID
+        in: path
+        name: request_id
+        required: true
+        type: string
+      - description: Submitted field values
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/server.SessionSecretSubmitRequest'
+      responses:
+        "204":
+          description: No Content
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/system.HTTPError'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/system.HTTPError'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/system.HTTPError'
+        "409":
+          description: Conflict
+          schema:
+            $ref: '#/definitions/system.HTTPError'
+      security:
+      - ApiKeyAuth: []
+      summary: Submit session secret request values
       tags:
       - Sessions
   /api/v1/sessions/{id}/step-info:
