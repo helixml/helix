@@ -92,4 +92,18 @@ func TestEphemeralSecretRedactorHandlesDoubleEncodedJSONAndPreservesJSONB(t *tes
 	require.True(t, json.Valid(globalScrubbed))
 	require.NotContains(t, string(globalScrubbed), "ss1234")
 	require.NotContains(t, string(globalScrubbed), `"99"`)
+
+	// Leading JSON followed by trailing text or JSONL must NOT truncate trailing content
+	// and must still scrub secrets on subsequent lines.
+	mixed := `{"p":"pa&ss1234"}` + "\nIMPORTANT trailing"
+	redactedMixed := RedactEphemeralSecrets("ses_parent", mixed)
+	require.Contains(t, redactedMixed, "IMPORTANT trailing")
+	require.NotContains(t, redactedMixed, "ss1234")
+	require.Contains(t, redactedMixed, "<redacted>")
+
+	jsonl := `{"a":1}` + "\n" + `{"p":"pa&ss1234"}`
+	redactedJSONL := string(RedactEphemeralSecretsBytes("ses_parent", []byte(jsonl)))
+	require.Contains(t, redactedJSONL, `{"a":1}`)
+	require.NotContains(t, redactedJSONL, "ss1234")
+	require.Contains(t, redactedJSONL, "<redacted>")
 }

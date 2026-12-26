@@ -1318,8 +1318,13 @@ func (apiServer *HelixAPIServer) handleMessageAdded(sessionID string, syncMsg *t
 		}
 		toolName = apiServer.redactCredentials(helixSession.OrganizationID, toolName)
 		toolName = store.RedactEphemeralSecretsForSessions(toolName, helixSessionID, sessionID)
+		toolCallName = apiServer.redactCredentials(helixSession.OrganizationID, toolCallName)
+		toolCallName = store.RedactEphemeralSecretsForSessions(toolCallName, helixSessionID, sessionID)
 		syncMsg.Data["content"] = content
 		syncMsg.Data["tool_name"] = toolName
+		if toolCallName != "" {
+			syncMsg.Data["tool_call_name"] = toolCallName
+		}
 		targetInteraction := sctx.interaction
 
 		if targetInteraction != nil {

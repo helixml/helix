@@ -3,6 +3,7 @@ package store
 import (
 	"bytes"
 	"encoding/json"
+	"io"
 	"strings"
 	"sync"
 	"time"
@@ -191,6 +192,11 @@ func decodeJSONWithNumbers(raw []byte) (any, bool) {
 	dec.UseNumber()
 	var root any
 	if err := dec.Decode(&root); err != nil {
+		return nil, false
+	}
+	// Require EOF so mixed text ("{...}\ntrailing prose") or JSONL streams fall
+	// back to full-string redaction instead of silently truncating trailing data.
+	if _, err := dec.Token(); err != io.EOF {
 		return nil, false
 	}
 	return root, true
