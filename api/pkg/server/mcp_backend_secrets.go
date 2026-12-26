@@ -49,8 +49,9 @@ func NewSecretsMCPBackend(s store.Store, svc sessionSecretService, authorize Ses
 	)
 
 	requestSecretTool := mcp.NewTool("request_secret",
-		mcp.WithDescription("Open a secure inline card in the user's chat to collect credentials (such as a username + password, API token, or 2FA code) without ever typing secrets into chat history. "+
-			"Provide `fields` for multi-field sign-in forms (e.g. email/username with secret=false and password with secret=true). "+
+		mcp.WithDescription("Ask the user for credentials in a private inline card (one value per single-line input; never combine values in one). "+
+			"Open it directly instead of offering or asking the user to paste passwords, tokens, API keys, or 2FA codes into chat. "+
+			"For sign-in forms, pass `fields` with non-secret username/email (secret=false) and masked password (secret=true), plus `url` for the sign-in link. "+
 			"Returns immediately with `request_id` and status `pending`; end your turn and wait for the `[helix secret]` wakeup message, then call `consume_secret(request_id)` once."),
 		mcp.WithString("label", mcp.Required(),
 			mcp.Description("Card heading shown to the user, e.g. 'LinkedIn sign-in' or 'Stripe API key'.")),

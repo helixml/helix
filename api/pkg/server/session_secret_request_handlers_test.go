@@ -516,4 +516,44 @@ func TestSessionSecretRequestRejectsDefaultKeyAndPreservesOnDecryptFailure(t *te
 	require.NoError(t, err)
 	require.Equal(t, "test-tok-aaaa", vals["token"])
 	require.Empty(t, rawEncryptedColumn(t, env.db, item.ID))
+
+	// 3. Custom ttl_seconds validation (rejects <60s and >24h, honours valid 1h TTL)
+	ttlItem, err := env.srv.createSessionSecretRequest(t.Context(), env.sessionA, "TTL test", "Reason", "", []types.SessionSecretField{
+		{Name: "token", Label: "Token", Secret: true},
+	})
+	require.NoError(t, err)
+
+	tooShort := httptest.NewRecorder()
+	env.srv.submitSessionSecretRequestHTTP(tooShort, sessionSecretHTTPReq(
+		http.MethodPost,
+		"/api/v1/sessions/"+env.sessionA.ID+"/secret-requests/"+ttlItem.ID+"/submit",
+		`{"values":{"token":"test-tok-aaaa"},"ttl_seconds":30}`,
+		env.ownerA,
+		map[string]string{"id": env.sessionA.ID, "request_id": ttlItem.ID},
+	))
+	require.Equal(t, http.StatusBadRequest, tooShort.Code)
+
+	tooLong := httptest.NewRecorder()
+	env.srv.submitSessionSecretRequestHTTP(tooLong, sessionSecretHTTPReq(
+		http.MethodPost,
+		"/api/v1/sessions/"+env.sessionA.ID+"/secret-requests/"+ttlItem.ID+"/submit",
+		`{"values":{"token":"test-tok-aaaa"},"ttl_seconds":100000}`,
+		env.ownerA,
+		map[string]string{"id": env.sessionA.ID, "request_id": ttlItem.ID},
+	))
+	require.Equal(t, http.StatusBadRequest, tooLong.Code)
+
+	before := time.Now().UTC()
+	validTTL := httptest.NewRecorder()
+	env.srv.submitSessionSecretRequestHTTP(validTTL, sessionSecretHTTPReq(
+		http.MethodPost,
+		"/api/v1/sessions/"+env.sessionA.ID+"/secret-requests/"+ttlItem.ID+"/submit",
+		`{"values":{"token":"test-tok-aaaa"},"ttl_seconds":3600}`,
+		env.ownerA,
+		map[string]string{"id": env.sessionA.ID, "request_id": ttlItem.ID},
+	))
+	require.Equal(t, http.StatusNoContent, validTTL.Code)
+	savedTTL, err := env.srv.Store.GetSessionSecretRequest(t.Context(), env.sessionA.ID, ttlItem.ID)
+	require.NoError(t, err)
+	require.WithinDuration(t, before.Add(time.Hour), savedTTL.ValuesExpiresAt, 5*time.Second)
 }

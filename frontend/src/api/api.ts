@@ -2279,6 +2279,11 @@ export interface ServerSessionSecretRequestView {
 }
 
 export interface ServerSessionSecretSubmitRequest {
+  /**
+   * TTLSeconds optionally overrides how long submitted values remain
+   * consumable before automatic expiry (60..86400 seconds; default 900 = 15m).
+   */
+  ttl_seconds?: number;
   values?: Record<string, string>;
 }
 
@@ -2645,14 +2650,14 @@ export enum TransportFieldType {
 }
 
 export enum TransportKind {
+  KindGitHub = "github",
   KindWebhook = "webhook",
-  KindHelixEvents = "helix_events",
-  KindSlack = "slack",
   KindLocal = "local",
   KindGitLab = "gitlab",
   KindCron = "cron",
   KindEmail = "email",
-  KindGitHub = "github",
+  KindSlack = "slack",
+  KindHelixEvents = "helix_events",
 }
 
 export interface TransportResolvedActivation {

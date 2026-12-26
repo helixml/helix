@@ -19,9 +19,11 @@ import (
 )
 
 const (
-	sessionSecretPendingTTL = 30 * time.Minute
-	sessionSecretValuesTTL  = 15 * time.Minute
-	sessionSecretMaxBody    = 262144 // 256 KiB: covers up to 8 x 4 KiB fields plus JSON escaping overhead.
+	sessionSecretPendingTTL   = 30 * time.Minute
+	sessionSecretValuesTTL    = 15 * time.Minute
+	sessionSecretMinValuesTTL = 1 * time.Minute
+	sessionSecretMaxValuesTTL = 24 * time.Hour
+	sessionSecretMaxBody      = 262144 // 256 KiB: covers up to 8 x 4 KiB fields plus JSON escaping overhead.
 )
 
 // sessionSecretAutocomplete deliberately excludes "current-password" so
@@ -60,6 +62,20 @@ type SessionSecretRequestListResponse struct {
 // This route is on the auditlog sensitive-body denylist.
 type SessionSecretSubmitRequest struct {
 	Values map[string]string `json:"values"`
+	// TTLSeconds optionally overrides how long submitted values remain
+	// consumable before automatic expiry (60..86400 seconds; default 900 = 15m).
+	TTLSeconds int `json:"ttl_seconds,omitempty"`
+}
+
+func resolveSessionSecretValuesTTL(ttlSeconds int) (time.Duration, error) {
+	if ttlSeconds == 0 {
+		return sessionSecretValuesTTL, nil
+	}
+	d := time.Duration(ttlSeconds) * time.Second
+	if d < sessionSecretMinValuesTTL || d > sessionSecretMaxValuesTTL {
+		return 0, errors.New("ttl_seconds must be between 60 and 86400")
+	}
+	return d, nil
 }
 
 func effectiveSessionSecretStatus(item *types.SessionSecretRequest, now time.Time) string {
@@ -368,6 +384,11 @@ func (s *HelixAPIServer) submitSessionSecretRequestHTTP(w http.ResponseWriter, r
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
+	valuesTTL, err := resolveSessionSecretValuesTTL(body.TTLSeconds)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
 	key, err := s.sessionSecretEncryptionKey()
 	if err != nil {
 		http.Error(w, "server encryption key unavailable", http.StatusServiceUnavailable)
@@ -383,7 +404,7 @@ func (s *HelixAPIServer) submitSessionSecretRequestHTTP(w http.ResponseWriter, r
 		http.Error(w, "failed to encrypt submission", http.StatusInternalServerError)
 		return
 	}
-	saved, err := s.Store.SubmitSessionSecretRequest(ctx, session.ID, item.ID, cipher, now, now.Add(sessionSecretValuesTTL))
+	saved, err := s.Store.SubmitSessionSecretRequest(ctx, session.ID, item.ID, cipher, now, now.Add(valuesTTL))
 	if err != nil {
 		http.Error(w, "failed to save submission", http.StatusInternalServerError)
 		return

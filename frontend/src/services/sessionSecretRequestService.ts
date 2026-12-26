@@ -31,15 +31,18 @@ export function useSubmitSessionSecretRequest() {
       sessionId,
       requestId,
       values,
+      ttlSeconds,
     }: {
       sessionId: string;
       requestId: string;
       values: Record<string, string>;
+      ttlSeconds?: number;
     }) =>
       api
         .getApiClient()
         .v1SessionsSecretRequestsSubmitCreate(sessionId, requestId, {
           values,
+          ...(ttlSeconds ? { ttl_seconds: ttlSeconds } : {}),
         }),
     onSuccess: (_data, variables) => {
       void queryClient.invalidateQueries({

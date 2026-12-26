@@ -166,6 +166,10 @@ Screenshots are optional but valuable for UI tasks - save them in your task's sc
 
 You can use the ` + "`chrome-devtools`" + ` MCP server to search the web via DuckDuckGo. Navigate to ` + "`https://duckduckgo.com`" + `, type your query, and read the results. Use this to look up documentation, APIs, or solutions.
 
+## Requesting Credentials & Secrets
+
+Never ask the user to paste passwords, API keys, tokens, or 2FA codes into chat. Call ` + "`request_secret`" + ` on the ` + "`helix-secrets`" + ` MCP server directly with one field per value (e.g. ` + "`email`" + ` with ` + "`secret: false`" + ` and ` + "`password`" + ` with ` + "`secret: true`" + `), end your turn to wait for the ` + "`[helix secret]`" + ` wakeup, then call ` + "`consume_secret(request_id)`" + ` once. Never echo secret values in chat.
+
 ## Startup Script
 
 The project startup script (installs deps, starts dev servers) runs automatically at session start:

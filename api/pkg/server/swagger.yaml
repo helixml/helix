@@ -3520,6 +3520,11 @@ definitions:
     type: object
   server.SessionSecretSubmitRequest:
     properties:
+      ttl_seconds:
+        description: |-
+          TTLSeconds optionally overrides how long submitted values remain
+          consumable before automatic expiry (60..86400 seconds; default 900 = 15m).
+        type: integer
       values:
         additionalProperties:
           type: string
@@ -4084,24 +4089,24 @@ definitions:
     - FieldSlackChannel
   transport.Kind:
     enum:
+    - github
     - webhook
-    - helix_events
-    - slack
     - local
     - gitlab
     - cron
     - email
-    - github
+    - slack
+    - helix_events
     type: string
     x-enum-varnames:
+    - KindGitHub
     - KindWebhook
-    - KindHelixEvents
-    - KindSlack
     - KindLocal
     - KindGitLab
     - KindCron
     - KindEmail
-    - KindGitHub
+    - KindSlack
+    - KindHelixEvents
   transport.ResolvedActivation:
     properties:
       address:

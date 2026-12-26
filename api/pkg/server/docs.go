@@ -31917,6 +31917,10 @@ const docTemplate = `{
         "server.SessionSecretSubmitRequest": {
             "type": "object",
             "properties": {
+                "ttl_seconds": {
+                    "description": "TTLSeconds optionally overrides how long submitted values remain\nconsumable before automatic expiry (60..86400 seconds; default 900 = 15m).",
+                    "type": "integer"
+                },
                 "values": {
                     "type": "object",
                     "additionalProperties": {
@@ -32684,24 +32688,24 @@ const docTemplate = `{
         "transport.Kind": {
             "type": "string",
             "enum": [
+                "github",
                 "webhook",
-                "helix_events",
-                "slack",
                 "local",
                 "gitlab",
                 "cron",
                 "email",
-                "github"
+                "slack",
+                "helix_events"
             ],
             "x-enum-varnames": [
+                "KindGitHub",
                 "KindWebhook",
-                "KindHelixEvents",
-                "KindSlack",
                 "KindLocal",
                 "KindGitLab",
                 "KindCron",
                 "KindEmail",
-                "KindGitHub"
+                "KindSlack",
+                "KindHelixEvents"
             ]
         },
         "transport.ResolvedActivation": {

@@ -102,6 +102,8 @@ describe("PendingSecretRequestCard", () => {
     fireEvent.change(passwordInput, { target: { value: "test-pass-aaaa" } });
     expect(submitBtn).toBeEnabled();
 
+    // Select 1h TTL pill
+    fireEvent.click(screen.getByRole("button", { name: "1h" }));
     fireEvent.click(submitBtn);
 
     expect(submitMutate).toHaveBeenCalledWith(
@@ -112,6 +114,7 @@ describe("PendingSecretRequestCard", () => {
           email: "karolis@helix.ml",
           password: "test-pass-aaaa",
         },
+        ttlSeconds: 3600,
       },
       expect.any(Object),
     );
@@ -152,6 +155,7 @@ describe("PendingSecretRequestCard", () => {
         sessionId: "ses_1",
         requestId: "ssr_2",
         values: { token: "test-tok-aaaa" },
+        ttlSeconds: 900,
       },
       expect.any(Object),
     );
