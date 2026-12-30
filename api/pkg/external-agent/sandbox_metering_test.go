@@ -320,6 +320,44 @@ func TestBuildMountsUsesContainerEngineStorageForRuntime(t *testing.T) {
 
 	mainBot := &types.DesktopAgent{SessionID: "ses_main", OrgWorkerID: "b-broker"}
 	require.Empty(t, mountSourceForDestination(executor.buildMounts(mainBot, "/workspace/ses_main", "ubuntu", false), "/opt/helix/agent-cache"))
+	require.Empty(t, mountSourceForDestination(executor.buildMounts(mainBot, "/workspace/ses_main", "ubuntu", false), containerSharedCacheDir))
+}
+
+func TestOrgSharedCacheMountAndEnv(t *testing.T) {
+	executor := newTestExecutor(nil)
+
+	t.Run("non-bot org agent mounts per-org cache and sets cache env", func(t *testing.T) {
+		agent := &types.DesktopAgent{SessionID: "ses_1", OrganizationID: "org_01abc"}
+		for _, containerType := range []string{"headless", "ubuntu"} {
+			mounts := executor.buildMounts(agent, "/workspace/ses_1", containerType, false)
+			require.Equal(t, "/data/org-cache/org_01abc", mountSourceForDestination(mounts, containerSharedCacheDir), containerType)
+
+			env := executor.buildEnvVars(agent, "/workspace/ses_1", containerType)
+			require.Contains(t, env, "HELIX_SHARED_CACHE=/opt/helix/cache", containerType)
+			require.Contains(t, env, "PLAYWRIGHT_BROWSERS_PATH=/opt/helix/cache/ms-playwright", containerType)
+			require.Contains(t, env, "PNPM_STORE_DIR=/opt/helix/cache/pnpm", containerType)
+			require.Contains(t, env, "UV_CACHE_DIR=/opt/helix/cache/uv", containerType)
+			require.Contains(t, env, "UV_LINK_MODE=hardlink", containerType)
+			require.Contains(t, env, "GOMODCACHE=/opt/helix/cache/go/pkg/mod", containerType)
+		}
+	})
+
+	t.Run("org bot does not mount or export shared cache", func(t *testing.T) {
+		bot := &types.DesktopAgent{SessionID: "ses_bot", OrganizationID: "org_01abc", OrgWorkerID: "b-broker"}
+		require.Empty(t, mountSourceForDestination(executor.buildMounts(bot, "/workspace/ses_bot", "ubuntu", false), containerSharedCacheDir))
+		env := executor.buildEnvVars(bot, "/workspace/ses_bot", "ubuntu")
+		require.Equal(t, 0, countEnvKey(env, "HELIX_SHARED_CACHE"))
+		require.Equal(t, 0, countEnvKey(env, "PLAYWRIGHT_BROWSERS_PATH"))
+	})
+
+	t.Run("missing or invalid org id skips shared cache", func(t *testing.T) {
+		for _, badOrg := range []string{"", "../other", "org/sub", "org with space"} {
+			agent := &types.DesktopAgent{SessionID: "ses_bad", OrganizationID: badOrg}
+			require.Empty(t, mountSourceForDestination(executor.buildMounts(agent, "/workspace/ses_bad", "headless", false), containerSharedCacheDir), badOrg)
+			env := executor.buildEnvVars(agent, "/workspace/ses_bad", "headless")
+			require.Equal(t, 0, countEnvKey(env, "HELIX_SHARED_CACHE"), badOrg)
+		}
+	})
 }
 
 func mountSourceForDestination(mounts []hydra.MountConfig, destination string) string {

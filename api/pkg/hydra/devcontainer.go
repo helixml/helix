@@ -1070,9 +1070,9 @@ func prepareMountSources(req *CreateDevContainerRequest) error {
 			log.Debug().Str("path", m.Source).Msg("Ensured mount source directory exists")
 			continue
 		}
-		if m.Destination == instanceAgentCacheDir && !m.ReadOnly {
+		if (m.Destination == instanceAgentCacheDir || m.Destination == instanceSharedCacheDir) && !m.ReadOnly {
 			if err := prepareAgentCacheMount(m.Source); err != nil {
-				return fmt.Errorf("prepare agent cache mount %s: %w", m.Source, err)
+				return fmt.Errorf("prepare cache mount %s: %w", m.Source, err)
 			}
 			continue
 		}
