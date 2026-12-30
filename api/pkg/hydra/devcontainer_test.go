@@ -376,6 +376,23 @@ func TestPrepareMountSourcesMakesAgentCacheWritableByDesktopUser(t *testing.T) {
 		require.Equal(t, leaf.Mode, after.Mode)
 	})
 
+	t.Run("shared org cache mount is prepared for desktop user", func(t *testing.T) {
+		path := rootlessMountTestPath(t, "data", "org-cache", "org_01test")
+		oldUmask := unix.Umask(0o077)
+		err := prepareMountSources(&CreateDevContainerRequest{
+			Mounts: []MountConfig{{Source: path, Destination: instanceSharedCacheDir}},
+		})
+		unix.Umask(oldUmask)
+		require.NoError(t, err)
+
+		uid, gid := fileOwnership(t, path)
+		require.Equal(t, uint32(instanceUID), uid)
+		require.Equal(t, uint32(instanceUID), gid)
+		info, err := os.Lstat(path)
+		require.NoError(t, err)
+		require.Equal(t, os.FileMode(0o755), info.Mode().Perm())
+	})
+
 	t.Run("symlinked source is refused", func(t *testing.T) {
 		target := rootlessMountTestPath(t, "target")
 		require.NoError(t, os.Mkdir(target, 0o700))

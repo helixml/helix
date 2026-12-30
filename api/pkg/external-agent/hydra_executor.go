@@ -47,6 +47,37 @@ const UndecryptableProjectSecretsEnv = "HELIX_UNDECRYPTABLE_PROJECT_SECRETS"
 // version, so a pinned release is downloaded once rather than once per session.
 const agentBinaryCacheDir = "/data/agent-cache"
 
+// orgSharedCacheBaseDir holds per-organization shared package and tool caches
+// on the sandbox host (/data/org-cache/<org_id>), mounted into non-Bot
+// containers at containerSharedCacheDir. Because it lives on the same /data
+// filesystem as /data/workspaces, hardlink-capable package stores (pnpm, uv)
+// deduplicate across concurrent workspaces even on ext4.
+const (
+	orgSharedCacheBaseDir   = "/data/org-cache"
+	containerSharedCacheDir = "/opt/helix/cache"
+)
+
+func isValidOrgCacheID(orgID string) bool {
+	if orgID == "" {
+		return false
+	}
+	for i := 0; i < len(orgID); i++ {
+		c := orgID[i]
+		isAlphaNum := (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')
+		if !isAlphaNum && c != '_' && c != '-' {
+			return false
+		}
+	}
+	return true
+}
+
+func orgSharedCacheSource(agent *types.DesktopAgent) string {
+	if agent == nil || agent.OrgWorkerID != "" || !isValidOrgCacheID(agent.OrganizationID) {
+		return ""
+	}
+	return filepath.Join(orgSharedCacheBaseDir, agent.OrganizationID)
+}
+
 // HydraExecutor implements the Executor interface using Hydra for dev container management.
 //
 // Architecture: Helix API -> Hydra -> Docker -> Dev Container
@@ -1911,6 +1942,17 @@ func (h *HydraExecutor) buildEnvVars(agent *types.DesktopAgent, containerType, w
 		}
 	}
 
+	if orgSharedCacheSource(agent) != "" {
+		env = append(env,
+			"HELIX_SHARED_CACHE="+containerSharedCacheDir,
+			"PLAYWRIGHT_BROWSERS_PATH="+containerSharedCacheDir+"/ms-playwright",
+			"PNPM_STORE_DIR="+containerSharedCacheDir+"/pnpm",
+			"UV_CACHE_DIR="+containerSharedCacheDir+"/uv",
+			"UV_LINK_MODE=hardlink",
+			"GOMODCACHE="+containerSharedCacheDir+"/go/pkg/mod",
+		)
+	}
+
 	// These come LAST so they can override defaults (e.g., use user's token instead of runner token)
 	hasUserAPIToken := false
 	for _, e := range agent.Env {
@@ -2054,6 +2096,13 @@ func (h *HydraExecutor) buildMounts(agent *types.DesktopAgent, workspaceDir stri
 		mounts = append(mounts, hydra.MountConfig{
 			Source:      agentBinaryCacheDir,
 			Destination: "/opt/helix/agent-cache",
+			ReadOnly:    false,
+		})
+	}
+	if cacheSrc := orgSharedCacheSource(agent); cacheSrc != "" {
+		mounts = append(mounts, hydra.MountConfig{
+			Source:      cacheSrc,
+			Destination: containerSharedCacheDir,
 			ReadOnly:    false,
 		})
 	}

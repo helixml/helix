@@ -25,7 +25,10 @@ const (
 	// admin-pinned agent binaries. A quota-home container gets its own copy on
 	// its disk instead of the host-wide shared cache.
 	instanceAgentCacheDir = "/opt/helix/agent-cache"
-	instanceUID           = 1000
+	// instanceSharedCacheDir is the per-org shared package/tool cache mounted
+	// from /data/org-cache/<org_id> into non-bot sandboxes.
+	instanceSharedCacheDir = "/opt/helix/cache"
+	instanceUID            = 1000
 )
 
 // instanceDisksBaseDir holds one directory per quota-home session: the ext4
