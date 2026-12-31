@@ -78,7 +78,7 @@ confirm "Proceed?"
 # Stop everything that holds a connection to the main database so DROP DATABASE
 # can take the lock. `stop`, never `down`/`up` — see the header comment.
 STOPPED_SERVICES=()
-for svc in api postgres-mcp; do
+for svc in api; do
   id="$(container_id "$svc")"
   if [[ -n "$id" && "$(docker inspect "$id" --format '{{.State.Running}}')" == "true" ]]; then
     STOPPED_SERVICES+=("$svc")

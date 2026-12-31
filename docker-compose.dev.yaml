@@ -124,7 +124,6 @@ services:
       - ./frontend/dist:/www:ro
     depends_on:
       - postgres
-      - postgres-mcp
       - chrome
     extra_hosts:
       - "host.docker.internal:host-gateway"
@@ -169,17 +168,6 @@ services:
       REGISTRY_STORAGE_DELETE_ENABLED: "true"
     volumes:
       - registry-data:/var/lib/registry
-
-  # Example/test MCP server
-  postgres-mcp:
-    logging: *default-logging
-    image: crystaldba/postgres-mcp:latest
-    restart: always
-    command: ["--access-mode=unrestricted", "--transport=sse"]
-    environment:
-      - DATABASE_URI=postgresql://postgres:${POSTGRES_ADMIN_PASSWORD-postgres}@postgres:5432/postgres
-    ports:
-      - 8000:8000
 
   # Kodit PostgreSQL database with VectorChord (kodit library connects to this directly)
   vectorchord-kodit:
