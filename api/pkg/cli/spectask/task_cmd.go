@@ -2,12 +2,14 @@ package spectask
 
 import (
 	"bytes"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
 	"net/url"
 	"os"
+	"path/filepath"
 	"sort"
 	"strings"
 	"time"
@@ -409,6 +411,16 @@ Examples:
 				return fmt.Errorf("one of --prompt or --prompt-file is required")
 			}
 
+			var inlineAttachments []types.SpecTaskInlineAttachment
+			var useInlineAttachments bool
+			if len(attachFiles) > 0 {
+				var attachErr error
+				inlineAttachments, useInlineAttachments, attachErr = loadInlineSpecTaskAttachments(attachFiles)
+				if attachErr != nil {
+					return attachErr
+				}
+			}
+
 			request := types.CreateTaskRequest{
 				ProjectID:      projectID,
 				Prompt:         taskPrompt,
@@ -418,6 +430,7 @@ Examples:
 				JustDoItMode:   justDoIt,
 				AutoStart:      autoStart,
 				SandboxRuntime: types.SandboxRuntime(runtime),
+				Attachments:    inlineAttachments,
 			}
 			request.ConfineAgentKey = confineAgentKey
 
@@ -426,7 +439,7 @@ Examples:
 				return fmt.Errorf("failed to create task: %w", err)
 			}
 
-			if len(attachFiles) > 0 {
+			if len(attachFiles) > 0 && !useInlineAttachments {
 				if err := uploadSpecTaskAttachments(getAPIURL(), getToken(), task.ID, attachFiles); err != nil {
 					return fmt.Errorf("task %s created but attachments failed: %w", task.ID, err)
 				}
@@ -459,6 +472,47 @@ Examples:
 	cmd.Flags().BoolVar(&autoStart, "auto-start", false, "Let the orchestrator start the task as soon as there is capacity")
 	cmd.Flags().BoolVarP(&quiet, "quiet", "q", false, "Only output the task ID")
 	return cmd
+}
+
+// loadInlineSpecTaskAttachments prepares local files to send inline with
+// POST /api/v1/spec-tasks/from-prompt so the server stores them while the task
+// is still in the non-dispatchable preparing state. Returns useInline=false
+// when the files exceed the inline JSON limits so callers fall back to the
+// multipart upload endpoint.
+func loadInlineSpecTaskAttachments(paths []string) ([]types.SpecTaskInlineAttachment, bool, error) {
+	if len(paths) > types.SpecTaskAttachmentMaxPerTask {
+		return nil, false, nil
+	}
+	var totalBytes int64
+	for _, p := range paths {
+		info, err := os.Stat(p)
+		if err != nil {
+			return nil, false, fmt.Errorf("failed to stat --attach %q: %w", p, err)
+		}
+		if info.IsDir() {
+			return nil, false, fmt.Errorf("--attach %q is a directory", p)
+		}
+		if info.Size() > types.SpecTaskAttachmentMaxBytes {
+			return nil, false, nil
+		}
+		totalBytes += info.Size()
+		if totalBytes > types.SpecTaskInlineAttachmentsMaxBytes {
+			return nil, false, nil
+		}
+	}
+
+	attachments := make([]types.SpecTaskInlineAttachment, 0, len(paths))
+	for _, p := range paths {
+		data, err := os.ReadFile(p)
+		if err != nil {
+			return nil, false, fmt.Errorf("failed to read --attach %q: %w", p, err)
+		}
+		attachments = append(attachments, types.SpecTaskInlineAttachment{
+			Name:          filepath.Base(p),
+			ContentBase64: base64.StdEncoding.EncodeToString(data),
+		})
+	}
+	return attachments, true, nil
 }
 
 func newUpdateCommand() *cobra.Command {
