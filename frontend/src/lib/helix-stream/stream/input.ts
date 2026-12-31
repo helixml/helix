@@ -254,6 +254,36 @@ export class StreamInput {
     }
 
     /**
+     * Press any modifier that `event` reports as held but that this viewer has
+     * not sent as down (e.g. after releaseAllKeys() while the user kept holding
+     * it). The modifier key event itself is skipped: it is forwarded as normal.
+     */
+    pressMissingModifiers(event: KeyboardEvent) {
+        const modifiers: Array<[boolean, string, string, string]> = [
+            [event.ctrlKey, "ControlLeft", "ControlRight", "Control"],
+            [event.shiftKey, "ShiftLeft", "ShiftRight", "Shift"],
+            [event.altKey, "AltLeft", "AltRight", "Alt"],
+            [event.metaKey, "MetaLeft", "MetaRight", "Meta"],
+        ]
+        for (const [active, left, right, key] of modifiers) {
+            if (!active || event.code === left || event.code === right) {
+                continue
+            }
+            const leftDown = new KeyboardEvent("keydown", { code: left, key, ctrlKey: event.ctrlKey, shiftKey: event.shiftKey, altKey: event.altKey, metaKey: event.metaKey })
+            const rightDown = new KeyboardEvent("keydown", { code: right, key, ctrlKey: event.ctrlKey, shiftKey: event.shiftKey, altKey: event.altKey, metaKey: event.metaKey })
+            if (this.isHeld(leftDown) || this.isHeld(rightDown)) {
+                continue
+            }
+            this.sendKeyEvent(true, leftDown)
+        }
+    }
+
+    private isHeld(event: KeyboardEvent): boolean {
+        const key = this.config.useEvdevCodes ? convertToEvdevKey(event) : convertToKey(event)
+        return key != null && this.heldKeys.has(key)
+    }
+
+    /**
      * Forget held keys without sending anything. For when the connection is
      * gone: desktop-bridge releases a closed connection's keys itself.
      */
